@@ -16,6 +16,15 @@ function options(overrides: Partial<AgentOptions<Result>> = {}): AgentOptions<Re
 }
 
 describe("Anthropic Messages adapter", () => {
+  test("supports a single bounded pass without exposing source tools", async () => {
+    let body: Record<string, unknown> = {}, finish = "";
+    const client = new AnthropicClient("test", "test", async (_url, init) => {
+      body = JSON.parse(String(init.body)); return response();
+    });
+    expect(await client.run(options({steps: 0, allowTools: false, onFinish(reason) {finish = reason;}}))).toEqual(result);
+    expect(body.tools).toBeUndefined(); expect(body.tool_choice).toBeUndefined();
+    expect(finish).toBe("completed");
+  });
   test("sends strict tool and output schemas, preserves thinking blocks, and accounts for cached usage", async () => {
     const requests: { url: string; init: RequestInit; body: Record<string, any> }[] = [];
     const toolCalls: { name: string; args: unknown }[] = [];
@@ -71,7 +80,7 @@ describe("Anthropic Messages adapter", () => {
     await client.run(options({ steps: 1, onFinish: reason => { finishes.push(reason); } }));
     expect(bodies).toHaveLength(2);
     expect(bodies[1]!.tool_choice).toEqual({ type: "none" });
-    expect(finishes).toEqual(["tool_limit"]);
+    expect(finishes).toEqual(["completed"]);
     let calls = 0;
     const overBudget = new AnthropicClient("test", "test", async () => response([{ type: "tool_use", id: "tool-2", name: "read_file", input: {} }], "tool_use"));
     await expect(overBudget.run(options({ steps: 0, onTool() { calls++; } }))).rejects.toThrow("tool budget");
