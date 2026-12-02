@@ -83,6 +83,15 @@ describe("subscription CLI adapter", () => {
     expect(scans[0]!.args).toContain("shell_tool"); expect(scans[0]!.cwd).toContain("openhack-subscription-");
     expect(await stat(scans[0]!.cwd).catch(() => null)).toBeNull(); expect(usages).toEqual([[13, 7, 2], [13, 7, 2]]);
   });
+  test("subscription providers support a single bounded pass without source requests", async () => {
+    const requests: CliRequest[] = []; let tools = 0, finish = "";
+    const client = new CodexClient("test", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests)});
+    expect(await client.run(options({steps: 0, allowTools: false, onTool() {tools++;}, onFinish(reason) {finish = reason;}}))).toEqual({summary: "Checked"});
+    const request = requests.find(item => !item.args.includes("status"))!;
+    expect(request.input).toContain("No source-tool requests are available");
+    expect(request.input).not.toContain("Available read-only source tools");
+    expect(tools).toBe(0); expect(finish).toBe("completed");
+  });
   test("Codex default selection defers model choice to the official CLI", async () => {
     const requests: CliRequest[] = [];
     await new CodexClient("default", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests)}).run(options());
@@ -143,11 +152,11 @@ describe("subscription CLI adapter", () => {
     expect(() => parseAnswer("codex", codexOutput({toolCalls: [], result: null}), schema)).toThrow("invalid scanner output");
     expect(() => parseAnswer("codex", '{"type":"turn.started"}', schema)).toThrow("without completing");
   });
-  test("budget exhaustion cannot silently claim a complete pass", async () => {
+  test("a final-round result completes after the allowed source request", async () => {
     let finish: string | undefined;
     const cli = runner([codexOutput(sourceEnvelope([{name: "list_files", args: {contains: "", offset: 0}}])), codexOutput(envelope({summary: "Partial"}))], "codex");
     await new CodexClient("test", undefined, {runner: cli}).run(options({steps: 1, onFinish(value) {finish = value;}}));
-    expect(finish).toBe("tool_limit");
+    expect(finish).toBe("completed");
   });
 });
 

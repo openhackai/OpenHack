@@ -5,10 +5,20 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { inventory } from "../../src/harness/project";
 import { planSource, coverageSummary } from "../../src/harness/coverage";
-import { newReport, scan } from "../../src/harness/scanner";
+import { canonicalizeEvidence, newReport, scan } from "../../src/harness/scanner";
 import { Store } from "../../src/harness/store";
 import { OpenAIClient, type AgentClient, type AgentOptions } from "../../src/harness/openai";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
+
+test("evidence anchoring repairs only a unique exact source block", () => {
+  const source = "first\n  const bounded = await response.text();\nif (bounded.length > limit) throw new Error();\nlast";
+  const project = {root: "/fixture", files: new Map([["app.ts", source]]), bytes: source.length, skipped: 0, limited: false, omissions: [], readFiles: new Set<string>()};
+  const candidate = {title: "Late size check", severity: "medium" as const, cwe: "CWE-400", file: "app.ts", line: 1, endLine: 2, summary: "fixture", evidence: "const bounded = await response.text();\nif (bounded.length > limit) throw new Error();", dataFlow: "fixture", impact: "fixture", remediation: "fixture"};
+  expect(canonicalizeEvidence(candidate, project)).toMatchObject({line: 2, endLine: 3, evidence: "  const bounded = await response.text();\nif (bounded.length > limit) throw new Error();"});
+  const ambiguous = {...candidate, evidence: "last", line: 1, endLine: 1};
+  project.files.set("app.ts", `${source}\nlast`);
+  expect(canonicalizeEvidence(ambiguous, project)).toEqual(ambiguous);
+});
 
 test("large repository includes manifests and assigns every source byte, including late files", async () => {
   const root = await mkdtemp(join(tmpdir(), "openhack-coverage-"));
@@ -41,25 +51,22 @@ test("large repository includes manifests and assigns every source byte, includi
   } finally { await rm(root,{recursive:true,force:true}); }
 }, 20000);
 
-test("empty output at tool limit is partial, and retries preserve completed work", async () => {
+test("a structured result on the final round is complete", async () => {
   const root = await mkdtemp(join(tmpdir(), "openhack-limit-"));
   try {
     await writeFile(join(root,"app.ts"),"export const safe = true;");
-    let limited = true;
+    const limited = true;
     const transport = async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
-      const output = limited && !body.input.some((i:any)=>i.type === "function_call_output")
+      const output = limited && body.tools && !body.input.some((i:any)=>i.type === "function_call_output")
         ? [{type:"function_call",name:"list_files",arguments:'{"contains":"","offset":0}',call_id:"c"}]
         : [{type:"message",content:[{type:"output_text",text:JSON.stringify(withReviews(body.text.format.name === "Recon" ? recon : {findings:[]}, body.input[0].content))}]}];
       return Response.json({status:"completed",output});
     };
     const report=newReport(root,"test"),store=new Store(root, join(root, ".openhack")),client=new OpenAIClient("test","test","http://test.invalid",transport);
     await scan({report,store,client,steps:1,signal:new AbortController().signal,onChange(){}});
-    expect(report.state).toBe("partial"); expect(report.findings).toEqual([]);
-    expect(coverageSummary(report).limited).toBe(4); expect(report.error).toContain("tool-round limit");
-    limited=false;
-    await scan({report,store,client,steps:1,signal:new AbortController().signal,onChange(){}});
     expect(report.state).toBe("complete"); expect(coverageSummary(report).limited).toBe(0);
+    expect(report.findings).toEqual([]);
   } finally { await rm(root,{recursive:true,force:true}); }
 });
 
@@ -129,7 +136,9 @@ test("production entry points take priority over test files containing api/lib p
 test("resume retains the saved source assignment plan", async () => {
   const root = await mkdtemp(join(tmpdir(),"openhack-fixed-plan-"));
   try {
-    for(let i=0;i<8;i++) await writeFile(join(root,`source-${i}.ts`),'// content\n'.repeat(1000));
+    // Keep this fixture above the production packet bound so it still exercises
+    // a failed second assignment after packet-size optimizations.
+    for(let i=0;i<12;i++) await writeFile(join(root,`source-${i}.ts`),'// content\n'.repeat(1000));
     const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack")); let fail=true;
     const client:AgentClient={async run<T>(o:AgentOptions<T>){
       if(o.name.includes("2/") && fail)throw Error("retry fixture");

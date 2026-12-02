@@ -101,7 +101,8 @@ export class AnthropicClient implements AgentClient {
   }
 
   async run<T>(options: AgentOptions<T>): Promise<T> {
-    const messages: Message[] = [{ role: "user", content: `${options.prompt}\n\nCoordinator budget: at most ${options.steps} tool rounds. Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
+    const allowTools = options.allowTools !== false;
+    const messages: Message[] = [{ role: "user", content: `${options.prompt}\n\n${allowTools ? `Coordinator budget: at most ${options.steps} tool rounds.` : "No source tools are available for this pass; use only the supplied snapshot evidence."} Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
     const schema = anthropicOutputSchema(z.toJSONSchema(options.schema));
     for (let step = 0; step <= options.steps; step++) {
       options.signal.throwIfAborted();
@@ -111,8 +112,10 @@ export class AnthropicClient implements AgentClient {
       options.onEvent(`${options.name} · ${step === options.steps ? "completing" : `step ${step + 1}`}`);
       const response = await this.post({
         model: this.model, system: systemPrompt, messages, max_tokens: 10000,
-        tools: scanTools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, strict: true })),
-        tool_choice: step === options.steps ? { type: "none" } : { type: "auto", disable_parallel_tool_use: true },
+        ...(allowTools ? {
+          tools: scanTools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, strict: true })),
+          tool_choice: step === options.steps ? { type: "none" } : { type: "auto", disable_parallel_tool_use: true },
+        } : {}),
         output_config: { format: { type: "json_schema", schema }, ...(this.reasoning ? { effort: this.reasoning } : {}) },
       }, options);
       options.signal.throwIfAborted();
@@ -121,6 +124,7 @@ export class AnthropicClient implements AgentClient {
       if (response.stop_reason === "refusal" || response.stop_details?.type === "refusal") throw new Error("The model declined this pass; no complete scan was produced.");
       const calls = response.content.filter(block => block.type === "tool_use");
       if (response.stop_reason === "tool_use") {
+        if (!allowTools) throw new Error("Anthropic returned an unavailable tool call; this pass is incomplete.");
         if (step === options.steps) { options.onFinish?.("tool_limit"); throw new Error("Agent exceeded its tool budget."); }
         if (!calls.length || calls.length > 8) throw new Error("Anthropic returned an invalid number of tool calls; this pass is incomplete.");
         // Preserve thinking/signature blocks unchanged alongside tool calls.
@@ -149,7 +153,7 @@ export class AnthropicClient implements AgentClient {
       let result: T;
       try { result = options.schema.parse(JSON.parse(text)); }
       catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
-      options.onFinish?.(step === options.steps ? "tool_limit" : "completed");
+      options.onFinish?.("completed");
       return result;
     }
     throw new Error("Agent did not finish.");

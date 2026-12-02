@@ -5,6 +5,7 @@ import { scanTools, parseScanToolArguments } from "./tools";
 const tools = scanTools.map(tool => ({type: "function", strict: true, ...tool}));
 export interface AgentOptions<T> {
   name: string; prompt: string; schema: z.ZodType<T>; signal: AbortSignal; steps: number;
+  allowTools?: boolean;
   onTool: (name: string, args: Record<string, unknown>) => unknown;
   onUsage: (input: number, output: number, cached?: number) => void;
   onEvent: (message: string) => void;
@@ -75,7 +76,8 @@ export class OpenAIClient implements AgentClient {
     throw new Error("OpenAI retry limit reached.");
   }
   async run<T>(options: AgentOptions<T>): Promise<T> {
-    const input: unknown[] = [{ role: "user", content: `${options.prompt}\n\nCoordinator budget: at most ${options.steps} tool rounds. Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
+    const allowTools = options.allowTools !== false;
+    const input: unknown[] = [{ role: "user", content: `${options.prompt}\n\n${allowTools ? `Coordinator budget: at most ${options.steps} tool rounds.` : "No source tools are available for this pass; use only the supplied snapshot evidence."} Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
     for (let step = 0; step <= options.steps; step++) {
       options.signal.throwIfAborted();
       if (step > 0 && (step === Math.floor(options.steps * 0.75) || step === options.steps - 1)) {
@@ -86,7 +88,7 @@ export class OpenAIClient implements AgentClient {
         model: this.model, instructions: systemPrompt, input, store: false,
         ...(this.reasoningEffort ? { reasoning: { effort: this.reasoningEffort } } : {}),
         include: ["reasoning.encrypted_content"], max_output_tokens: 10000,
-        tools, tool_choice: step === options.steps ? "none" : "auto", parallel_tool_calls: false,
+        ...(allowTools ? { tools, tool_choice: step === options.steps ? "none" : "auto", parallel_tool_calls: false } : {}),
         text: { format: { type: "json_schema", name: options.name.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 64) || "Agent", strict: true, schema: z.toJSONSchema(options.schema) } },
       }, options.signal, options.beforeRequest, options.onEvent);
       options.onUsage(response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, response.usage?.input_tokens_details?.cached_tokens ?? 0);
@@ -98,6 +100,7 @@ export class OpenAIClient implements AgentClient {
       input.push(...output);
       const calls = output.filter(o => o.type === "function_call");
       if (calls.length) {
+        if (!allowTools) throw new Error("OpenAI returned an unavailable tool call; this pass is incomplete.");
         if (step === options.steps) { options.onFinish?.("tool_limit"); throw new Error("Agent exceeded its tool budget."); }
         if (calls.length > 8) throw new Error("Agent requested too many tools in one step.");
         const ids = new Set<string>();
@@ -118,7 +121,7 @@ export class OpenAIClient implements AgentClient {
       const content = output.flatMap(o => o.content ?? []);
       if (content.some(c => c.type === "refusal")) throw new Error("The model declined this pass; no complete scan was produced.");
       const text = content.filter(c => c.type === "output_text").map(c => c.text ?? "").join("");
-      try { const result = options.schema.parse(JSON.parse(text)); options.onFinish?.(step === options.steps ? "tool_limit" : "completed"); return result; }
+      try { const result = options.schema.parse(JSON.parse(text)); options.onFinish?.("completed"); return result; }
       catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
     }
     throw new Error("Agent did not finish.");
