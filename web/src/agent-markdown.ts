@@ -2,6 +2,12 @@ import type { Finding } from "../../src/shared/contracts";
 
 const ORDER = ["critical", "high", "medium", "low"];
 
+// Scanned paths and source are untrusted: outrun their backticks so they cannot end the code early.
+const ticks = (text: string, min: number) =>
+  "`".repeat(
+    Math.max(min, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)),
+  );
+
 /** Markdown a coding agent can act on, matching company/app "Copy for Agent". */
 export function findingMarkdown(
   finding: Finding,
@@ -15,14 +21,16 @@ export function findingMarkdown(
   let md = `${heading} ${finding.title}\n\n`;
   md += `**Severity:** ${finding.severity.toUpperCase()}\n`;
   md += `**Category:** ${finding.cwe}\n`;
-  md += `**File:** \`${root ? `${root}/` : ""}${finding.file}:${range}\`\n`;
+  // A line break would start new markdown blocks even inside a code span.
+  const location = `${root ? `${root}/` : ""}${finding.file}:${range}`
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n");
+  const span = ticks(location, 1);
+  md += `**File:** ${span.length > 1 ? `${span} ${location} ${span}` : `\`${location}\``}\n`;
   md += `\n### Description\n\n${finding.summary}\n`;
   if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
   if (finding.evidence) {
-    // Evidence is scanned source, so outrun its backticks or it can end the block early.
-    const fence = "`".repeat(
-      Math.max(3, ...(finding.evidence.match(/`+/g) ?? []).map((run) => run.length + 1)),
-    );
+    const fence = ticks(finding.evidence, 3);
     md += `\n### Vulnerable Code\n\n${fence}\n${finding.evidence}\n${fence}\n`;
   }
   if (finding.dataFlow) md += `\n### Data Flow\n\n${finding.dataFlow}\n`;
