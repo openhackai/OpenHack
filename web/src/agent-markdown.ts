@@ -18,8 +18,13 @@ export function findingMarkdown(
   md += `**File:** \`${root ? `${root}/` : ""}${finding.file}:${range}\`\n`;
   md += `\n### Description\n\n${finding.summary}\n`;
   if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
-  if (finding.evidence)
-    md += `\n### Vulnerable Code\n\n\`\`\`\n${finding.evidence}\n\`\`\`\n`;
+  if (finding.evidence) {
+    // Evidence is scanned source, so outrun its backticks or it can end the block early.
+    const fence = "`".repeat(
+      Math.max(3, ...(finding.evidence.match(/`+/g) ?? []).map((run) => run.length + 1)),
+    );
+    md += `\n### Vulnerable Code\n\n${fence}\n${finding.evidence}\n${fence}\n`;
+  }
   if (finding.dataFlow) md += `\n### Data Flow\n\n${finding.dataFlow}\n`;
   if (finding.remediation)
     md += `\n### Recommended Fix\n\n${finding.remediation}\n`;
