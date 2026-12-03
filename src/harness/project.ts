@@ -96,9 +96,15 @@ export function useTool(project: Project, name: string, args: Record<string, unk
     const path = String(args.path), source = project.files.get(path);
     if (source === undefined) return { error: "File not in scan snapshot. Use list_files for exact relative paths." };
     const lines = source.split("\n"), start = Math.max(1, Number.isInteger(args.start) ? args.start as number : 1);
-    const end = Math.min(lines.length, start + 159);
+    let end = Math.min(lines.length, start + 159), excerpt = "";
+    // End on a whole line so paging from end + 1 skips nothing.
+    for (let line = start; line <= end; line++) {
+      const text = `${excerpt ? "\n" : ""}${line}: ${lines[line - 1]!.slice(0, 1200)}`;
+      if (excerpt && excerpt.length + text.length > 18000) { end = line - 1; break; }
+      excerpt += text;
+    }
     project.readFiles.add(path);
-    return { path, totalLines: lines.length, start, end, source: lines.slice(start - 1, end).map((l, i) => `${start + i}: ${l.slice(0, 1200)}`).join("\n").slice(0, 18000) };
+    return { path, totalLines: lines.length, start, end, source: excerpt };
   }
   if (name === "search") {
     const query = String(args.query ?? "").toLowerCase();
