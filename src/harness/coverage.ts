@@ -11,12 +11,11 @@ export function sourcePriority(path: string) {
 export const orderedPaths = (project: Project) => [...project.files.keys()].sort((a, b) => sourcePriority(a) - sourcePriority(b) || a.localeCompare(b));
 export const segmentKey = (s: SourceSegment) => `${s.path}@${s.from}:${s.to}`;
 
-// Keep each direct-provider request comfortably below the model's long-context
-// pricing boundary while amortizing schema and orchestration overhead across
-// more primary source. The previous 32K/6 limits produced hundreds of tiny,
-// independently metered conversations for medium repositories.
-const MAX_BATCH_CHARS = 96_000;
-const MAX_BATCH_SEGMENTS = 16;
+// Keep source packets small enough for focused review. Bounded dependency
+// context and source rounds control cost without diluting primary-source
+// attention across too many unrelated files.
+const MAX_BATCH_CHARS = 32_000;
+const MAX_BATCH_SEGMENTS = 6;
 
 /** Every source character has an assignment. Long files are split, never silently clipped. */
 export function planSource(project: Project): SourceSegment[][] {

@@ -5,10 +5,18 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { inventory } from "../../src/harness/project";
 import { planSource, coverageSummary } from "../../src/harness/coverage";
-import { canonicalizeEvidence, newReport, scan } from "../../src/harness/scanner";
+import { canonicalizeEvidence, confirmationGap, newReport, scan } from "../../src/harness/scanner";
 import { Store } from "../../src/harness/store";
 import { OpenAIClient, type AgentClient, type AgentOptions } from "../../src/harness/openai";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
+
+test("confirmation requires actionable severity consensus", () => {
+  const verdict = (severity: "critical" | "high" | "medium" | "low", value: "validated" | "rejected" | "uncertain" = "validated") => ({verdict:value, severity, reason:"Fixture"});
+  expect(confirmationGap(verdict("high"), verdict("high"), verdict("high"))).toBeUndefined();
+  expect(confirmationGap(verdict("high"), verdict("medium"), verdict("high"))).toContain("severity");
+  expect(confirmationGap(verdict("low"), verdict("low"), verdict("low"))).toContain("low");
+  expect(confirmationGap(verdict("high", "rejected"), verdict("high"), verdict("high"))).toContain("disagree");
+});
 
 test("evidence anchoring repairs only a unique exact source block", () => {
   const source = "first\n  const bounded = await response.text();\nif (bounded.length > limit) throw new Error();\nlast";
