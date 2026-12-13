@@ -5,7 +5,7 @@ import ignore, { type Ignore } from "ignore";
 import { readSnapshotBytes } from "./source-reader";
 
 const excludedDirs = new Set([".git", ".openhack", ".codex", ".claude", ".ssh", ".aws", ".azure", ".gnupg", "node_modules", "vendor", ".next", "dist", "build", "out", "coverage", ".venv", "venv", "__pycache__", ".cache", ".terraform"]);
-const extensions = new Set(".ts .tsx .js .jsx .mjs .cjs .py .go .rs .rb .php .java .kt .kts .cs .c .h .cpp .hpp .swift .scala .ex .exs .erl .sh .bash .zsh .sql .prisma .graphql .gql .vue .svelte .html .json .yaml .yml .toml .xml .tf .md .conf .config .ini .gradle .r .dart .lua .pl".split(" "));
+const extensions = new Set(".ts .tsx .mts .cts .js .jsx .mjs .cjs .py .go .rs .rb .php .java .kt .kts .cs .c .h .cc .cpp .cxx .hh .hpp .hxx .swift .scala .ex .exs .erl .sh .bash .zsh .sql .prisma .graphql .gql .vue .svelte .html .json .yaml .yml .toml .xml .tf .md .conf .config .ini .gradle .r .dart .lua .pl".split(" "));
 const secretName = /^(\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials(?:\..*)?|id_(rsa|ed25519|ecdsa)(?:\..*)?)$/i;
 const secretExt = /\.(pem|key|p12|pfx|keystore)$/i;
 const lockName = /^(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|uv\.lock|poetry\.lock|cargo\.lock)$/i;
