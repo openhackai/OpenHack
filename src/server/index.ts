@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { LocalWorkspace } from "../core/workspace";
 import type { LocalPentests } from "../harnesses/pentest/pentests";
 import type { CredentialProvider } from "../core/credentials";
-import type { ProviderId } from "../shared/providers";
+import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementPatch } from "../shared/pentest";
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
@@ -13,6 +13,7 @@ import { standalone } from "./embedded";
 import { localRequestError, mutationRequestError, securityHeaders } from "./security";
 import { DirectoryListingError, directoryListSchema, listDirectories } from "./directories";
 import { FolderPickerError, pickNativeFolder, type FolderPicker } from "./folder-picker";
+import { openFindingSource, sourceEditors } from "./editors";
 import { timingSafeEqual } from "node:crypto";
 import { version } from "../../package.json";
 
@@ -173,6 +174,22 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (method === "GET") return json({ findings: await workspace.listFindings() });
           throw new HttpError(405, "Method not allowed.");
         }
+        if (path === "/api/editors") {
+          if (method !== "GET") throw new HttpError(405, "Method not allowed.");
+          return json(await sourceEditors());
+        }
+        const openRoute = path.match(/^\/api\/findings\/([^/]+)\/open-source$/);
+        if (openRoute) {
+          if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+          // body() enforces the local mutation guard (X-OpenHack-Client) before the editor launches.
+          const input = z.object({ editor: z.string().max(80).optional() }).strict().parse(await body(request));
+          const parts = decodeURIComponent(openRoute[1]!).split(":");
+          if (parts.length !== 2) throw new HttpError(400, "Invalid finding key.");
+          const finding = await workspace.getFinding(routeId(parts[0]!), routeId(parts[1]!));
+          try { await openFindingSource(finding, input.editor); }
+          catch (error) { throw new HttpError(400, error instanceof Error && !("code" in error) ? error.message : "The source file or editor could not be opened."); }
+          return json({ opened: true });
+        }
         const findingRoute = path.match(/^\/api\/findings\/([^/]+)$/);
         if (findingRoute) {
           const parts = decodeURIComponent(findingRoute[1]!).split(":");
@@ -281,14 +298,14 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Provider refresh expects an empty JSON object.");
           return json({ providers: await workspace.refreshProviders() });
         }
-        const modelsRoute = path.match(/^\/api\/providers\/(openai|anthropic|morph|custom|codex|claude-code)\/models$/);
+        const modelsRoute = path.match(/^\/api\/providers\/(openai|anthropic|morph|codex|claude-code|custom:[a-f0-9-]{36})\/models$/);
         if (modelsRoute) {
           if (method !== "GET") throw new HttpError(405, "Method not allowed.");
-          const provider = modelsRoute[1] as ProviderId;
+          const provider = modelsRoute[1] as ProviderRef;
           try { return json({ models: await workspace.listModels(provider, url.searchParams.get("refresh") === "1") }); }
           catch (failure) { throw new HttpError(502, failure instanceof Error ? failure.message : "The provider could not list its models."); }
         }
-        const credentialRoute = path.match(/^\/api\/providers\/(openai|anthropic|morph|custom)\/credentials$/);
+        const credentialRoute = path.match(/^\/api\/providers\/(openai|anthropic|morph|custom:[a-f0-9-]{36})\/credentials$/);
         if (credentialRoute) {
           if (method !== "POST" && method !== "DELETE") throw new HttpError(405, "Method not allowed.");
           const provider = credentialRoute[1] as CredentialProvider;

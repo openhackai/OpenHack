@@ -449,7 +449,6 @@
   font-size: 14px;
   line-height: 22px;
   color: var(--fg-2);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .fd-code {
@@ -596,3 +595,150 @@
   font-weight: 500;
   color: var(--fg-3);
 }
+
+/* ---------- Finding content: markdown prose, code snippets, inline code ---------- */
+.fd-prose > :first-child { margin-top: 0; }
+.fd-prose > :last-child { margin-bottom: 0; }
+.fd-prose p, .fd-prose ul, .fd-prose ol { margin-block: .6em; }
+.fd-prose :not(pre) > code {
+  background: var(--chip);
+  padding: .12em .3em;
+  border-radius: 3px;
+  font-size: .92em;
+}
+.fd-review h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.fd-review-details { margin-top: 14px; }
+.fd-review-details > summary { cursor: pointer; color: var(--fg-2); }
+.fd-review-details .fd-review { margin-top: 14px; }
+.syntax .hljs-keyword, .syntax .hljs-selector-tag, .syntax .hljs-meta { color: light-dark(#6942a1, #c4a5ef); }
+.syntax .hljs-string, .syntax .hljs-regexp, .syntax .hljs-addition { color: light-dark(#20663f, #9bc8a9); }
+.syntax .hljs-title, .syntax .hljs-built_in, .syntax .hljs-type { color: light-dark(#23558b, #9cbee6); }
+.syntax .hljs-attr, .syntax .hljs-property, .syntax .hljs-attribute, .syntax .hljs-variable { color: light-dark(#75521d, #dbbd90); }
+.syntax .hljs-comment, .syntax .hljs-quote { color: var(--fg-3); }
+.syntax .hljs-number, .syntax .hljs-literal, .syntax .hljs-deletion { color: light-dark(#973d49, #e6a5ac); }
+
+.fd-snippet { min-width: 0; margin-block: 8px; }
+.fd-snippet-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+.fd-snippet-head strong { font-weight: 500; font-size: 13px; color: var(--fg); }
+.fd-snippet-head > span, .fd-snippet-head > code { font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+.fd-snippet-head .button { margin-inline-start: auto; }
+.fd-code-scroll { border: 1px solid #292929; border-radius: 12px; background: #000; color: #d4d4d4; overflow-x: auto; scrollbar-width: thin; }
+.fd-code-scroll pre {
+  display: flex; width: max-content; min-width: 100%; gap: 16px;
+  padding: 14px 16px; margin: 0; white-space: pre;
+  font: 12px/19px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.fd-code-scroll code { font: inherit; white-space: pre; }
+.fd-line-numbers { min-width: 24px; color: #777; text-align: right; user-select: none; }
+.fd-code-scroll .fd-flagged-code { background: linear-gradient(to bottom, transparent 14px, #321316 14px 33px, transparent 33px); }
+.fd-code-scroll .hljs-keyword, .fd-code-scroll .hljs-meta, .fd-code-scroll .hljs-selector-tag { color: #f75f8f; }
+.fd-code-scroll .hljs-string, .fd-code-scroll .hljs-regexp, .fd-code-scroll .hljs-addition { color: #62c073; }
+.fd-code-scroll .hljs-title, .fd-code-scroll .hljs-built_in, .fd-code-scroll .hljs-type { color: #52a8ff; }
+.fd-code-scroll .hljs-attr, .fd-code-scroll .hljs-attribute, .fd-code-scroll .hljs-property, .fd-code-scroll .hljs-variable { color: #52a8ff; }
+.fd-code-scroll .hljs-number, .fd-code-scroll .hljs-literal, .fd-code-scroll .hljs-deletion { color: #ffb224; }
+.fd-code-scroll .hljs-comment, .fd-code-scroll .hljs-quote { color: #929292; }
+.fd-code-scroll .hljs-subst { color: #d4d4d4; }
+.fd-inline-code { display: inline; }
+.fd-inline-code .fd-inline-copy { display: inline-flex; height: 18px; min-height: 0; padding: 0 2px; vertical-align: middle; color: var(--fg-3); background: transparent; border: 0; }
+.fd-inline-copy > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+
+@media (hover: hover) {
+  .fd-inline-code .fd-inline-copy { opacity: 0; }
+  .fd-inline-code:hover .fd-inline-copy, .fd-inline-code:focus-within .fd-inline-copy { opacity: 1; }
+}
+
+/* Source editor: open a finding's file:line in the user's local editor. */
+.source-location {
+  gap: 4px;
+  height: auto;
+  min-height: 18px;
+  color: var(--fg);
+  cursor: pointer;
+  text-align: start;
+}
+.source-location > span {
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--fg-4);
+  text-underline-offset: 2px;
+}
+.source-location svg { flex: none; }
+.source-location:is(:hover, :focus-visible) > span { text-decoration-color: currentColor; }
+
+.dialog-backdrop:has(~ .dialog-viewport .source-editor-dialog) {
+  backdrop-filter: none;
+}
+:root .dialog.source-editor-dialog {
+  position: relative;
+  width: 440px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 30px 24px 18px;
+  border: 1px solid light-dark(#dedede, #252525);
+  border-radius: 16px;
+  background: light-dark(#fff, #0a0a0a);
+}
+.source-editor-dialog .dialog-header { justify-content: center; }
+.source-editor-dialog .dialog-header .editor-close { position: absolute; top: 12px; right: 12px; margin: 0; width: 30px; height: 30px; }
+.source-editor-dialog .dialog-header h2 { font-size: 17px; line-height: 22px; }
+.editor-file {
+  text-align: center;
+  margin: 10px 0 24px;
+  color: var(--fg-2);
+  font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.editor-options { display: grid; gap: 6px; }
+.editor-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+.editor-option:has(:checked), .editor-option:hover { background: var(--chip); }
+:where(:root:not([data-escape-focus])) .editor-option:has(:focus-visible) { box-shadow: inset 0 0 0 1px var(--line-2); }
+.editor-option input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.editor-option small { color: var(--fg-3); font-size: 11px; }
+.editor-option svg { margin-inline-start: auto; }
+.editor-initial { width: 32px; text-align: center; color: var(--fg-2); }
+.editor-empty { color: var(--fg-2); line-height: 1.5; font-size: 13px; }
+.source-editor-dialog .dialog-footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 34px; }
+.source-editor-dialog .dialog-footer .button { justify-content: center; min-height: 33px; }
+.source-editor-dialog .dialog-footer .editor-action {
+  position: relative;
+  min-height: 32px;
+  padding: 5px 40px;
+  border-radius: 6px;
+  font-size: 14px;
+  white-space: normal;
+  text-align: center;
+}
+.editor-shortcut {
+  position: absolute;
+  inset-inline-end: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.editor-shortcut kbd {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+}
+.source-editor-dialog .editor-default { color: light-dark(#171717, #fff); border-color: transparent; background: transparent; }

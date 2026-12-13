@@ -1,7 +1,7 @@
 import { credentialVariables, effectiveCredentials, type ApiCredentials } from "../core/credentials";
 import { OpenAIClient, type AgentClient } from "../harnesses/code-scanning/openai";
 import type { Settings } from "../shared/contracts";
-import { MORPH_BASE_URL, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderStatus } from "../shared/providers";
+import { MORPH_BASE_URL, customKeyName, customRef, isCustomRef, customRefId, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderStatus } from "../shared/providers";
 import { AnthropicClient } from "./anthropic";
 import { ChatCompletionsClient, endpointRequest } from "./chat-completions";
 import { ClaudeCodeClient, CodexClient, probeSubscriptionLogin } from "./subscription";
@@ -22,19 +22,32 @@ export function createClient(settings: Settings, saved: ApiCredentials = {}): Ag
       if (!credentials.morph) throw new Error("Connect a Morph API key in Settings or set MORPH_API_KEY.");
       return new ChatCompletionsClient(credentials.morph, settings.model, MORPH_BASE_URL, "Morph");
     }
-    case "custom": {
-      const endpoint = settings.custom;
+    case "codex": return new CodexClient(settings.model, settings.reasoning);
+    case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning);
+    default: {
+      if (!isCustomRef(settings.provider)) throw new Error("Unknown provider.");
+      const endpoint = (settings.customEndpoints ?? []).find(e => e.id === customRefId(settings.provider));
       if (!endpoint) throw new Error("Set up the custom endpoint in Settings.");
-      const key = endpoint.auth === "none" ? "unused" : credentials.custom ?? "";
+      const key = endpoint.auth === "none" ? "unused" : credentials[customKeyName(endpoint.id)] ?? "";
       if (!key) throw new Error(`Add the API key for ${endpoint.name} in Settings.`);
       const request = endpointRequest(endpoint);
       return endpoint.api === "responses"
         ? new OpenAIClient(key, settings.model, endpoint.baseUrl.replace(/\/$/, ""), request, settings.reasoning, endpoint.name)
         : new ChatCompletionsClient(key, settings.model, endpoint.baseUrl, endpoint.name, request);
     }
-    case "codex": return new CodexClient(settings.model, settings.reasoning);
-    case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning);
   }
+}
+
+/** One status row per saved custom endpoint. */
+function customStatuses(endpoints: CustomEndpoint[], saved: ApiCredentials): ProviderStatus[] {
+  return endpoints.map(endpoint => {
+    const slot = customKeyName(endpoint.id);
+    const ready = endpoint.auth === "none" || !!saved[slot];
+    return {
+      id: customRef(endpoint.id), ready, savedKeyConfigured: !!saved[slot], ...(saved[slot] ? { credentialSource: "saved" as const } : {}),
+      detail: ready ? `${endpoint.name} at ${endpoint.baseUrl}` : `Add the API key for ${endpoint.name}.`,
+    };
+  });
 }
 
 let loginCache: {expires: number; pending: Promise<ProviderStatus[]>} | undefined;
@@ -50,7 +63,7 @@ async function subscriptionStatuses(refresh: boolean): Promise<ProviderStatus[]>
   return loginCache.pending;
 }
 
-export async function providerStatuses(refresh = false, saved: ApiCredentials = {}, custom?: CustomEndpoint): Promise<ProviderStatus[]> {
+export async function providerStatuses(refresh = false, saved: ApiCredentials = {}, customEndpoints: CustomEndpoint[] = []): Promise<ProviderStatus[]> {
   const credentials = effectiveCredentials(saved);
   const apiStatus = (id: "openai" | "anthropic" | "morph"): ProviderStatus => {
     const variable = credentialVariables[id]!;
@@ -59,30 +72,26 @@ export async function providerStatuses(refresh = false, saved: ApiCredentials = 
       : credentials[id] ? "An API key is saved in this OpenHack workspace." : "Connect an API key in OpenHack setup or set the provider environment variable.";
     return { id, ready: !!credentials[id], detail, savedKeyConfigured: !!saved[id], ...(credentialSource ? { credentialSource } : {}) };
   };
-  const customReady = !!custom && (custom.auth === "none" || !!credentials.custom);
-  const customStatus: ProviderStatus = {
-    id: "custom", ready: customReady, savedKeyConfigured: !!saved.custom, ...(saved.custom ? { credentialSource: "saved" as const } : {}),
-    detail: !custom ? "Not set up." : customReady ? `${custom.name} at ${custom.baseUrl}` : `Add the API key for ${custom.name}.`,
-  };
   return [
     apiStatus("openai"),
     apiStatus("anthropic"),
     apiStatus("morph"),
-    customStatus,
+    ...customStatuses(customEndpoints, credentials),
     ...await subscriptionStatuses(refresh),
   ];
 }
 
 const API_NAMES: Record<"openai" | "anthropic" | "morph", string> = { openai: "an OpenAI", anthropic: "an Anthropic", morph: "a Morph" };
 
-export async function requireProvider(provider: ProviderId, saved: ApiCredentials = {}, custom?: CustomEndpoint): Promise<void> {
+export async function requireProvider(provider: ProviderRef, saved: ApiCredentials = {}, customEndpoints: CustomEndpoint[] = []): Promise<void> {
   if (provider === "openai" || provider === "anthropic" || provider === "morph") {
     if (!effectiveCredentials(saved)[provider]) throw new Error(`Connect ${API_NAMES[provider]} API key in OpenHack setup or set ${credentialVariables[provider]}.`);
     return;
   }
-  if (provider === "custom") {
-    if (!custom) throw new Error("Set up the custom endpoint in Settings.");
-    if (custom.auth !== "none" && !saved.custom) throw new Error(`Add the API key for ${custom.name} in Settings.`);
+  if (isCustomRef(provider)) {
+    const endpoint = customEndpoints.find(e => e.id === customRefId(provider));
+    if (!endpoint) throw new Error("Set up the custom endpoint in Settings.");
+    if (endpoint.auth !== "none" && !effectiveCredentials(saved)[customKeyName(endpoint.id)]) throw new Error(`Add the API key for ${endpoint.name} in Settings.`);
     return;
   }
   const status = await probeSubscriptionLogin(provider === "codex" ? "codex" : "claude");

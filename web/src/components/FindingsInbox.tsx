@@ -28,12 +28,14 @@ import type {
 } from "../../../src/shared/contracts";
 import type { PentestFindingRecord } from "../../../src/shared/pentest";
 import { PentestFindingDetail } from "./PentestFindingDetail";
+import { SourceLocation } from "./SourceLocation";
 import { Globe, GitHub } from "./nucleo-icons";
 import { replaceRoute } from "../App";
 import { useUrlState } from "../url-state";
 import { errorMessage, request } from "../api";
 import { EmptyState, ErrorBanner, Loading, Severity, dateTime } from "./ui";
 import { CopyForAgent } from "./CopyForAgent";
+import { FindingMarkdown, CodeSnippet, ValidationReason } from "./FindingContent";
 import { findingMarkdown } from "../agent-markdown";
 import "../pages/findings.css";
 
@@ -605,12 +607,7 @@ export function FindingDetail({
         <div className="fd-chips">
           <Severity value={finding.severity} />
           <span className="fd-chip">{finding.cwe}</span>
-          <span
-            className="fd-chip fd-mono"
-            title={`${finding.root}/${location}`}
-          >
-            <span className="truncate">{location}</span>
-          </span>
+          <SourceLocation findingKey={finding.key} location={location} />
         </div>
         <div className="fd-meta">
           <div className="fd-meta-item">
@@ -652,32 +649,38 @@ export function FindingDetail({
         </div>
         <section className="fd-section">
           <h3>Description</h3>
-          <p className="fd-prose">{finding.summary}</p>
+          <FindingMarkdown file={finding.file}>{finding.summary}</FindingMarkdown>
         </section>
         <section className="fd-section">
           <h3>Impact</h3>
-          <p className="fd-prose">{finding.impact}</p>
+          <FindingMarkdown file={finding.file}>{finding.impact}</FindingMarkdown>
         </section>
         <section className="fd-section">
           <h3>Evidence</h3>
-          <pre className="code-block fd-code">
-            <code>{finding.evidence}</code>
-          </pre>
+          <CodeSnippet
+            title="Vulnerable code"
+            location={location}
+            language={finding.file}
+            source={finding.evidence}
+            startLine={
+              finding.evidence.trimEnd().split("\n").length ===
+              finding.endLine - finding.line + 1
+                ? finding.line
+                : undefined
+            }
+          />
         </section>
         <section className="fd-section">
           <h3>Data flow</h3>
-          <p className="fd-prose">{finding.dataFlow}</p>
+          <FindingMarkdown file={finding.file}>{finding.dataFlow}</FindingMarkdown>
         </section>
         <section className="fd-section">
           <h3>Recommended fix</h3>
-          <p className="fd-prose">{finding.remediation}</p>
+          <FindingMarkdown file={finding.file}>{finding.remediation}</FindingMarkdown>
         </section>
         <section className="fd-section">
           <h3>Validation reasoning</h3>
-          <p className="fd-prose">
-            {finding.validationReason ||
-              "This finding has not yet been reviewed."}
-          </p>
+          <ValidationReason reason={finding.validationReason} file={finding.file} />
         </section>
         <section className="fd-section fd-triage">
           <h3>Notes</h3>

@@ -5,8 +5,10 @@ import { ProviderIcon } from "./provider-icons";
 import { ErrorBanner, Loading } from "./ui";
 import {
   providerDefinitions,
+  providerLabel,
+  isCustomRef,
   providerIds,
-  type ProviderId,
+  type ProviderRef,
   type ProviderStatus,
 } from "../../../src/shared/providers";
 import type {
@@ -32,7 +34,7 @@ export function Onboarding({
   const heading = useRef<HTMLHeadingElement>(null);
   const [step, setStep] = useState(0);
   const [settings, setSettings] = useState<SettingsView>();
-  const [provider, setProvider] = useState<ProviderId>("openai");
+  const [provider, setProvider] = useState<ProviderRef>("openai");
   const [key, setKey] = useState("");
   const [path, setPath] = useState("");
   const [listing, setListing] = useState<DirectoryListing>();
@@ -287,7 +289,7 @@ export function Onboarding({
                     ))}
                   </div>
                   <p className="setup-provider-description">
-                    {providerDefinitions[provider].description}
+                    {isCustomRef(provider) ? "Any OpenAI-compatible endpoint." : providerDefinitions[provider].description}
                   </p>
                   {isApi ? (
                     <label className="field" htmlFor="setup-api-key">
@@ -430,7 +432,7 @@ export function Onboarding({
                     </div>
                     <div>
                       <dt>Provider</dt>
-                      <dd>{providerDefinitions[provider].label}</dd>
+                      <dd>{providerLabel(provider, settings?.customEndpoints)}</dd>
                     </div>
                     <div>
                       <dt>Model</dt>

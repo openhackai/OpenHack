@@ -3,6 +3,7 @@ import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { ArrowRight, Play, RefreshCw } from "../components/nucleo-icons";
 import { ProviderIcon } from "../components/provider-icons";
+import type { ProviderRef } from "../../../src/shared/providers";
 import { Onboarding } from "../components/Onboarding";
 import { NewScanDialog } from "../components/NewScanDialog";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
@@ -316,7 +317,7 @@ export function DashboardPage({
                           <Tooltip content={scan.provider ?? "openai"}>
                             <span className="dash-provider" tabIndex={-1}>
                               <ProviderIcon
-                                provider={scan.provider ?? "openai"}
+                                provider={(scan.provider ?? "openai") as ProviderRef}
                                 size={13}
                                 aria-hidden="true"
                               />

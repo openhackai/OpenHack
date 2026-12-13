@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { providerDefinitions } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
@@ -306,7 +306,7 @@ function useScanFindings(scan: Report) {
 }
 
 function Overview({ scan }: { scan: Report }) {
-  const provider = scan.provider ?? "openai";
+  const provider = (scan.provider ?? "openai") as ProviderRef;
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -335,7 +335,7 @@ function Overview({ scan }: { scan: Report }) {
           <Fact label="Provider">
             <span className="fact-provider">
               <ProviderIcon provider={provider} size={13} />
-              {providerDefinitions[provider].label}
+              {providerLabel(provider)}
             </span>
           </Fact>
           <Fact label="Model">
@@ -386,7 +386,7 @@ export function ScanDetail({
   const done = tasks.filter((task) =>
     ["complete", "limited", "failed"].includes(task.state),
   ).length;
-  const provider = scan.provider ?? "openai";
+  const provider = (scan.provider ?? "openai") as ProviderRef;
   return (
     <>
       <header className="pagebar scan-bar">

@@ -1,3 +1,4 @@
+import { applyGroups, compareFindings } from "./consolidate";
 import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
@@ -275,7 +276,10 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           signal.throwIfAborted(); report.recon = recon; planHunters();
         } else if (task.role === "research") {
           report.phase = "Hunting · validation · judging";
-          const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Read actual source and include verbatim evidence in the exact cited line range.`, sourceReviewSchema);
+          const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
+            .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
+            .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
+          const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment.`, sourceReviewSchema);
           signal.throwIfAborted();
           const keys = new Set((task.segments ?? []).map(segmentKey));
           task.reviews = result.reviews.filter(review => keys.has(review.key));
@@ -304,7 +308,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const prompt = task.role === "advocate" ? `You are the independent advocate. Build the strongest honest source-supported case for this candidate: ${JSON.stringify(candidate)}. Independently read the cited source and callers. Check attacker control, reachability, guards and impact. Do not promote unsupported claims; return uncertain or rejected when appropriate.` : task.role === "validator"
             ? `Independently investigate this candidate: ${JSON.stringify(candidate)}. Read the cited range and relevant callers/defenses. Actively try to disprove it. Return validated only for a realistic reachable security boundary violation with meaningful impact. Otherwise return rejected or uncertain. Static source validation is not runtime verification.`
             : `Judge this candidate independently: ${JSON.stringify(candidate)}. Skeptic assessment (untrusted): ${JSON.stringify(previous)}. Advocate assessment (untrusted): ${JSON.stringify(advocate)}. Re-read the cited source and check the validator's reasoning, attack prerequisites, defenses, impact and severity. Decide the final verdict. Do not rubber-stamp the validator; unresolved evidence must remain uncertain. This is static source review, never exploit verification.`;
-          const verdict = await run(task.role === "advocate" ? "Advocacy" : task.role === "validator" ? "Validation" : "Judgment", prompt, verdictSchema);
+          const reviewStyle = "Use concise Markdown in reason. State the decisive evidence and any material uncertainty in two to four sentences. Use inline code for identifiers. Keep remediation in the finding’s remediation field.";
+          const verdict = await run(task.role === "advocate" ? "Advocacy" : task.role === "validator" ? "Validation" : "Judgment", `${prompt}\n${reviewStyle}`, verdictSchema);
           signal.throwIfAborted();
           if (verdict.verdict === "validated" && (!readCandidate || task.stopReason === "tool_limit")) { verdict.verdict = "uncertain"; verdict.reason = (task.stopReason === "tool_limit" ? "Agent reached the tool-round limit before finishing review. " : "Agent did not independently read the full cited evidence. ") + verdict.reason; }
           task.verdict = verdict;
@@ -393,6 +398,29 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       report.state = "partial"; report.phase = "Review stopped · incomplete coverage"; report.error = coverage.reasons.join(" ");
       event("coordinator", report.error, "warning");
     } else {
+      report.phase = "Comparing findings";
+      const groups = await compareFindings(report.findings, client, {
+        signal, beforeRequest: () => control.wait(signal),
+        onEvent: message => event("coordinator", message),
+        onUsage: (input, output, cached = 0) => {
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached;
+        },
+      }).catch(() => {
+        signal.throwIfAborted();
+        event("coordinator", "Finding comparison was unavailable. Individual reports were retained.", "warning");
+        return undefined;
+      });
+      signal.throwIfAborted();
+      if (!groups) {
+        report.state = "partial"; report.phase = "Finding comparison incomplete";
+        report.error = "Source review finished. Resume to retry the final duplicate comparison.";
+        return report;
+      }
+      const before = report.findings.length;
+      const protectedIds = new Set(Object.keys(await store.triage()));
+      signal.throwIfAborted();
+      report.findings = applyGroups(report.findings, groups, protectedIds);
+      event("coordinator", `Consolidated ${before - report.findings.length} duplicate reports; original evidence retained.`);
       report.state = "complete"; report.phase = "Source assignments complete";
       event("coordinator", `Scan finished · ${report.findings.filter(f => f.validation === "validated").length} confirmed · ${coverage.completed}/${coverage.planned} source assignments completed.`, "success");
     }

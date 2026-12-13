@@ -5,7 +5,7 @@ import type {
   ScanResponse,
   SettingsResponse,
 } from "../../../src/shared/contracts";
-import { providerDefinitions } from "../../../src/shared/providers";
+import { providerLabel } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { ErrorBanner } from "./ui";
 import { FolderPicker } from "./FolderPicker";
@@ -37,7 +37,7 @@ export function NewScanDialog({
   const [choosing, setChoosing] = useState(false);
   const chooser = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const selectedProvider = settings && providerDefinitions[settings.provider];
+  const providerName = settings ? providerLabel(settings.provider, settings.customEndpoints) : "";
   const providerStatus = settings?.providers.find(
     (provider) => provider.id === settings.provider,
   );
@@ -177,7 +177,7 @@ export function NewScanDialog({
           </div>
           {providerStatus && !providerStatus.ready && (
             <p className="helper new-scan-warning" role="status">
-              {selectedProvider?.label} isn't ready: {providerStatus.detail}{" "}
+              {providerName} isn't ready: {providerStatus.detail}{" "}
               <a href="#/settings" onClick={onClose}>
                 Open Settings
               </a>

@@ -2,12 +2,12 @@ import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Report, SettingsResponse } from "../../../src/shared/contracts";
 import type { Chat, ChatResponse, ChatSummary, ChatsResponse } from "../../../src/shared/chat";
-import type { ProviderId } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
 import { navigate, routeHash } from "../App";
 import { Select } from "../components/controls/Select";
 import { Markdown } from "../components/Markdown";
-import { ArrowUp, ChevronRight, Clock, Compose, File, GitHub, Square, Trash, X } from "../components/nucleo-icons";
+import { ArrowUp, ChevronRight, Clock, Compose, File, GitHub, Plug, Square, Trash, X } from "../components/nucleo-icons";
 import { GroundMark, relative, Spinner } from "../components/ui";
 import { ProviderIcon } from "../components/provider-icons";
 import { projectOptions } from "../project-options";
@@ -21,16 +21,8 @@ const SUGGESTIONS = [
   "Which findings are still unvalidated?",
 ];
 
-/** Providers in the order the composer lists them. */
-const PROVIDER_ORDER: ProviderId[] = ["claude-code", "codex", "anthropic", "openai", "morph", "custom"];
-const PROVIDER_LABEL: Record<ProviderId, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  anthropic: "Anthropic API",
-  openai: "OpenAI API",
-  morph: "Morph",
-  custom: "Custom endpoint",
-};
+/** Base providers in composer order; custom endpoints are appended at runtime. */
+const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph"];
 
 /**
  * Home (company/app v2 Home): ask about locally scanned projects. Answers use
@@ -89,8 +81,12 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
   // Projects scanned at least once (or scanning now), and the providers that are ready.
   const projects = projectOptions(scans);
   const root = projects.some((option) => option.value === project) ? project : "all";
-  const ready = PROVIDER_ORDER.filter((id) => settings?.providers.find((p) => p.id === id)?.ready);
-  const provider = (ready.includes(modelParam as ProviderId) ? modelParam : ready.includes(settings?.provider as ProviderId) ? settings!.provider : ready[0]) as ProviderId | undefined;
+  const order: ProviderRef[] = [...BASE_ORDER, ...(settings?.customEndpoints ?? []).map((e) => `custom:${e.id}` as ProviderRef)];
+  const ready = order.filter((ref) => settings?.providers.find((p) => p.id === ref)?.ready);
+  // The remembered pick, else the saved default, else the first ready provider.
+  const provider = (ready.includes(modelParam as ProviderRef) ? (modelParam as ProviderRef)
+    : ready.includes(settings?.provider as ProviderRef) ? (settings!.provider as ProviderRef)
+    : ready[0]) as ProviderRef | undefined;
 
   async function ask(text = input) {
     const message = text.trim();
@@ -144,6 +140,7 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
       providers={ready}
       provider={provider}
       onProviderChange={setModel}
+      customEndpoints={settings?.customEndpoints}
     />
   );
   const history = (
@@ -298,7 +295,7 @@ const MAX_HEIGHT = 200;
 
 function Composer({
   inputRef, variant, value, onChange, onSubmit, onStop, busy, sending,
-  projects, project, onProjectChange, providers, provider, onProviderChange,
+  projects, project, onProjectChange, providers, provider, onProviderChange, customEndpoints,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   variant: "home" | "chat";
@@ -311,9 +308,10 @@ function Composer({
   projects: { value: string; label: string }[];
   project: string;
   onProjectChange: (value: string) => void;
-  providers: ProviderId[];
-  provider?: ProviderId;
+  providers: ProviderRef[];
+  provider?: ProviderRef;
   onProviderChange: (value: string) => void;
+  customEndpoints: SettingsResponse["settings"]["customEndpoints"];
 }) {
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -360,14 +358,19 @@ function Composer({
           options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
         />
         <span className="composer-spacer" data-composer-pad="" />
-        {providers.length > 0 && provider && (
+        {providers.length > 0 && provider ? (
           <Select
             className="composer-pill"
             aria-label="Model"
             value={provider}
             onValueChange={onProviderChange}
-            options={providers.map((id) => ({ value: id, label: PROVIDER_LABEL[id], icon: <ProviderIcon provider={id} size={14} /> }))}
+            options={providers.map((id) => ({ value: id, label: providerLabel(id, customEndpoints), icon: <ProviderIcon provider={id} size={14} /> }))}
           />
+        ) : (
+          <a className="composer-pill composer-configure" href={routeHash("settings")}>
+            <Plug size={14} />
+            Configure provider
+          </a>
         )}
         {busy ? (
           <button type="button" className="composer-send" aria-label="Stop answering" title="Stop (Esc)" onClick={onStop}>

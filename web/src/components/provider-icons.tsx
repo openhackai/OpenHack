@@ -1,5 +1,5 @@
 import { useId, type SVGProps } from "react";
-import type { ProviderId } from "../../../src/shared/providers";
+import { isCustomRef, type ProviderRef } from "../../../src/shared/providers";
 import { Plug } from "./nucleo-icons";
 
 /**
@@ -67,7 +67,11 @@ function CodexMark(props: Props) {
 export function ProviderIcon({
   provider,
   ...props
-}: Props & { provider: ProviderId }) {
+}: Props & { provider: ProviderRef }) {
+  if (isCustomRef(provider)) {
+    const { size = 16, ...rest } = props;
+    return <Plug size={size} role="img" aria-label="Custom endpoint" {...(rest as object)} />;
+  }
   switch (provider) {
     case "openai":
       return <Mark viewBox="0 0 24 24" d={OPENAI} title="OpenAI" {...props} />;
@@ -79,10 +83,6 @@ export function ProviderIcon({
       return <CodexMark {...props} />;
     case "morph":
       return <Mark viewBox="0 -3.333 36.666 36.666" d={MORPH} title="Morph" fill="#99D52A" {...props} />;
-    case "custom": {
-      const { size = 16, ...rest } = props;
-      return <Plug size={size} role="img" aria-label="Custom endpoint" {...(rest as object)} />;
-    }
     case "claude-code":
       return (
         <Mark

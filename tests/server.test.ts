@@ -53,7 +53,7 @@ function fixtureWorkspace() {
   let changes = 0;
   const workspace: DashboardWorkspace = {
     getSettings: async () => settings,
-    updateSettings: async patch => { changes++; return { ...settings, ...patch, reasoning: patch.reasoning ?? undefined, custom: patch.custom ?? undefined }; },
+    updateSettings: async patch => { changes++; return { ...settings, ...patch, reasoning: patch.reasoning ?? undefined, customEndpoints: patch.customEndpoints ?? undefined }; },
     configureCredential: async () => { changes++; return settings; },
     removeCredential: async () => { changes++; return settings; },
     refreshProviders: async () => settings.providers,

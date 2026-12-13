@@ -4,8 +4,8 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { listProviderModels, morphCatalog } from "../providers/models";
-import { MORPH_BASE_URL, providerDefinitions } from "../shared/providers";
-import type { ProviderId, ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
+import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl } from "../harnesses/code-scanning/scanner";
 import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { stateFor, type Report } from "../harnesses/code-scanning/types";
@@ -56,32 +56,43 @@ export class LocalWorkspace {
     });
   }
   /** Scan settings with the chosen provider; its saved model only when it is the configured provider. */
-  private async chatClient(provider: ChatAsk["provider"]) {
+  private async chatClient(providerRaw: ChatAsk["provider"]) {
+    const provider = providerRaw as ProviderRef;
     if (this.closing) throw new Error("The scanner is shutting down.");
     const current = await this.getConfiguration();
     const switched = provider !== current.provider;
     const settings = settingsSchema.parse({...current, provider, ...(switched ? {model: await this.modelFor(provider, current), reasoning: undefined} : {})});
     const credentials = await readCredentials(this.home);
-    if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.custom);
+    if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
     return {client: this.clientFactory(settings, effectiveCredentials(credentials)), settings};
   }
+  /** The endpoint a custom provider ref points to, from the current settings. */
+  private endpointForRef(ref: ProviderRef, settings: Settings): CustomEndpoint | undefined {
+    return isCustomRef(ref) ? settings.customEndpoints?.find(e => e.id === customRefId(ref)) : undefined;
+  }
+  /** The saved key slot for a provider ref: the ref itself for the API providers, custom:<id> for endpoints. */
+  private keyForRef(ref: ProviderRef, credentials: ApiCredentials): string | undefined {
+    if (ref === "openai" || ref === "anthropic" || ref === "morph") return credentials[ref];
+    if (isCustomRef(ref)) return credentials[customKeyName(customRefId(ref))];
+    return undefined;
+  }
   /** A provider's saved model, else the first model it lists (live), else the built-in default. */
-  private async modelFor(provider: ProviderId, current: Settings): Promise<string> {
-    return current.models?.[provider] ?? await this.defaultModelFor(provider);
+  private async modelFor(provider: ProviderRef, current: Settings): Promise<string> {
+    return current.models?.[provider] ?? await this.defaultModelFor(provider, current);
   }
-  private async defaultModelFor(provider: ProviderId): Promise<string> {
-    if (!this.checkProvider) return defaultModel(provider);
-    const listed = await this.listModels(provider).catch(() => []);
-    return listed[0]?.id ?? defaultModel(provider);
+  private async defaultModelFor(provider: ProviderRef, settings?: Settings): Promise<string> {
+    if (!this.checkProvider) return isCustomRef(provider) ? "" : defaultModel(provider);
+    const listed = await this.listModels(provider, false, settings).catch(() => []);
+    return listed[0]?.id ?? (isCustomRef(provider) ? "" : defaultModel(provider));
   }
-  private modelCache = new Map<ProviderId, {expires: number; pending: Promise<ProviderModel[]>}>();
+  private modelCache = new Map<ProviderRef, {expires: number; pending: Promise<ProviderModel[]>}>();
   /** Live model list for a provider (API, or the signed-in CLI), cached for five minutes. */
-  async listModels(provider: ProviderId, refresh = false): Promise<ProviderModel[]> {
+  async listModels(provider: ProviderRef, refresh = false, settings?: Settings): Promise<ProviderModel[]> {
     const cached = this.modelCache.get(provider);
     if (!refresh && cached && cached.expires > Date.now()) return cached.pending;
     const credentials = effectiveCredentials(await readCredentials(this.home));
-    const key = provider === "openai" || provider === "anthropic" || provider === "morph" || provider === "custom" ? credentials[provider] : undefined;
-    const endpoint = provider === "custom" ? (await this.getConfiguration()).custom : undefined;
+    const key = this.keyForRef(provider, credentials);
+    const endpoint = this.endpointForRef(provider, settings ?? await this.getConfiguration());
     const pending = listProviderModels(provider, {key, endpoint});
     this.modelCache.set(provider, {expires: Date.now() + 5 * 60_000, pending});
     pending.catch(() => { if (this.modelCache.get(provider)?.pending === pending) this.modelCache.delete(provider); });
@@ -95,22 +106,25 @@ export class LocalWorkspace {
     const settings = await this.getConfiguration();
     const saved = await readCredentials(this.home);
     const credentials = effectiveCredentials(saved);
-    const statuses = await providerStatuses(false, saved, settings.custom);
-    const ready = (id: ProviderId) => !!statuses.find(status => status.id === id)?.ready;
-    const candidates: ProviderId[] = ["openai", "morph", "custom"];
-    const provider = providerDefinitions[settings.provider].pentests && ready(settings.provider) ? settings.provider : candidates.find(ready);
+    const endpoints = settings.customEndpoints ?? [];
+    const statuses = await providerStatuses(false, saved, endpoints);
+    const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
+    // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
+    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
+    const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
+    const provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
     if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
-    const model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider);
-    if (!model) return {ok: false, detail: "Choose a model for the custom endpoint in Settings."};
+    const model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
+    if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
     if (provider === "openai") return {ok: true, label: "the OpenAI API", model, api: "responses", key: credentials.openai!, reasoningEffort: "high"};
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
       const prices = await morphCatalog().then(catalog => catalog.find(item => item.id === model)?.prices).catch(() => undefined);
       return {ok: true, label: "Morph", model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
     }
-    const endpoint = settings.custom!;
+    const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
     return {
-      ok: true, label: endpoint.name, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key: credentials.custom ?? "",
+      ok: true, label: endpoint.name, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key: credentials[customKeyName(endpoint.id)] ?? "",
       ...(endpoint.auth === "header" ? {authHeader: endpoint.header} : {}), ...(endpoint.auth === "none" ? {noAuth: true} : {}),
     };
   }
@@ -135,15 +149,20 @@ export class LocalWorkspace {
     }
     catch (error) { if (!isMissing(error)) throw error; }
     const reasoning = reasoningEfforts.find(value => value === process.env.OPENAI_REASONING_EFFORT);
+    // A pre-array single `custom` endpoint is read then stripped before the strict parse.
+    const legacyCustom = persisted && typeof persisted === "object" ? (persisted as { custom?: { name?: string; baseUrl?: string; api?: string; auth?: string; header?: string } }).custom : undefined;
+    if (persisted && typeof persisted === "object" && "custom" in persisted) { const { custom: _drop, ...rest } = persisted as Record<string, unknown>; persisted = rest; }
     const parsed = settingsPatchSchema.safeParse(persisted);
     if (!parsed.success) throw new Error("Saved OpenHack settings are invalid. Restore a valid settings.json file in the data directory.");
     const saved = parsed.data;
-    const provider = saved.provider ?? "openai";
-    const defaults: Settings = {provider, model: defaultModel(provider), workers: 4, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
+    const provider: ProviderRef = saved.provider ?? "openai";
+    const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 4, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
     const merged = {...defaults, ...saved};
     // Older settings had one model; it belongs to the saved provider.
     const models = {[merged.provider]: merged.model, ...merged.models};
-    const settings = settingsSchema.parse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, custom: merged.custom ?? undefined});
+    // Migrate a pre-array single `custom` endpoint, if a file still had one.
+    const customEndpoints = merged.customEndpoints ?? (legacyCustom && legacyCustom.name && legacyCustom.baseUrl ? [{ id: crypto.randomUUID(), name: legacyCustom.name, baseUrl: legacyCustom.baseUrl, api: (legacyCustom.api === "responses" ? "responses" : "chat_completions") as "chat_completions" | "responses", auth: (["bearer", "header", "none"].includes(legacyCustom.auth ?? "") ? legacyCustom.auth : "bearer") as "bearer" | "header" | "none", header: legacyCustom.header ?? "" }] : undefined);
+    const settings = settingsSchema.parse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, customEndpoints});
     return settings;
   }
   async getSettings(): Promise<SettingsView> { return this.settingsView(await this.getConfiguration()); }
@@ -157,13 +176,13 @@ export class LocalWorkspace {
       const provider = valid.provider ?? current.provider;
       const models = {...current.models, ...valid.models};
       // The default provider's model is `model`; each provider keeps its own in `models`.
-      const model = valid.model ?? models[provider] ?? (switched ? await this.defaultModelFor(provider) : current.model);
+      const customEndpoints = valid.customEndpoints ?? current.customEndpoints ?? [];
+      const model = valid.model ?? models[provider] ?? (switched ? await this.defaultModelFor(provider, {...current, customEndpoints}) : current.model);
       models[provider] = model;
-      const merged = {...current, ...(switched ? {reasoning: undefined} : {}), ...valid, provider, model, models};
-      // `custom: null` removes the custom endpoint; a changed endpoint lists its models again.
-      const custom = valid.custom === null ? undefined : valid.custom ?? current.custom;
-      if (valid.custom !== undefined) this.modelCache.delete("custom");
-      const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined, custom});
+      const merged = {...current, ...(switched ? {reasoning: undefined} : {}), ...valid, provider, model, models, customEndpoints};
+      // A changed set of endpoints re-lists their models.
+      if (valid.customEndpoints !== undefined) for (const [key] of this.modelCache) if (isCustomRef(key)) this.modelCache.delete(key);
+      const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       await atomicJson(join(this.home, "settings.json"), {...settings, reasoning: settings.reasoning ?? null}, { durable: true });
       return this.settingsView(settings);
     } finally { await release(); }
@@ -171,7 +190,8 @@ export class LocalWorkspace {
   private async settingsView(settings: Settings): Promise<SettingsView> {
     const credentials = await readCredentials(this.home);
     const effective = effectiveCredentials(credentials);
-    return {...settings, home: this.home, apiKeyConfigured: settings.provider === "anthropic" ? !!effective.anthropic : settings.provider === "openai" ? !!effective.openai : false, providers: await providerStatuses(false, credentials, settings.custom)};
+    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
+    return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
   }
   async configureCredential(provider: CredentialProvider, key: string): Promise<SettingsView> {
     await saveCredential(this.home, provider, key);
@@ -184,7 +204,7 @@ export class LocalWorkspace {
     return this.getSettings();
   }
   async refreshProviders() {
-    return providerStatuses(true, await readCredentials(this.home), (await this.getConfiguration()).custom);
+    return providerStatuses(true, await readCredentials(this.home), (await this.getConfiguration()).customEndpoints ?? []);
   }
   private async visible(report: Report, store: Store): Promise<Report> {
     const local = this.active.get(report.id);
@@ -226,14 +246,16 @@ export class LocalWorkspace {
     return report.findings.map(finding => ({...finding, ...stateFor(finding.id, triage), key: `${report.id}:${finding.id}`, scanId: report.id, project: report.project, root: report.root}));
   }
   async getFinding(scanId: string, findingId: string): Promise<FindingRecord> {
-    const report = await this.getScan(scanId), finding = report.findings.find(item => item.id === findingId);
+    const report = await this.getScan(scanId), finding = report.findings.find(item => item.id === findingId)
+      ?? report.findings.flatMap(item => item.duplicateReports ?? []).find(item => item.id === findingId);
     if (!finding) throw new Error(`Finding ${findingId} not found.`);
     const triage = await new Store(report.root, this.home).triage();
     return {...finding, ...stateFor(findingId, triage), key: `${scanId}:${findingId}`, scanId, project: report.project, root: report.root};
   }
   async updateFinding(scanId: string, findingId: string, patch: TriagePatch): Promise<FindingRecord> {
     const valid = triagePatchSchema.parse(patch), report = await this.getScan(scanId);
-    const finding = report.findings.find(item => item.id === findingId);
+    const finding = report.findings.find(item => item.id === findingId)
+      ?? report.findings.flatMap(item => item.duplicateReports ?? []).find(item => item.id === findingId);
     if (!finding) throw new Error(`Finding ${findingId} not found.`);
     const triage = await new Store(report.root, this.home).update([findingId], valid);
     return {...finding, ...stateFor(findingId, triage), key: `${scanId}:${findingId}`, scanId, project: report.project, root: report.root};
@@ -253,7 +275,7 @@ export class LocalWorkspace {
       const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...valid};
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       const credentials = await readCredentials(this.home);
-      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.custom);
+      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       const report = newReport(root, settings.model);
       report.provider = settings.provider;
@@ -274,7 +296,7 @@ export class LocalWorkspace {
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
       const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
       const credentials = await readCredentials(this.home);
-      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.custom);
+      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       report.execution.steps = settings.steps;
       report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined;

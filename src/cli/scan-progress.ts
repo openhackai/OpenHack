@@ -1,6 +1,6 @@
 import { clearLine, cursorTo } from "node:readline";
 import type { Report } from "../harnesses/code-scanning/types";
-import { providerDefinitions } from "../shared/providers";
+import { providerLabel } from "../shared/providers";
 import { safe } from "./display";
 
 const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -60,7 +60,7 @@ export function startScanProgress(read: (id: string) => Promise<Report>) {
   return {
     attach(next: Report) {
       line(`Scanning ${next.root}`);
-      line(`Provider: ${providerDefinitions[next.provider ?? "openai"].label} · Model: ${next.model}`);
+      line(`Provider: ${providerLabel(next.provider ?? "openai")} · Model: ${next.model}`);
       line(`Scan: ${next.id} · Ctrl+C to stop and save`);
       update(next);
     },

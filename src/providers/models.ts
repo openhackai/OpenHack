@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { MORPH_BASE_URL, type CustomEndpoint, type ProviderId, type ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
@@ -19,14 +19,14 @@ export interface ModelListOptions {
 }
 
 /** Models a provider offers this machine, newest or recommended first. Never echoes provider error bodies. */
-export async function listProviderModels(provider: ProviderId, options: ModelListOptions = {}): Promise<ProviderModel[]> {
+export async function listProviderModels(provider: ProviderRef, options: ModelListOptions = {}): Promise<ProviderModel[]> {
   const signal = AbortSignal.any([options.signal ?? new AbortController().signal, AbortSignal.timeout(20_000)]);
   const request = options.request ?? fetch;
+  if (isCustomRef(provider)) return customModels(options.endpoint, options.key, request, signal);
   switch (provider) {
     case "openai": return openAIModels(options.key, request, signal);
     case "anthropic": return anthropicModels(options.key, request, signal);
     case "morph": return morphModels(options.key, request, signal);
-    case "custom": return customModels(options.endpoint, options.key, request, signal);
     case "codex": return codexModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   }

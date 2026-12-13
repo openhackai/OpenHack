@@ -178,7 +178,7 @@
     color: var(--fg-2);
   }
 }
-/* Providers: one row each, live status, model and default controls on the right. */
+/* Providers: collapsible rows. Collapsed shows status + chevron; expanding reveals controls. */
 .provider-note {
   margin: 4px 0 12px;
 }
@@ -189,15 +189,43 @@
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.provider-row {
+.provider-row + .provider-row {
+  border-top: 1px solid var(--line);
+}
+.provider-row-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 68px;
+  width: 100%;
+  min-height: 60px;
   padding: 12px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
 }
-.provider-row + .provider-row {
-  border-top: 1px solid var(--line);
+@media (hover: hover) {
+  .provider-row-head:hover {
+    background: var(--hover);
+  }
+  .provider-row[data-open="true"] .provider-row-head:hover {
+    background: none;
+  }
+}
+.provider-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--fg);
+}
+.provider-tile-add {
+  color: var(--fg-3);
 }
 .provider-row[data-ready="false"] .provider-tile {
   opacity: 0.56;
@@ -206,7 +234,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 1;
+  flex-shrink: 0;
   min-width: 0;
 }
 .provider-name {
@@ -233,16 +261,43 @@
   font-weight: 500;
   color: var(--fg-2);
 }
+.provider-row-status {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--fg-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.provider-row-model {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.provider-row-chevron {
+  flex-shrink: 0;
+  color: var(--fg-4);
+  transition: transform 150ms ease;
+}
+.provider-row[data-open="true"] .provider-row-chevron {
+  transform: rotate(180deg);
+}
+.provider-row-body {
+  padding: 0 16px 16px 60px;
+}
 .provider-status {
+  margin: 0 0 12px;
   font-size: 13px;
   line-height: 18px;
   color: var(--fg-3);
 }
-.provider-controls {
+.provider-row-controls {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .select-trigger.provider-model {
   width: 300px;
@@ -251,20 +306,73 @@
   padding: 0 10px;
   font-size: 13px;
 }
+.provider-model-input {
+  width: 300px;
+}
 .provider-loading {
   font-size: 13px;
   color: var(--fg-4);
 }
-@media (max-width: 900px) {
-  .provider-row {
-    flex-wrap: wrap;
-  }
-  .provider-controls {
-    width: 100%;
-    padding-left: 40px;
-    flex-wrap: wrap;
-  }
+
+/* Custom endpoint form (inline under the Add row, and inside the Edit dialog). */
+.custom-endpoint-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
-.provider-model-input {
-  width: 220px;
+.custom-endpoint-form .field {
+  margin-top: 0;
+}
+.custom-endpoint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialog-footer-spacer {
+  flex: 1;
+}
+
+/* Workspace rows in a card; a section-level save/restart bar below them. */
+.settings-rows {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.settings-rows .settings-row {
+  padding: 16px;
+  border-top: 0;
+}
+.settings-rows .settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+.settings-section-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.settings-restart {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--amber, var(--fg-2));
+}
+.settings-restart-link {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 900px) {
+  .provider-row-body {
+    padding-left: 16px;
+  }
+  .select-trigger.provider-model,
+  .provider-model-input {
+    width: 100%;
+  }
+  .provider-row-controls {
+    width: 100%;
+  }
 }

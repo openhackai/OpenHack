@@ -1,3 +1,4 @@
+import { codeLanguage } from "./code-language";
 import type { Finding, FindingRecord } from "../../src/shared/contracts";
 import type { PentestFindingRecord } from "../../src/shared/pentest";
 
@@ -19,8 +20,11 @@ export function findingMarkdown(
   md += `**File:** \`${root ? `${root}/` : ""}${finding.file}:${range}\`\n`;
   md += `\n### Description\n\n${finding.summary}\n`;
   if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
-  if (finding.evidence)
-    md += `\n### Vulnerable Code\n\n\`\`\`\n${finding.evidence}\n\`\`\`\n`;
+  if (finding.evidence) {
+    const longest = Math.max(2, ...(finding.evidence.match(/`+/g) ?? []).map(run => run.length));
+    const fence = "`".repeat(longest + 1);
+    md += `\n### Vulnerable Code\n\n${fence}${codeLanguage(finding.file)}\n${finding.evidence}\n${fence}\n`;
+  }
   if (finding.dataFlow) md += `\n### Data Flow\n\n${finding.dataFlow}\n`;
   if (finding.remediation)
     md += `\n### Recommended Fix\n\n${finding.remediation}\n`;

@@ -260,7 +260,7 @@ export function App() {
         <div className="sidebar-footer">
           <a
             href={routeHash("pro")}
-            className="sidebar-link"
+            className="sidebar-link sidebar-pro"
             aria-label="OpenHack Pro"
             title={rail ? "OpenHack Pro" : undefined}
             aria-current={route.page === "pro" ? "page" : undefined}

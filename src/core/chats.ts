@@ -8,7 +8,7 @@ import { buildSourceGraph } from "../harnesses/code-scanning/source-graph";
 import type { Report } from "../harnesses/code-scanning/types";
 import { chatAskSchema, chatSchema, type Chat, type ChatAsk, type ChatMessage, type ChatSummary } from "../shared/chat";
 import type { FindingRecord, Settings } from "../shared/contracts";
-import { providerDefinitions } from "../shared/providers";
+import { providerLabel } from "../shared/providers";
 import { atomicJson, isMissing, privateDirectory, readRegular, regularDirectory } from "./files";
 
 const idSchema = z.string().regex(/^[a-zA-Z0-9-]+$/, "Invalid chat ID.");
@@ -205,7 +205,7 @@ function toolStep(name: string, args: Record<string, unknown>): string {
 
 function chatPrompt(input: { root: string | null; scans: Report[]; findings: FindingRecord[]; files: string[]; history: { role: string; content: string }[]; question: string }): string {
   const scans = input.scans.slice(0, 40).map(scan => ({
-    project: scan.project, root: scan.root, state: scan.state, startedAt: scan.startedAt, provider: scan.provider ? providerDefinitions[scan.provider].label : undefined, model: scan.model,
+    project: scan.project, root: scan.root, state: scan.state, startedAt: scan.startedAt, provider: scan.provider ? providerLabel(scan.provider) : undefined, model: scan.model,
     findings: scan.findings.filter(f => f.validation !== "rejected").length,
   }));
   const findings = input.findings.filter(f => f.validation !== "rejected").map(f => ({

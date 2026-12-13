@@ -89,8 +89,8 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     return values.json ? json(finding) : console.log("Finding updated.");
   }
   if (command === "providers") {
-    const providers = await providerStatuses(true, await readCredentials(workspace.home), (await workspace.getConfiguration()).custom);
-    return values.json ? json(providers) : console.log(providers.map(provider => `${providerDefinitions[provider.id].label} (${provider.id}): ${provider.ready ? "ready" : "setup required"}\n  ${safe(provider.detail)}`).join("\n\n"));
+    const providers = await providerStatuses(true, await readCredentials(workspace.home), (await workspace.getConfiguration()).customEndpoints ?? []);
+    return values.json ? json(providers) : console.log(providers.map(provider => `${provider.id} ${provider.ready ? "ready" : "setup required"}\n  ${safe(provider.detail)}`).join("\n\n"));
   }
   if (command === "config") {
     if (positionals[1] === "set") {

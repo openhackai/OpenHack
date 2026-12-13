@@ -1,13 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
-import { Dots, File, Folder, GitHub, IconNavSettings, Monitor, Moon, Notes, Plug, Sun } from "./nucleo-icons";
-import { MOD, ShortcutHint } from "./Shortcuts";
+import { Dots, File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
 
-/** Settings sections (pages/SettingsPage.tsx), opened at ?section=. */
-const SECTIONS = [
-  { key: "provider", label: "Provider", Icon: Plug },
-  { key: "instructions", label: "System instructions", Icon: Notes },
-  { key: "workspace", label: "Workspace", Icon: Folder },
-] as const;
 const LINKS = [
   { href: "https://openhack.com/docs", label: "Docs", Icon: File },
   { href: "https://github.com/openhackai/OpenHack", label: "GitHub", Icon: GitHub },
@@ -22,9 +15,9 @@ const THEMES = [
 ] as const;
 
 /**
- * Sidebar settings menu (company/app v2 account menu): a quiet row at the
- * bottom of the sidebar (a gear button on the collapsed rail): Docs and
- * GitHub, then the Settings tabs and the theme switch.
+ * Sidebar "More" menu (company/app v2 account menu): a quiet row at the bottom
+ * of the sidebar (a dots button on the collapsed rail): Docs, GitHub, Settings,
+ * and the theme switch.
  */
 export function SidebarMenu({
   rail,
@@ -33,7 +26,7 @@ export function SidebarMenu({
   onThemeChange,
 }: {
   rail: boolean;
-  /** The current page lives in this menu (Settings or OpenHack Pro). */
+  /** The current page lives in this menu (Settings). */
   active: boolean;
   theme: ThemeChoice;
   onThemeChange: (theme: ThemeChoice) => void;
@@ -42,13 +35,12 @@ export function SidebarMenu({
     <Menu.Root>
       <Menu.Trigger
         className="sidebar-menu-trigger"
-        aria-label="Settings menu"
+        aria-label="More"
         data-active={active ? "true" : undefined}
-        title={rail ? "Settings" : undefined}
+        title={rail ? "More" : undefined}
       >
-        <IconNavSettings size={16} />
-        <span className="sidebar-menu-label">Settings</span>
-        <ShortcutHint keys={[MOD, ","]} />
+        <Dots size={16} />
+        <span className="sidebar-menu-label">More</span>
         <span className="sidebar-menu-dots" aria-hidden="true">
           <Dots size={14} />
         </span>
@@ -76,18 +68,13 @@ export function SidebarMenu({
               </Menu.LinkItem>
             ))}
             <Menu.Separator className="sidebar-menu-divider" />
-            {SECTIONS.map(({ key, label, Icon }) => (
-              <Menu.Item
-                key={key}
-                className="sidebar-menu-item"
-                onClick={() => {
-                  window.location.hash = `/settings${key === "provider" ? "" : `/${key}`}`;
-                }}
-              >
-                {label}
-                <Icon size={16} />
-              </Menu.Item>
-            ))}
+            <Menu.Item
+              className="sidebar-menu-item"
+              onClick={() => { window.location.hash = "/settings"; }}
+            >
+              Settings
+              <IconNavSettings size={16} />
+            </Menu.Item>
             <div className="sidebar-menu-theme">
               Theme
               <Menu.RadioGroup

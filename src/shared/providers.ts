@@ -1,12 +1,11 @@
 import { z } from "zod";
 
-export const providerIds = ["openai", "anthropic", "morph", "custom", "codex", "claude-code"] as const;
+export const providerIds = ["openai", "anthropic", "morph", "codex", "claude-code"] as const;
 export type ProviderId = typeof providerIds[number];
 export const providerDefinitions: Record<ProviderId, {label: string; defaultModel: string; description: string; pentests: boolean}> = {
   openai: {label: "OpenAI API", defaultModel: "gpt-5-mini", description: "Uses your OpenAI API key. Billed to your OpenAI API account.", pentests: true},
   anthropic: {label: "Anthropic API", defaultModel: "claude-sonnet-4-6", description: "Uses your Anthropic API key. Billed to your Anthropic API account.", pentests: false},
   morph: {label: "Morph", defaultModel: "morph-glm53-744b", description: "Uses your Morph API key. Open models served by Morph, billed to your Morph account.", pentests: true},
-  custom: {label: "Custom endpoint", defaultModel: "", description: "Any OpenAI-compatible endpoint: a gateway, a cloud deployment or a model on this machine.", pentests: true},
   codex: {label: "Codex login", defaultModel: "gpt-6-sol", description: "Uses your installed Codex CLI and its existing login. ChatGPT plan limits or API billing apply based on that login.", pentests: false},
   "claude-code": {label: "Claude Code login", defaultModel: "claude-opus-4-8", description: "Uses your installed Claude Code CLI and its Claude login. Your plan's usage limits apply.", pentests: false},
 };
@@ -19,6 +18,8 @@ export const MORPH_BASE_URL = "https://api.morphllm.com/v1";
  * its key. The key itself is a saved credential, never part of settings.
  */
 export const customEndpointSchema = z.object({
+  /** Stable id; the provider ref for this endpoint is `custom:<id>`. */
+  id: z.string().regex(/^[a-f0-9-]{36}$/),
   name: z.string().trim().min(1).max(60),
   baseUrl: z.string().trim().max(2048).url().refine(value => /^https?:\/\//i.test(value), "Use an http or https URL."),
   /** "chat_completions" (POST /chat/completions) or "responses" (POST /responses). */
@@ -29,8 +30,30 @@ export const customEndpointSchema = z.object({
 }).strict().refine(value => value.auth !== "header" || value.header.length > 0, { message: "Name the header that carries the key.", path: ["header"] });
 export type CustomEndpoint = z.infer<typeof customEndpointSchema>;
 
+/** Up to this many custom endpoints may be saved. */
+export const MAX_CUSTOM_ENDPOINTS = 20;
+export const customEndpointsSchema = z.array(customEndpointSchema).max(MAX_CUSTOM_ENDPOINTS)
+  .refine(list => new Set(list.map(e => e.id)).size === list.length, "Custom endpoint ids must be unique.");
+
+/**
+ * A provider reference: a base provider id, or `custom:<endpoint id>`. This is
+ * what `settings.provider` and the per-provider model record are keyed by.
+ */
+export type ProviderRef = ProviderId | `custom:${string}`;
+export const customRef = (id: string): ProviderRef => `custom:${id}`;
+export const isCustomRef = (ref: string): ref is `custom:${string}` => ref.startsWith("custom:");
+export const customRefId = (ref: string): string => ref.slice("custom:".length);
+/** The credential slot for an endpoint's key: `custom:<id>`. */
+export const customKeyName = (id: string): string => `custom:${id}`;
+
+/** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */
+export function providerLabel(ref: string, customEndpoints: { id: string; name: string }[] = []): string {
+  if (isCustomRef(ref)) return customEndpoints.find(e => e.id === customRefId(ref))?.name ?? "Custom endpoint";
+  return (providerDefinitions as Record<string, { label: string }>)[ref]?.label ?? ref;
+}
+
 export interface ProviderStatus {
-  id: ProviderId;
+  id: ProviderRef;
   ready: boolean;
   detail: string;
   credentialSource?: "environment" | "saved";

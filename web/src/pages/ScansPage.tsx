@@ -22,7 +22,7 @@ import {
 import { NewScanDialog } from "../components/NewScanDialog";
 import { ScanDetail } from "./ScanDetail";
 import { ProviderIcon } from "../components/provider-icons";
-import { providerDefinitions } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 
 export function ScansPage({
   scans,
@@ -201,7 +201,7 @@ export function ScansPage({
               <tbody>
                 {filtered.map((scan) => {
                   const href = `#/scans/${encodeURIComponent(scan.id)}`;
-                  const provider = scan.provider ?? "openai";
+                  const provider = (scan.provider ?? "openai") as ProviderRef;
                   const counts = (
                     ["critical", "high", "medium", "low"] as const
                   )
@@ -238,7 +238,7 @@ export function ScansPage({
                         <span className="provider-cell">
                           <ProviderIcon provider={provider} size={14} />
                           <span className="truncate">
-                            {providerDefinitions[provider].label}
+                            {providerLabel(provider)}
                             <small>{scan.model}</small>
                           </span>
                         </span>

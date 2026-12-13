@@ -494,3 +494,13 @@
 .composer textarea:focus-visible {
   outline: none;
 }
+.composer-configure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  color: var(--fg-2);
+}
+.composer-configure > svg {
+  opacity: 0.8;
+}

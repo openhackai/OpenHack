@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { providerIds } from "../../shared/providers";
+import { providerIds, isCustomRef } from "../../shared/providers";
 
 export const MAX_WORKERS = 32;
 export const severities = ["critical", "high", "medium", "low"] as const;
@@ -25,8 +25,11 @@ export const verdictSchema = z.object({
   verdict: z.enum(["validated", "rejected", "uncertain"]),
   reason: z.string().min(1).max(5000), severity: z.enum(severities),
 });
-export const findingSchema = candidateSchema.extend({
+const reviewedCandidateSchema = candidateSchema.extend({
   id: z.string(), validation: z.enum(["pending", "validated", "rejected", "uncertain"]), validationReason: z.string(),
+});
+export const findingSchema = reviewedCandidateSchema.extend({
+  duplicateReports: z.array(reviewedCandidateSchema).optional(),
 });
 export const triageSchema = z.object({ status: z.enum(statuses), note: z.string().max(10000), updatedAt: z.string() });
 export const agentEventSchema = z.object({ at: z.string(), actor: z.string(), text: z.string(), tone: z.enum(["success", "warning", "danger"]).optional() });
@@ -50,7 +53,7 @@ export const executionSchema = z.object({
   planVersion: z.literal(2).optional(),
 });
 export const reportSchema = z.object({
-  provider: z.enum(providerIds).optional(),
+  provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)).optional(),
   version: z.literal(1), id: z.string(), project: z.string(), root: z.string(), model: z.string(),
   startedAt: z.string(), finishedAt: z.string().optional(),
   state: z.enum(["running", "complete", "cancelled", "failed", "partial"]), phase: z.string(), error: z.string().optional(),
