@@ -3,7 +3,7 @@ import type { Project } from "./project";
 import type { Report, SourceSegment } from "./types";
 
 export function sourcePriority(path: string) {
-  if (/(^|\/)(test[s]?|__tests__|docs|fixtures)(\/|\.)/.test(path) || /\.(md|test\.[jt]sx?|spec\.[jt]sx?)$/.test(path)) return 3;
+  if (/(^|\/)(test[s]?|__tests__|docs|fixtures)(\/|\.)/.test(path) || /\.(md|test\.[cm]?[jt]sx?|spec\.[cm]?[jt]sx?)$/.test(path)) return 3;
   if (/^(package\.json|pyproject\.toml|go\.mod|Cargo\.toml|Gemfile|composer\.json|.*config\.[cm]?[jt]s)$/.test(basename(path))) return 0;
   if (/(^|\/)(auth|middleware|api|routes|controllers|server|services|lib)(\/|\.)/.test(path)) return 1;
   return 2;
