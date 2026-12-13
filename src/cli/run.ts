@@ -4,7 +4,7 @@ import { providerDefinitions } from "../shared/providers";
 import { LocalWorkspace } from "../core/workspace";
 import { runDashboard, startDashboardBackground, getDashboardStatus, stopDashboard } from "./dashboard";
 import { readCredentials } from "../core/credentials";
-import { rank, severities, statuses } from "../harness/types";
+import { rank, severities, statuses } from "../harnesses/code-scanning/types";
 import { settingsPatchSchema } from "../shared/contracts";
 import { parseCli, scanOptions, helpFor, commandName, validateCli } from "./args";
 import { printScans, printFindings, printScan, safe } from "./display";
@@ -89,7 +89,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     return values.json ? json(finding) : console.log("Finding updated.");
   }
   if (command === "providers") {
-    const providers = await providerStatuses(true, await readCredentials(workspace.home));
+    const providers = await providerStatuses(true, await readCredentials(workspace.home), (await workspace.getConfiguration()).custom);
     return values.json ? json(providers) : console.log(providers.map(provider => `${providerDefinitions[provider.id].label} (${provider.id}): ${provider.ready ? "ready" : "setup required"}\n  ${safe(provider.detail)}`).join("\n\n"));
   }
   if (command === "config") {

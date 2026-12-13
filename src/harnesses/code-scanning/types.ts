@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { providerIds } from "../shared/providers";
+import { providerIds } from "../../shared/providers";
 
 export const MAX_WORKERS = 32;
 export const severities = ["critical", "high", "medium", "low"] as const;

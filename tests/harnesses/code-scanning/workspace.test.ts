@@ -2,10 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, writeFile, readFile, stat, rm, symlink, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LocalWorkspace } from "../../src/core/workspace";
-import { Store } from "../../src/harness/store";
-import { newReport, initializeExecution } from "../../src/harness/scanner";
-import type { AgentClient } from "../../src/harness/openai";
+import { LocalWorkspace } from "../../../src/core/workspace";
+import { Store } from "../../../src/harnesses/code-scanning/store";
+import { newReport, initializeExecution } from "../../../src/harnesses/code-scanning/scanner";
+import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { withReviews } from "./review-fixture";
 
 const dirs: string[] = [];

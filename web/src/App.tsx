@@ -10,11 +10,13 @@ import type {
   Report,
   ScansResponse,
 } from "../../src/shared/contracts";
+import type { PentestFindingRecord, PentestFindingsResponse } from "../../src/shared/pentest";
 import { request, errorMessage } from "./api";
 import { GroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
 import {
   IconNavHome,
   IconNavOverview,
+  IconNavPentests,
   IconNavProjects,
   IconNavScans,
   IconNavShield,
@@ -26,11 +28,12 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ProPage } from "./pages/ProPage";
 import { HomePage } from "./pages/HomePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
+import { PentestsPage } from "./pages/pentests/PentestsPage";
 import { useRequestGate } from "./use-request-gate";
 import { hashParts, replaceRoute } from "./url-state";
 
-export type Page = "home" | "dashboard" | "scans" | "findings" | "projects" | "pro" | "settings";
-const PAGES: readonly Page[] = ["dashboard", "scans", "findings", "projects", "pro", "settings"];
+export type Page = "home" | "dashboard" | "scans" | "findings" | "pentests" | "projects" | "pro" | "settings";
+const PAGES: readonly Page[] = ["dashboard", "scans", "findings", "pentests", "projects", "pro", "settings"];
 function decode(value?: string) {
   if (!value) return undefined;
   try {
@@ -41,12 +44,13 @@ function decode(value?: string) {
 }
 /** "#/" is Home, "#/chat/<id>" an open Home chat; filters ride in the hash query (url-state.ts). */
 function readRoute() {
-  const [page, id, sub] = hashParts().path.split("/");
-  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined };
+  const [page, id, sub, extra] = hashParts().path.split("/");
+  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined, extra: undefined };
   return {
     page: (PAGES as readonly string[]).includes(page ?? "") ? (page as Page) : "home",
     id: decode(id),
     sub: decode(sub),
+    extra: decode(extra),
   };
 }
 export function routeHash(page: Page, id?: string, sub?: string) {
@@ -63,6 +67,7 @@ const NAV_ITEMS = [
   { page: "dashboard", label: "Dashboard", Icon: IconNavOverview },
   { page: "scans", label: "Scans", Icon: IconNavScans },
   { page: "findings", label: "Findings", Icon: IconNavShield },
+  { page: "pentests", label: "Pentests", Icon: IconNavPentests },
   { page: "projects", label: "Projects", Icon: IconNavProjects },
 ] as const;
 
@@ -107,6 +112,7 @@ export function App() {
   const [route, setRoute] = useState(readRoute);
   const [scans, setScans] = useState<Report[]>([]);
   const [findings, setFindings] = useState<FindingRecord[]>([]);
+  const [pentestFindings, setPentestFindings] = useState<PentestFindingRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -126,13 +132,16 @@ export function App() {
   const refresh = useCallback(async () => {
     const signal = refreshGate.begin(true)!;
     try {
-      const [scanResult, findingResult] = await Promise.all([
+      const [scanResult, findingResult, pentestResult] = await Promise.all([
         request<ScansResponse>("/scans", { signal }),
         request<FindingsResponse>("/findings", { signal }),
+        // An install without the pentest engine still shows code findings.
+        request<PentestFindingsResponse>("/pentests/findings", { signal }).catch(() => ({ findings: [] })),
       ]);
       if (!refreshGate.owns(signal)) return;
       setScans(scanResult.scans);
       setFindings(findingResult.findings);
+      setPentestFindings(pentestResult.findings);
       setError(null);
     } catch (failure) {
       if (refreshGate.owns(signal)) setError(errorMessage(failure));
@@ -292,11 +301,14 @@ export function App() {
         )}
         {route.page === "findings" && (
           <FindingsPage
-            findings={settledFindings}
+            findings={[...settledFindings, ...pentestFindings]}
             loading={loading}
             selectedId={route.id}
             refresh={refresh}
           />
+        )}
+        {route.page === "pentests" && (
+          <PentestsPage id={route.id} sub={route.sub} extra={route.extra} refreshFindings={refresh} />
         )}
         {route.page === "projects" && (
           <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />

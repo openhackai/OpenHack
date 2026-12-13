@@ -3,11 +3,11 @@ import { test, expect } from "bun:test";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { inventory } from "../../src/harness/project";
-import { planSource, coverageSummary } from "../../src/harness/coverage";
-import { newReport, scan } from "../../src/harness/scanner";
-import { Store } from "../../src/harness/store";
-import { OpenAIClient, type AgentClient, type AgentOptions } from "../../src/harness/openai";
+import { inventory } from "../../../src/harnesses/code-scanning/project";
+import { planSource, coverageSummary } from "../../../src/harnesses/code-scanning/coverage";
+import { newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
+import { Store } from "../../../src/harnesses/code-scanning/store";
+import { OpenAIClient, type AgentClient, type AgentOptions } from "../../../src/harnesses/code-scanning/openai";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
 
 test("large repository includes manifests and assigns every source byte, including late files", async () => {
@@ -121,7 +121,7 @@ test("recovery replaces a parent budget warning with the remaining source blocke
 });
 
 test("production entry points take priority over test files containing api/lib paths", async () => {
-  const { sourcePriority } = await import("../../src/harness/coverage");
+  const { sourcePriority } = await import("../../../src/harnesses/code-scanning/coverage");
   expect(sourcePriority("app/api/route.ts")).toBeLessThan(sourcePriority("__tests__/api/route.test.ts"));
   expect(sourcePriority("lib/auth.ts")).toBeLessThan(sourcePriority("docs/lib/auth.md"));
 });

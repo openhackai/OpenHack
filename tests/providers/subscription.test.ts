@@ -6,9 +6,9 @@ import { z } from "zod";
 import { CodexClient, ClaudeCodeClient, probeSubscriptionLogin } from "../../src/providers/subscription";
 import { subscriptionEnvironment, runCli, type CliRequest, type CliRunner } from "../../src/providers/cli-process";
 import { parseAnswer, inspectEvent, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection } from "../../src/providers/cli-protocol";
-import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harness/tools";
-import { reconSchema } from "../../src/harness/types";
-import type { AgentOptions } from "../../src/harness/openai";
+import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harnesses/code-scanning/tools";
+import { reconSchema } from "../../src/harnesses/code-scanning/types";
+import type { AgentOptions } from "../../src/harnesses/code-scanning/openai";
 
 const schema = z.object({summary: z.string()});
 function options(overrides: Partial<AgentOptions<z.infer<typeof schema>>> = {}): AgentOptions<z.infer<typeof schema>> {

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, symlink, writeFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { readSnapshotBytes, type SourceReader } from "../../src/harness/source-reader";
-import { inventory } from "../../src/harness/project";
+import { readSnapshotBytes, type SourceReader } from "../../../src/harnesses/code-scanning/source-reader";
+import { inventory } from "../../../src/harnesses/code-scanning/project";
 
 function reader(source: string, chunkSize = 3): SourceReader {
   const bytes = Buffer.from(source);

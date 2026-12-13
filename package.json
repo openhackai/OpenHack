@@ -11,6 +11,7 @@
     "bin",
     "dist/cli.js",
     "dist/web",
+    "dist/pentest-engine",
     "README.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"

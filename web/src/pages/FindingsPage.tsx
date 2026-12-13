@@ -2,14 +2,13 @@ import { projectOptions } from "../project-options";
 import { Button } from "../components/controls/Button";
 import { Checkbox } from "../components/controls/Checkbox";
 import { Select } from "../components/controls/Select";
-import { GitHub, RefreshCw } from "../components/nucleo-icons";
-import type { FindingRecord } from "../../../src/shared/contracts";
+import { GitHub, Globe, RefreshCw } from "../components/nucleo-icons";
 import { routeHash } from "../App";
 import { currentQuery, useUrlState } from "../url-state";
 import { EmptyState, Loading } from "../components/ui";
 import { CopyForAgent } from "../components/CopyForAgent";
-import { findingsMarkdown } from "../agent-markdown";
-import { FindingsInbox } from "../components/FindingsInbox";
+import { mixedFindingsMarkdown } from "../agent-markdown";
+import { FindingsInbox, isPentestFinding, type InboxFinding } from "../components/FindingsInbox";
 
 export function FindingsPage({
   findings,
@@ -17,7 +16,8 @@ export function FindingsPage({
   selectedId,
   refresh,
 }: {
-  findings: FindingRecord[];
+  /** Code-scan findings and pentest findings, side by side. */
+  findings: InboxFinding[];
   loading: boolean;
   selectedId?: string;
   refresh: () => Promise<void>;
@@ -27,11 +27,18 @@ export function FindingsPage({
   const [rejected, setRejected] = useUrlState("rejected", "");
   const includeRejected = rejected === "1";
   const setIncludeRejected = (value: boolean) => setRejected(value ? "1" : "");
-  const projects = projectOptions(findings);
+  // One filter for where findings come from: all, every code scan, every pentest, or one project or pentest.
+  const code = findings.filter((finding) => !isPentestFinding(finding));
+  const pentests = [...new Map(findings.filter(isPentestFinding).map((finding) => [finding.engagementId, finding.engagementName])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1]));
+  const projects = projectOptions(code as { root: string; project: string }[]);
+  const inScope = (finding: InboxFinding) => {
+    if (project === "all") return true;
+    if (isPentestFinding(finding)) return project === "pentests" || project === `pentest:${finding.engagementId}`;
+    return project === "code" || finding.root === project;
+  };
   const scoped = findings.filter(
-    (finding) =>
-      (includeRejected || finding.validation !== "rejected") &&
-      (project === "all" || finding.root === project),
+    (finding) => (includeRejected || finding.validation !== "rejected") && inScope(finding),
   );
   const open = scoped.filter((finding) => finding.status === "open").length;
   const header = (
@@ -52,12 +59,7 @@ export function FindingsPage({
         <CopyForAgent
           disabled={!open}
           label={open > 1 ? `Copy ${open} open for Agent` : "Copy for Agent"}
-          markdown={() =>
-            findingsMarkdown(
-              scoped.filter((finding) => finding.status === "open"),
-              project === "all" ? {} : { project: scoped[0]?.project, root: project },
-            )
-          }
+          markdown={() => mixedFindingsMarkdown(scoped.filter((finding) => finding.status === "open"))}
         />
         <Button
           className="button icon-button"
@@ -75,7 +77,17 @@ export function FindingsPage({
       aria-label="Filter by project"
       value={project}
       onValueChange={setProject}
-      options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
+      options={[
+        { value: "all", label: pentests.length ? "All findings" : "All projects", icon: <GitHub size={14} /> },
+        ...(pentests.length && projects.length
+          ? [
+              { value: "code", label: "All code scans", icon: <GitHub size={14} /> },
+              { value: "pentests", label: "All pentests", icon: <Globe size={14} /> },
+            ]
+          : []),
+        ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> })),
+        ...pentests.map(([id, name]) => ({ value: `pentest:${id}`, label: name, icon: <Globe size={14} /> })),
+      ]}
     />
   );
   return (
@@ -89,7 +101,7 @@ export function FindingsPage({
         <>
           {header}
           <EmptyState title="No findings yet">
-            Findings from your latest project scans will appear here.
+            Findings from your latest project scans and pentests will appear here.
           </EmptyState>
         </>
       ) : (

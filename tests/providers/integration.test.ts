@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalWorkspace } from "../../src/core/workspace";
 import { defaultModel } from "../../src/providers";
-import { initializeExecution, newReport } from "../../src/harness/scanner";
-import { Store } from "../../src/harness/store";
-import type { AgentClient } from "../../src/harness/openai";
+import { initializeExecution, newReport } from "../../src/harnesses/code-scanning/scanner";
+import { Store } from "../../src/harnesses/code-scanning/store";
+import type { AgentClient } from "../../src/harnesses/code-scanning/openai";
 import type { Settings } from "../../src/shared/contracts";
-import { withReviews } from "../harness/review-fixture";
+import { withReviews } from "../harnesses/code-scanning/review-fixture";
 
 const roots: string[] = [], workspaces: LocalWorkspace[] = [];
 afterEach(async () => {

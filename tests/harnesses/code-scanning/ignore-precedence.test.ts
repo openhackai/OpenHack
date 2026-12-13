@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inventory } from "../../src/harness/project";
+import { inventory } from "../../../src/harnesses/code-scanning/project";
 
 test("nested ignore exceptions override ancestor patterns without reopening excluded directories or secrets", async () => {
   const root = await mkdtemp(join(tmpdir(), "openhack-ignore-"));

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { AgentClient, AgentOptions, ReasoningEffort } from "../harness/openai";
-import { systemPrompt } from "../harness/prompts";
-import { scanTools, parseScanToolArguments } from "../harness/tools";
+import type { AgentClient, AgentOptions, ReasoningEffort } from "../harnesses/code-scanning/openai";
+import { systemPrompt } from "../harnesses/code-scanning/prompts";
+import { scanTools, parseScanToolArguments } from "../harnesses/code-scanning/tools";
 
 type Request = (url: string, init: RequestInit) => Promise<Response>;
 type Block = { type: string; [key: string]: unknown };

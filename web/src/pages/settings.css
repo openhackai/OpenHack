@@ -265,3 +265,6 @@
     flex-wrap: wrap;
   }
 }
+.provider-model-input {
+  width: 220px;
+}

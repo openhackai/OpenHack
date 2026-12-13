@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reportSchema, triageSchema, type Report, type TriageMap, type Triage } from "./types";
-import { atomicJson, dataHome, isMissing, privateDirectory, processAlive, processLock, readRegular, regularDirectory } from "../core/files";
+import { atomicJson, dataHome, isMissing, privateDirectory, processAlive, processLock, readRegular, regularDirectory } from "../../core/files";
 
 const idSchema = z.string().regex(/^[a-zA-Z0-9-]+$/, "Invalid scan ID.");
 export const projectId = (root: string): string => createHash("sha256").update(resolve(root)).digest("hex").slice(0, 32);

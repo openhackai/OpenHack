@@ -1,4 +1,5 @@
-import type { Finding } from "../../src/shared/contracts";
+import type { Finding, FindingRecord } from "../../src/shared/contracts";
+import type { PentestFindingRecord } from "../../src/shared/pentest";
 
 const ORDER = ["critical", "high", "medium", "low"];
 
@@ -51,5 +52,36 @@ export function findingsMarkdown(
       ),
     )
     .join("\n\n---\n\n");
+  return md;
+}
+
+/** A pentest finding as a task: reproduce against the running app, fix the cause, re-run the proof. */
+export function pentestFindingMarkdown(finding: PentestFindingRecord, heading = "##") {
+  let md = `${heading} ${finding.title}\n\n`;
+  md += `**Severity:** ${finding.severity.toUpperCase()}\n`;
+  md += `**Category:** ${finding.cwe}${finding.vulnerability_class ? ` (${finding.vulnerability_class})` : ""}\n`;
+  md += `**Endpoint:** \`${finding.endpoint}\`\n`;
+  md += `**Target:** ${finding.targetUrl}\n`;
+  if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
+  if (finding.steps) md += `\n### Steps to Reproduce\n\n${finding.steps}\n`;
+  if (finding.request_evidence) md += `\n### Request\n\n\`\`\`http\n${finding.request_evidence}\n\`\`\`\n`;
+  if (finding.response_evidence) md += `\n### Response\n\n\`\`\`http\n${finding.response_evidence}\n\`\`\`\n`;
+  if (finding.poc?.script) md += `\n### Proof of Concept\n\n\`\`\`\n${finding.poc.script}\n\`\`\`\n`;
+  if (finding.remediation) md += `\n### Recommended Fix\n\n${finding.remediation}\n`;
+  return md.trim();
+}
+
+/** Code and pentest findings together, most severe first. */
+export function mixedFindingsMarkdown(findings: (FindingRecord | PentestFindingRecord)[]) {
+  const code = findings.filter((finding): finding is FindingRecord => !("source" in finding));
+  const pentest = findings.filter((finding): finding is PentestFindingRecord => "source" in finding);
+  if (!pentest.length) return findingsMarkdown(code);
+  if (!code.length && pentest.length === 1) return pentestFindingMarkdown(pentest[0]!);
+  const sorted = [...findings].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
+  let md = `# Fix ${sorted.length} security findings\n\n`;
+  md += "Work through them in order. For each one, confirm the issue, apply the recommended fix, and keep behaviour otherwise unchanged.\n\n";
+  md += sorted.map((finding, index) => "source" in finding
+    ? pentestFindingMarkdown({ ...finding, title: `${index + 1}. ${finding.title}` })
+    : findingMarkdown({ ...finding, title: `${index + 1}. ${finding.title}` }, finding.root)).join("\n\n---\n\n");
   return md;
 }

@@ -9,6 +9,7 @@ export const NAV_SHORTCUT_LETTERS: Partial<Record<Page, string>> = {
   dashboard: "D",
   scans: "S",
   findings: "F",
+  pentests: "T",
   projects: "P",
 };
 const SEQUENCE_MS = 1500;
@@ -143,6 +144,7 @@ const SECTIONS: { title: string; rows: [string, string[]][] }[] = [
       ["Go to Dashboard", ["G", "D"]],
       ["Go to Scans", ["G", "S"]],
       ["Go to Findings", ["G", "F"]],
+      ["Go to Pentests", ["G", "T"]],
       ["Go to Projects", ["G", "P"]],
       ["Open Settings", [MOD, ","]],
     ],

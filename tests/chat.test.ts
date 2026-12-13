@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalWorkspace } from "../src/core/workspace";
-import { newReport } from "../src/harness/scanner";
-import { Store } from "../src/harness/store";
-import type { AgentClient, AgentOptions } from "../src/harness/openai";
+import { newReport } from "../src/harnesses/code-scanning/scanner";
+import { Store } from "../src/harnesses/code-scanning/store";
+import type { AgentClient, AgentOptions } from "../src/harnesses/code-scanning/openai";
 import type { Chat } from "../src/shared/chat";
 import { startDashboard } from "../src/server";
 

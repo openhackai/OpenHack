@@ -170,6 +170,7 @@
 .inbox-project-chip {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   height: 20px;
   min-width: 0;
   max-width: 240px;
@@ -584,4 +585,14 @@
 .findings-inbox .select-trigger.inbox-project .select-value {
   flex: 1;
   text-align: left;
+}
+.inbox-project-chip > svg {
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+.fd-subheading {
+  margin: 12px 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-3);
 }

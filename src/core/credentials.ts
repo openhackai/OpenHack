@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { z } from "zod";
 import { atomicJson, dataHome, isMissing, privateDirectory, processLock, regularDirectory } from "./files";
 
-export const credentialProviders = ["openai", "anthropic"] as const;
+export const credentialProviders = ["openai", "anthropic", "morph", "custom"] as const;
 export type CredentialProvider = typeof credentialProviders[number];
-export interface ApiCredentials { openai?: string; anthropic?: string }
+export interface ApiCredentials { openai?: string; anthropic?: string; morph?: string; custom?: string }
+/** The environment variable that overrides each saved key. The custom endpoint has none. */
+export const credentialVariables: Partial<Record<CredentialProvider, string>> = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", morph: "MORPH_API_KEY" };
 const providerSchema = z.enum(credentialProviders);
 const keySchema = z.string().trim().min(1).max(8192).regex(/^[^\s\u0000-\u001f\u007f]+$/);
-const credentialsSchema = z.object({openai: keySchema.optional(), anthropic: keySchema.optional()}).strict();
+const credentialsSchema = z.object({openai: keySchema.optional(), anthropic: keySchema.optional(), morph: keySchema.optional(), custom: keySchema.optional()}).strict();
 
 /** For internal provider setup only. Never put this result in an API response, report, or log. */
 export async function readCredentials(home?: string): Promise<ApiCredentials> {
@@ -34,6 +36,8 @@ export function effectiveCredentials(saved: ApiCredentials = {}, env: NodeJS.Pro
   return {
     openai: env.OPENAI_API_KEY?.trim() || saved.openai,
     anthropic: env.ANTHROPIC_API_KEY?.trim() || saved.anthropic,
+    morph: env.MORPH_API_KEY?.trim() || saved.morph,
+    custom: saved.custom,
   };
 }
 

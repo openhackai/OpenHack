@@ -1425,6 +1425,9 @@ kbd,
   background: none;
   border-radius: 0;
 }
+.dialog-footer-spacer {
+  flex: 1;
+}
 .dialog-footer .button {
   min-height: 30px;
   padding: 5px 12px;

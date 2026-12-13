@@ -25,7 +25,7 @@ test("actual scan command uses cwd, persists selected providers, and scopes list
   await writeFile(fixture, `
 import { LocalWorkspace } from ${JSON.stringify(resolve("src/core/workspace.ts"))};
 import { runCli } from ${JSON.stringify(resolve("src/cli/run.ts"))};
-import { withReviews } from ${JSON.stringify(resolve("tests/harness/review-fixture.ts"))};
+import { withReviews } from ${JSON.stringify(resolve("tests/harnesses/code-scanning/review-fixture.ts"))};
 const workspace = new LocalWorkspace({home: ${JSON.stringify(home)}, clientFactory: () => ({
   async run(options) {
     options.signal.throwIfAborted();

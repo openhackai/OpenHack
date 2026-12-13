@@ -1,6 +1,7 @@
 export {
   IconNavHome,
   IconNavOverview,
+  IconNavPentests,
   IconNavProjects,
   IconNavScans,
   IconNavShield,

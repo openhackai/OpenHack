@@ -8,8 +8,8 @@ import { FolderPickerError, NO_NATIVE_PICKER, type FolderPicker } from "../src/s
 import type { FindingRecord, Report, SettingsView } from "../src/shared/contracts";
 import type { Chat } from "../src/shared/chat";
 import { LocalWorkspace } from "../src/core/workspace";
-import type { AgentClient } from "../src/harness/openai";
-import { withReviews } from "./harness/review-fixture";
+import type { AgentClient } from "../src/harnesses/code-scanning/openai";
+import { withReviews } from "./harnesses/code-scanning/review-fixture";
 import { version } from "../package.json";
 
 const servers: Bun.Server<void>[] = [];
@@ -53,7 +53,7 @@ function fixtureWorkspace() {
   let changes = 0;
   const workspace: DashboardWorkspace = {
     getSettings: async () => settings,
-    updateSettings: async patch => { changes++; return { ...settings, ...patch, reasoning: patch.reasoning ?? undefined }; },
+    updateSettings: async patch => { changes++; return { ...settings, ...patch, reasoning: patch.reasoning ?? undefined, custom: patch.custom ?? undefined }; },
     configureCredential: async () => { changes++; return settings; },
     removeCredential: async () => { changes++; return settings; },
     refreshProviders: async () => settings.providers,

@@ -21,7 +21,8 @@ const responseSchema = z.object({
 });
 
 export class OpenAIClient implements AgentClient {
-  constructor(private key: string, private model: string, private base = "https://api.openai.com/v1", private request: (url: string, init: RequestInit) => Promise<Response> = fetch, private reasoningEffort?: ReasoningEffort) {
+  /** `label` names the provider in errors: "OpenAI", or a custom endpoint speaking the Responses API. */
+  constructor(private key: string, private model: string, private base = "https://api.openai.com/v1", private request: (url: string, init: RequestInit) => Promise<Response> = fetch, private reasoningEffort?: ReasoningEffort, private label = "OpenAI") {
     if (!key.trim()) throw new Error("Set OPENAI_API_KEY in your shell to scan.");
   }
   private async post(body: unknown, signal: AbortSignal, beforeRequest?: () => Promise<void>, onEvent?: (message: string) => void) {
@@ -46,8 +47,8 @@ export class OpenAIClient implements AgentClient {
       } catch (error: any) {
         if (signal.aborted) throw signal.reason;
         const transient = error instanceof TypeError || ["TimeoutError", "AbortError"].includes(error?.name) || ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EPIPE"].includes(error?.code);
-        if (!transient) throw new Error("OpenAI returned an invalid response; this pass is incomplete.");
-        if (attempt === 2) throw new Error("OpenAI request failed after 3 attempts (timeout or connection failure). The task can be resumed.");
+        if (!transient) throw new Error(`${this.label} returned an invalid response; this pass is incomplete.`);
+        if (attempt === 2) throw new Error(`${this.label} request failed after 3 attempts (timeout or connection failure). The task can be resumed.`);
         onEvent?.(`Provider request interrupted; retry ${attempt + 2}/3 after ${2 ** attempt}s.`);
         await wait(2 ** attempt); continue;
       }
@@ -70,9 +71,9 @@ export class OpenAIClient implements AgentClient {
       }
       await response.body?.cancel().catch(() => {});
       const hint = response.status === 401 ? "Check OPENAI_API_KEY." : response.status === 400 ? "Request rejected; check model support and request parameters." : response.status === 404 ? "Check the model ID and endpoint." : response.status === 429 ? "Rate limit or quota exceeded." : "The provider request failed.";
-      throw new Error(`OpenAI HTTP ${response.status}${detail}. ${hint}`);
+      throw new Error(`${this.label} HTTP ${response.status}${detail}. ${hint}`);
     }
-    throw new Error("OpenAI retry limit reached.");
+    throw new Error(`${this.label} retry limit reached.`);
   }
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const input: unknown[] = [{ role: "user", content: `${options.prompt}\n\nCoordinator budget: at most ${options.steps} tool rounds. Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
@@ -91,10 +92,10 @@ export class OpenAIClient implements AgentClient {
       }, options.signal, options.beforeRequest, options.onEvent);
       options.onUsage(response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, response.usage?.input_tokens_details?.cached_tokens ?? 0);
       options.signal.throwIfAborted();
-      if (response.status !== "completed") throw new Error("OpenAI stopped before completing this pass; scan results are incomplete.");
+      if (response.status !== "completed") throw new Error(`${this.label} stopped before completing this pass; scan results are incomplete.`);
       const output = response.output as Output[];
-      if (!Array.isArray(output)) throw new Error("OpenAI response has no output.");
-      if (output.some(item => !["message", "reasoning", "function_call"].includes(item.type))) throw new Error("OpenAI returned an unsupported output type; this pass is incomplete.");
+      if (!Array.isArray(output)) throw new Error(`${this.label} response has no output.`);
+      if (output.some(item => !["message", "reasoning", "function_call"].includes(item.type))) throw new Error(`${this.label} returned an unsupported output type; this pass is incomplete.`);
       input.push(...output);
       const calls = output.filter(o => o.type === "function_call");
       if (calls.length) {
@@ -103,7 +104,7 @@ export class OpenAIClient implements AgentClient {
         const ids = new Set<string>();
         for (const call of calls) {
           options.signal.throwIfAborted();
-          if (typeof call.call_id !== "string" || !call.call_id || ids.has(call.call_id)) throw new Error("OpenAI returned an invalid tool call; this pass is incomplete.");
+          if (typeof call.call_id !== "string" || !call.call_id || ids.has(call.call_id)) throw new Error(`${this.label} returned an invalid tool call; this pass is incomplete.`);
           ids.add(call.call_id);
           let result: unknown;
           try {

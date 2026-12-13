@@ -22,12 +22,14 @@ const SUGGESTIONS = [
 ];
 
 /** Providers in the order the composer lists them. */
-const PROVIDER_ORDER: ProviderId[] = ["claude-code", "codex", "anthropic", "openai"];
+const PROVIDER_ORDER: ProviderId[] = ["claude-code", "codex", "anthropic", "openai", "morph", "custom"];
 const PROVIDER_LABEL: Record<ProviderId, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   anthropic: "Anthropic API",
   openai: "OpenAI API",
+  morph: "Morph",
+  custom: "Custom endpoint",
 };
 
 /**

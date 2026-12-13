@@ -1,6 +1,6 @@
 # OpenHack
 
-OpenHack is a local AI security scanner for source code. Pick a project, connect your AI provider, and review findings in a browser dashboard or your terminal.
+OpenHack is a local AI security scanner. It reviews source code, and it pentests running web apps you are authorized to test. Pick a project or a target, connect your AI provider, and review findings in a browser dashboard or your terminal.
 
 ![OpenHack v2 demo showing onboarding, scanning, and reviewing findings](docs/assets/openhack-v2-demo.gif)
 
@@ -38,7 +38,7 @@ To install manually, use the standalone downloads on [GitHub Releases](https://g
 | Linux | ARM64 | `linux-arm64.tar.gz` |
 | Linux | x64 | `linux-x64.tar.gz` |
 
-The standalone executable includes the Bun runtime and dashboard assets. Running it requires no separate Bun, Node.js, Python, or package installation. Linux archives target glibc systems; Alpine/musl is not supported by these builds.
+The standalone executable includes the Bun runtime, dashboard assets and the pentest engine. It requires no separate Bun, Node.js, Python, or package installation; pentests also need Docker (see [Pentests](#pentests)). Linux archives target glibc systems; Alpine/musl is not supported by these builds.
 
 Extract the archive, then run `openhack`. You can place the executable in a directory on your `PATH` to run it from any terminal. Archives also include licenses and a build manifest; a separate SHA-256 checksum file accompanies each download.
 
@@ -64,6 +64,8 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | --- | --- | --- |
 | OpenAI API | OpenAI API key | Your API account |
 | Anthropic API | Anthropic API key | Your API account |
+| Morph | Morph API key | Your Morph account |
+| Custom endpoint | Any OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
 
@@ -75,7 +77,12 @@ openhack scan /path/to/project --openai
 
 export ANTHROPIC_API_KEY='your-api-key'
 openhack scan /path/to/project --anthropic
+
+export MORPH_API_KEY='your-api-key'
+openhack scan /path/to/project --provider morph
 ```
+
+A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID. Scans need a model that supports tool calling.
 
 For existing subscriptions:
 
@@ -106,11 +113,27 @@ Switching the saved provider chooses its default model. A model supplied for an 
 
 - **Dashboard:** project overview, open findings, severity counts, and recent scans.
 - **Scans:** all projects, live activity, agent tasks, coverage, findings, and controls to stop or resume scans.
-- **Findings:** source evidence, validation, remediation guidance, notes, and manual open/resolved/dismissed status.
+- **Findings:** code and pentest findings in one inbox: source or request/response evidence, validation, proof of concept, remediation guidance, notes, and manual open/resolved/dismissed status.
+- **Pentests:** engagements against running web apps, their runs with live progress, and what each run found. See [Pentests](#pentests).
 - **OpenHack Pro:** learn about the enterprise product's business-impact assessment, triage, automatic fixes, and Slack integration. These are Pro capabilities, not integrations enabled in the local scanner.
 - **Settings:** provider credentials, model, reasoning effort, worker count, tool rounds, system instructions, and local configuration.
 
 A scan with useful results and unfinished work is marked **Partial**. Its findings remain available, and resume retries unfinished tasks. A partial scan does not mean the codebase is clean.
+
+## Pentests
+
+A pentest tests a running web app from the outside, as an attacker would, inside a Docker sandbox whose only exit is a proxy that allows the hosts in scope. It maps the app, tests it, has each finding validated independently, and writes and runs a proof of concept for each one.
+
+Only test systems you are authorized to test. Each engagement records who authorized it, and the dashboard asks you to confirm again when the target or scope changes.
+
+What a pentest needs:
+
+- **Docker**, running (Docker Desktop, OrbStack or Colima). When one is installed but stopped, the Pentests page starts it.
+- **A model** from OpenAI, Morph or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
+
+Nothing else is installed by hand. The pentest engine runs in its own container, so no Python is needed. Its three images (the engine, the agent's sandbox with a browser and testing tools, and the egress proxy) are downloaded before the first pentest and reused after that; a build that has not been published builds them locally instead.
+
+Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph publishes its prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
 
 ## Terminal commands
 
@@ -155,6 +178,12 @@ projects/<project-hash>/
   project.json
   scans/<scan-id>.json
   triage.json
+pentests/<engagement-id>/
+  engagement.json
+  triage.json
+  runs/<run-id>.json
+  runs/<run-id>/          # the engine's report, events, transcript and proxy log
+pentest/                  # the pentest engine, extracted by standalone executables
 ```
 
 Use `OPENHACK_HOME` or `--home DIRECTORY` to choose a different workspace. Reports include source evidence, coverage, configuration, usage, activity, and checkpoints. Triage carries forward across scans of the same project; older reports remain available in scan history.
@@ -202,6 +231,14 @@ Validation does not call paid model APIs:
 bun run check          # Types, deterministic tests, production build
 bun run test:package   # Extracted package and dashboard lifecycle
 bun audit
+```
+
+The pentest engine has its own tests, which use fakes for the model and the sandbox:
+
+```sh
+cd src/harnesses/pentest/engine
+python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
+PYTHONPATH=src .venv/bin/python -m pytest
 ```
 
 The terminal cancellation test uses Python 3's standard-library PTY support on macOS/Linux. This is a development test dependency, not an installation requirement for OpenHack.

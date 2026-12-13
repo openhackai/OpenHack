@@ -5,7 +5,7 @@ import type { ChatSummary, ChatsResponse } from "../../../src/shared/chat";
 import { request } from "../api";
 import { routeHash, type Page } from "../App";
 import { projectOptions } from "../project-options";
-import { Clock, GitHub, IconNavHome, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Search } from "./nucleo-icons";
+import { Clock, GitHub, IconNavHome, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Search } from "./nucleo-icons";
 import { GroundMark, Severity, relative } from "./ui";
 
 interface Result {
@@ -23,6 +23,7 @@ const PAGES: { page: Page; label: string; icon: ReactNode }[] = [
   { page: "dashboard", label: "Dashboard", icon: <IconNavOverview size={16} /> },
   { page: "scans", label: "Scans", icon: <IconNavScans size={16} /> },
   { page: "findings", label: "Findings", icon: <IconNavShield size={16} /> },
+  { page: "pentests", label: "Pentests", icon: <IconNavPentests size={16} /> },
   { page: "projects", label: "Projects", icon: <IconNavProjects size={16} /> },
   { page: "pro", label: "OpenHack Pro", icon: <GroundMark size={16} /> },
   { page: "settings", label: "Settings", icon: <IconNavSettings size={16} /> },

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
-import { buildSourceGraph } from "../../src/harness/source-graph";
-import type { Project } from "../../src/harness/project";
+import { buildSourceGraph } from "../../../src/harnesses/code-scanning/source-graph";
+import type { Project } from "../../../src/harnesses/code-scanning/project";
 
 test("source graph follows snapshot-local imports and exposes reverse callers and route leads", () => {
   const files = new Map([

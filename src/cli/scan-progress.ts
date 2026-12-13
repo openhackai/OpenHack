@@ -1,5 +1,5 @@
 import { clearLine, cursorTo } from "node:readline";
-import type { Report } from "../harness/types";
+import type { Report } from "../harnesses/code-scanning/types";
 import { providerDefinitions } from "../shared/providers";
 import { safe } from "./display";
 

@@ -3,6 +3,8 @@ import { providerDefinitions, providerIds, type ProviderId, type ProviderModel }
 import { Button } from "./controls/Button";
 import { Select } from "./controls/Select";
 import { ProviderCredentials } from "./ProviderCredentials";
+import { CustomEndpointSettings } from "./CustomEndpointSettings";
+import { Input } from "./controls/Input";
 import { ProviderIcon } from "./provider-icons";
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -10,8 +12,10 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
   codex: "Codex",
   anthropic: "Anthropic API",
   openai: "OpenAI API",
+  morph: "Morph",
+  custom: "Custom endpoint",
 };
-const ORDER: ProviderId[] = ["claude-code", "codex", "anthropic", "openai"];
+const ORDER: ProviderId[] = ["claude-code", "codex", "anthropic", "openai", "morph", "custom"];
 
 export type ModelLists = Partial<Record<ProviderId, { models?: ProviderModel[]; error?: string }>>;
 
@@ -22,7 +26,8 @@ export function providerModel(settings: SettingsView, lists: ModelLists, id: Pro
 
 /** Why a provider can't be used yet, and how to set it up. */
 function setupHint(id: ProviderId, detail?: string): string {
-  if (id === "openai" || id === "anthropic") return `Not connected. Add your ${id === "openai" ? "OpenAI" : "Anthropic"} API key to use it.`;
+  if (id === "openai" || id === "anthropic" || id === "morph") return `Not connected. Add your ${PROVIDER_NAMES[id].replace(" API", "")} API key to use it.`;
+  if (id === "custom") return detail && detail !== "Not set up." ? detail : "Connect any OpenAI-compatible endpoint: a gateway, a cloud deployment or a local model server.";
   return detail ?? (id === "codex" ? "Install Codex and run codex login." : "Install Claude Code and sign in with claude.");
 }
 
@@ -63,17 +68,32 @@ export function ProviderSettings({
             </span>
             <div className="provider-text">
               <span className="provider-name">
-                {PROVIDER_NAMES[id]}
+                {id === "custom" && settings.custom ? settings.custom.name : PROVIDER_NAMES[id]}
                 {isDefault && <span className="provider-default">Default</span>}
               </span>
               <span className="provider-status">
-                {ready ? (list?.error ?? status?.detail ?? providerDefinitions[id].description) : setupHint(id, status?.detail)}
+                {ready
+                  ? (id === "custom" && list?.error ? `${settings.custom?.baseUrl ?? ""} · ${list.error}` : list?.error ?? status?.detail ?? providerDefinitions[id].description)
+                  : setupHint(id, status?.detail)}
               </span>
             </div>
             <div className="provider-controls">
               {ready && (
                 <>
-                  {options.length > 0 ? (
+                  {id === "custom" && list?.error ? (
+                    // An endpoint that can't list its models: type the model ID.
+                    <Input
+                      key={model ?? ""}
+                      className="provider-model provider-model-input"
+                      aria-label="Custom endpoint model ID"
+                      placeholder="Model ID"
+                      defaultValue={model ?? ""}
+                      spellCheck={false}
+                      disabled={disabled}
+                      onBlur={(event) => { const value = event.target.value.trim(); if (value && value !== model) onModel(id, value); }}
+                      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
+                    />
+                  ) : options.length > 0 ? (
                     <Select
                       className="provider-model"
                       aria-label={`${PROVIDER_NAMES[id]} model`}
@@ -86,13 +106,17 @@ export function ProviderSettings({
                     !list?.error && <span className="provider-loading">Loading models…</span>
                   )}
                   {!isDefault && (
-                    <Button className="button" disabled={disabled} onClick={() => onDefault(id)}>
+                    <Button className="button" disabled={disabled || !model} onClick={() => onDefault(id)}>
                       Make default
                     </Button>
                   )}
                 </>
               )}
-              <ProviderCredentials provider={id} status={status} disabled={disabled} onMetadata={onMetadata} />
+              {id === "custom" ? (
+                <CustomEndpointSettings settings={settings} status={status} disabled={disabled} onMetadata={onMetadata} />
+              ) : (
+                <ProviderCredentials provider={id} status={status} disabled={disabled} onMetadata={onMetadata} />
+              )}
             </div>
           </li>
         );

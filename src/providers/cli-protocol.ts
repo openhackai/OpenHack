@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseScanToolArguments, scanToolArgumentSchemas, scanToolCallSchema, type ScanToolCall, type ScanToolName } from "../harness/tools";
+import { parseScanToolArguments, scanToolArgumentSchemas, scanToolCallSchema, type ScanToolCall, type ScanToolName } from "../harnesses/code-scanning/tools";
 
 export interface Envelope<T> { toolCalls: ScanToolCall[]; result: T | null }
 /** Each CLI must constrain the real task result, not an opaque JSON-encoded string. */

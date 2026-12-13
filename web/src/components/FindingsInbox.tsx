@@ -26,6 +26,9 @@ import type {
   FindingRecord,
   Status as FindingStatus,
 } from "../../../src/shared/contracts";
+import type { PentestFindingRecord } from "../../../src/shared/pentest";
+import { PentestFindingDetail } from "./PentestFindingDetail";
+import { Globe, GitHub } from "./nucleo-icons";
 import { replaceRoute } from "../App";
 import { useUrlState } from "../url-state";
 import { errorMessage, request } from "../api";
@@ -42,12 +45,21 @@ const SEVERITY_RANK: Record<string, number> = {
 };
 const rank = (severity: string) => SEVERITY_RANK[severity] ?? 4;
 export type OpenClosed = "open" | "closed" | "all";
+/** The inbox lists code findings and pentest findings side by side. */
+export type InboxFinding = FindingRecord | PentestFindingRecord;
+export const isPentestFinding = (finding: InboxFinding): finding is PentestFindingRecord =>
+  "source" in finding && finding.source === "pentest";
 interface Group {
   key: string;
   label: string;
+  /** Folder path for a project, target URL for a pentest. */
   root: string;
-  rows: FindingRecord[];
+  pentest: boolean;
+  rows: InboxFinding[];
 }
+/** Where a finding was found: its file and line, or the endpoint the pentest exercised. */
+const locationOf = (finding: InboxFinding) =>
+  isPentestFinding(finding) ? finding.endpoint : `${finding.file}:${finding.line}`;
 
 const NARROW_QUERY = "(max-width: 760px)";
 function useNarrow() {
@@ -65,7 +77,8 @@ function useNarrow() {
 }
 
 /** Selects a finding without adding a history entry (keyboard + auto-select). */
-function foundAt(finding: FindingRecord): string | undefined {
+function foundAt(finding: InboxFinding): string | undefined {
+  if (isPentestFinding(finding)) return dateTime(finding.foundAt);
   const stamp = Number(finding.scanId.split("-")[0]);
   return Number.isFinite(stamp) && stamp > 0
     ? dateTime(new Date(stamp).toISOString())
@@ -96,14 +109,14 @@ export function FindingsInbox({
   listHeader,
   detailHeader,
 }: {
-  findings: FindingRecord[];
+  findings: InboxFinding[];
   selectedId?: string;
   hrefFor: (key: string) => string;
   listHref: string;
   groupBy: GroupBy;
   searchPlaceholder?: string;
   initialOpenClosed?: OpenClosed;
-  onSaved: (finding: FindingRecord) => Promise<void>;
+  onSaved: (finding: InboxFinding) => Promise<void>;
   /** Fetch a selected finding that is not in `findings` (older scans). */
   loadMissing?: boolean;
   showScanLink?: boolean;
@@ -123,7 +136,7 @@ export function FindingsInbox({
   const [stateParam, setOpenClosed] = useUrlState("state", initialOpenClosed);
   const openClosed = (["open", "closed", "all"].includes(stateParam) ? stateParam : initialOpenClosed) as OpenClosed;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [historical, setHistorical] = useState<FindingRecord>();
+  const [historical, setHistorical] = useState<InboxFinding>();
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -134,7 +147,8 @@ export function FindingsInbox({
     setHistorical(undefined);
     setDetailError(null);
     setDetailLoading(false);
-    if (!selectedId || hasListedFinding || !loadMissing) return;
+    // Older code-scan findings load on demand; pentest findings are always listed.
+    if (!selectedId || hasListedFinding || !loadMissing || selectedId.split(":").length !== 2) return;
     const controller = new AbortController();
     setDetailLoading(true);
     void request<{ finding: FindingRecord }>(
@@ -163,22 +177,28 @@ export function FindingsInbox({
       const closed = finding.status !== "open";
       if (openClosed === "open" && closed) continue;
       if (openClosed === "closed" && !closed) continue;
+      const pentest = isPentestFinding(finding);
+      const place = pentest ? finding.engagementName : finding.project;
       if (
         needle &&
-        !`${finding.title} ${finding.file} ${finding.project} ${finding.cwe}`
+        !`${finding.title} ${locationOf(finding)} ${place} ${finding.cwe}`
           .toLowerCase()
           .includes(needle)
       )
         continue;
-      const key = groupBy === "project" ? finding.root : finding.severity;
+      const key =
+        groupBy === "project"
+          ? pentest ? `pentest:${finding.engagementId}` : finding.root
+          : finding.severity;
       const group = byKey.get(key) ?? {
         key,
         label:
           groupBy === "project"
-            ? finding.project
+            ? place
             : finding.severity.charAt(0).toUpperCase() +
               finding.severity.slice(1),
-        root: finding.root,
+        root: pentest ? finding.targetUrl : finding.root,
+        pentest,
         rows: [],
       };
       group.rows.push(finding);
@@ -254,7 +274,18 @@ export function FindingsInbox({
 
   let detail: ReactNode;
   if (detailLoading) detail = <Loading />;
-  else if (selectedId && selected)
+  else if (selectedId && selected && isPentestFinding(selected))
+    detail = (
+      <PentestFindingDetail
+        key={selected.key}
+        finding={selected}
+        onSaved={async (finding) => {
+          setHistorical(finding);
+          await onSaved(finding);
+        }}
+      />
+    );
+  else if (selectedId && selected && !isPentestFinding(selected))
     detail = (
       <FindingDetail
         key={selected.key}
@@ -382,6 +413,7 @@ export function FindingsInbox({
                       ) : (
                         <Tooltip content={group.root || group.label}>
                           <span className="inbox-project-chip">
+                            {group.pentest ? <Globe size={12} /> : <GitHub size={12} />}
                             <span className="truncate">{group.label}</span>
                           </span>
                         </Tooltip>
@@ -449,7 +481,7 @@ function FindingRow({
   href,
   showSeverity,
 }: {
-  finding: FindingRecord;
+  finding: InboxFinding;
   selected: boolean;
   href: string;
   showSeverity: boolean;
@@ -469,7 +501,7 @@ function FindingRow({
         <span className="inbox-row-title">{finding.title}</span>
         <span className="inbox-row-meta">
           <span className="truncate">
-            {finding.file}:{finding.line} · {finding.cwe}
+            {locationOf(finding)} · {finding.cwe}
           </span>
           {showSeverity && <Severity value={finding.severity} />}
           {finding.validation === "rejected" && (

@@ -420,3 +420,23 @@ export const Minus = (p: IconProps) => (
     <line x1="3.25" y1="9" x2="14.75" y2="9" />
   </NucleoSvg>
 );
+
+/** OpenHack app: components/v2/icons.tsx#IconAiPentesting (v2 sidebar Pentesting glyph) */
+export const IconNavPentests = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <line x1="9" y1="4.25" x2="9" y2="1.75" />
+    <line x1="13.75" y1="9" x2="16.25" y2="9" />
+    <line x1="9" y1="13.75" x2="9" y2="16.25" />
+    <line x1="4.25" y1="9" x2="1.75" y2="9" />
+    <circle cx="9" cy="9" r="7.25" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2-pages/ai-pentesting/icons.tsx#IconGlobe */
+export const Globe = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <ellipse cx="9" cy="9" rx="7.25" ry="3" />
+    <ellipse cx="9" cy="9" rx="3" ry="7.25" />
+    <circle cx="9" cy="9" r="7.25" />
+  </NucleoSvg>
+);

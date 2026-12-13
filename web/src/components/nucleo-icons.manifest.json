@@ -336,6 +336,24 @@
       "renderedFrom": "app",
       "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
       "note": "v2 sidebar Repositories glyph, used for Projects."
+    },
+    "IconNavPentests": {
+      "source": "components/v2/icons.tsx",
+      "appSource": "components/v2/icons.tsx",
+      "appExport": "IconAiPentesting",
+      "appExportSha256": "59dded52bd52abd93a8181470fb7207a38eda8a5bd88bf686740d9cba404a6f2",
+      "renderedFrom": "app",
+      "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
+      "note": "v2 sidebar Pentesting glyph, used for Pentests."
+    },
+    "Globe": {
+      "source": "components/v2-pages/ai-pentesting/icons.tsx",
+      "appSource": "components/v2-pages/ai-pentesting/icons.tsx",
+      "appExport": "IconGlobe",
+      "appExportSha256": "e060b1d31764e439076ce8384068e05d851eec90aed0db2f6d0f2dafa1008e4a",
+      "renderedFrom": "app",
+      "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
+      "note": "Engagement target glyph on the app Pentesting pages."
     }
   },
   "appSourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app"

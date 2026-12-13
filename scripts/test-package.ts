@@ -32,6 +32,7 @@ try {
   const entries = (await run([tar, "-tzf", archive], root, archiveEnv)).trim().split("\n");
   assert(entries.every(entry => /^package\/(bin\/|dist\/|README\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$|package\.json$)/.test(entry)), "Unexpected source or secret in package.");
   assert(entries.includes("package/dist/web/index.html") && entries.includes("package/dist/cli.js"), "Missing build output.");
+  assert(entries.includes("package/dist/pentest-engine/src/ph4/pentest.py") && !entries.some(entry => entry.startsWith("package/dist/pentest-engine/tests/")), "Missing or unexpected pentest engine files.");
   await run([tar, "-xzf", archive, "-C", root], root, archiveEnv);
   assert((await cli("version")).trim() === version, "Wrong package version.");
   assert((await cli("help", "scan")).includes("--claude-code"), "Missing command help.");

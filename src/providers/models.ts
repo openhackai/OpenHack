@@ -2,7 +2,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ProviderId, ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, type CustomEndpoint, type ProviderId, type ProviderModel } from "../shared/providers";
+import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
 export interface ModelListOptions {
@@ -13,6 +14,8 @@ export interface ModelListOptions {
   signal?: AbortSignal;
   /** Claude Code's configuration directory (CLAUDE_CONFIG_DIR, else ~/.claude). */
   claudeConfigDir?: string;
+  /** The custom endpoint, for listing its models. */
+  endpoint?: CustomEndpoint;
 }
 
 /** Models a provider offers this machine, newest or recommended first. Never echoes provider error bodies. */
@@ -22,6 +25,8 @@ export async function listProviderModels(provider: ProviderId, options: ModelLis
   switch (provider) {
     case "openai": return openAIModels(options.key, request, signal);
     case "anthropic": return anthropicModels(options.key, request, signal);
+    case "morph": return morphModels(options.key, request, signal);
+    case "custom": return customModels(options.endpoint, options.key, request, signal);
     case "codex": return codexModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   }
@@ -47,6 +52,67 @@ async function anthropicModels(key: string | undefined, request: NonNullable<Mod
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 ? "Anthropic rejected the API key. Check it and try again." : `Anthropic could not list models (HTTP ${response.status}).`); }
   const body = z.object({ data: z.array(z.object({ id: z.string(), display_name: z.string().optional() }).passthrough()) }).parse(await response.json());
   return body.data.map(model => ({ id: model.id, label: model.display_name || model.id }));
+}
+
+/** Morph's public catalog: names, prices and which models take tools. */
+const morphCatalogSchema = z.object({ data: z.array(z.object({
+  id: z.string(), name: z.string().optional(), variant: z.string().optional(),
+  input_modalities: z.array(z.object({ pricing: z.array(z.object({ type: z.string(), cost_usd: z.string() }).passthrough()).optional() }).passthrough()).optional(),
+  output_modalities: z.array(z.object({
+    type: z.string(),
+    supported_parameters: z.record(z.string(), z.unknown()).optional(),
+    pricing: z.array(z.object({ type: z.string(), cost_usd: z.string() }).passthrough()).optional(),
+  }).passthrough()).optional(),
+}).passthrough()) });
+export interface MorphModelInfo { id: string; label: string; tools: boolean; prices?: { input: number; cachedInput: number; output: number } }
+
+/** Morph's catalog (morphllm.com/api/models/json), one entry per model; batch variants are left out. */
+export async function morphCatalog(request: NonNullable<ModelListOptions["request"]> = fetch, signal?: AbortSignal): Promise<MorphModelInfo[]> {
+  const response = await request("https://morphllm.com/api/models/json", { redirect: "follow", signal: signal ?? AbortSignal.timeout(20_000) });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Morph could not list models (HTTP ${response.status}).`); }
+  const catalog = morphCatalogSchema.parse(await response.json());
+  const seen = new Set<string>();
+  const perMillion = (value: string | undefined) => value === undefined ? undefined : Number(value) * 1_000_000;
+  return catalog.data.flatMap(model => {
+    if (seen.has(model.id) || model.variant) return [];
+    seen.add(model.id);
+    const text = model.output_modalities?.find(output => output.type === "text");
+    const input = model.input_modalities?.flatMap(modality => modality.pricing ?? []) ?? [];
+    const prompt = perMillion(input.find(price => price.type === "prompt")?.cost_usd);
+    const cached = perMillion(input.find(price => price.type === "cached_prompt")?.cost_usd);
+    const output = perMillion(text?.pricing?.find(price => price.type === "completion")?.cost_usd);
+    return [{
+      id: model.id, label: (model.name ?? model.id).replace(/^Morph:\s*/, ""),
+      tools: !!text?.supported_parameters && "tools" in text.supported_parameters,
+      ...(prompt !== undefined && output !== undefined ? { prices: { input: prompt, cachedInput: cached ?? prompt, output } } : {}),
+    }];
+  });
+}
+
+/** Morph models that take tools (scans and pentests need them), limited to what the key can use. */
+async function morphModels(key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
+  if (!key) throw new Error("Connect a Morph API key to list its models.");
+  const [catalog, available] = await Promise.all([
+    morphCatalog(request, signal),
+    request(`${MORPH_BASE_URL}/models`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal }).then(async response => {
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 ? "Morph rejected the API key. Check it and try again." : `Morph could not list models (HTTP ${response.status}).`); }
+      return new Set(z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).parse(await response.json()).data.map(model => model.id));
+    }),
+  ]);
+  return catalog.filter(model => model.tools && available.has(model.id)).map(model => ({ id: model.id, label: model.label }));
+}
+
+/** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */
+async function customModels(endpoint: CustomEndpoint | undefined, key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
+  if (!endpoint) throw new Error("Set up the custom endpoint to list its models.");
+  if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
+  const send = endpointRequest(endpoint, request);
+  const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
+    .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 || response.status === 403 ? `${endpoint.name} rejected the API key.` : `${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`); }
+  const body = z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).safeParse(await response.json().catch(() => null));
+  if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
+  return body.data.data.map(model => ({ id: model.id, label: model.id })).sort((a, b) => a.id.localeCompare(b.id));
 }
 
 async function inTempDirectory<T>(run: (cwd: string) => Promise<T>): Promise<T> {

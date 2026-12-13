@@ -95,6 +95,8 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
   }
   // Live model lists for every connected provider (the API, or the signed-in CLI).
   const readyKey = settings?.providers.filter((item) => item.ready).map((item) => item.id).join(",") ?? "";
+  // A changed custom endpoint lists its models again.
+  const endpointKey = settings?.custom ? `${settings.custom.baseUrl} ${settings.custom.api} ${settings.custom.auth}` : "";
   useEffect(() => {
     if (!readyKey) return;
     const controller = new AbortController();
@@ -104,14 +106,15 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
         .catch((failure) => { if (!controller.signal.aborted) setLists((current) => ({ ...current, [id]: { error: errorMessage(failure) } })); });
     }
     return () => controller.abort();
-  }, [readyKey, listVersion]);
+  }, [readyKey, endpointKey, listVersion]);
   const defaultReady = !!settings?.providers.find((item) => item.id === settings.provider)?.ready;
-  function mergeProviderMetadata(providers: ProviderStatus[]) {
+  function mergeProviderMetadata(providers: ProviderStatus[], custom?: SettingsView["custom"]) {
     setSettings((current) =>
       current
         ? {
             ...current,
             providers,
+            custom,
             apiKeyConfigured:
               ["openai", "anthropic"].includes(current.provider) &&
               !!providers.find((item) => item.id === current.provider)?.ready,
@@ -263,7 +266,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
                     disabled={busy || refreshing}
                     onDefault={setDefault}
                     onModel={setModel}
-                    onMetadata={(result) => mergeProviderMetadata(result.providers)}
+                    onMetadata={(result) => mergeProviderMetadata(result.providers, result.custom)}
                   />
                 </section>
 
