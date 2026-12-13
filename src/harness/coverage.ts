@@ -11,6 +11,12 @@ export function sourcePriority(path: string) {
 export const orderedPaths = (project: Project) => [...project.files.keys()].sort((a, b) => sourcePriority(a) - sourcePriority(b) || a.localeCompare(b));
 export const segmentKey = (s: SourceSegment) => `${s.path}@${s.from}:${s.to}`;
 
+// Keep source packets small enough for focused review. Bounded dependency
+// context and source rounds control cost without diluting primary-source
+// attention across too many unrelated files.
+const MAX_BATCH_CHARS = 32_000;
+const MAX_BATCH_SEGMENTS = 6;
+
 /** Every source character has an assignment. Long files are split, never silently clipped. */
 export function planSource(project: Project): SourceSegment[][] {
   const batches: SourceSegment[][] = [];
@@ -22,7 +28,7 @@ export function planSource(project: Project): SourceSegment[][] {
       let to = Math.min(source.length, from + 16000);
       if (to < source.length) { const newline = source.lastIndexOf("\n", to); if (newline > from + 8000) to = newline + 1; }
       const segment = { path, from, to, start: source.slice(0, from).split("\n").length, end: source.slice(0, to).split("\n").length };
-      if (batch.length && (size + to - from > 32000 || batch.length >= 6)) { batches.push(batch); batch = []; size = 0; }
+      if (batch.length && (size + to - from > MAX_BATCH_CHARS || batch.length >= MAX_BATCH_SEGMENTS)) { batches.push(batch); batch = []; size = 0; }
       batch.push(segment); size += to - from; from = to;
     } while (from < source.length);
   }
