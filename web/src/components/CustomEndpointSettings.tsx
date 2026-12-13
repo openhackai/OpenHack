@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { SettingsResponse, SettingsView } from "../../../src/shared/contracts";
 import { customEndpointSchema, customKeyName, type CustomEndpoint, type ProviderStatus } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
-import { Button, Dialog, DialogDescription, DialogTitle, Input, Select } from "./controls";
+import { Button, Dialog, DialogTitle, Input, Select } from "./controls";
 import { X } from "./nucleo-icons";
 import { ErrorBanner } from "./ui";
 
@@ -189,9 +189,9 @@ export function CustomEndpointDialog({
   if (inline) {
     return (
       <>
-        <DialogDescription>
+        <p className="provider-status">
           Any OpenAI-compatible API: a gateway such as OpenRouter or LiteLLM, a cloud deployment, or a model server on this machine (vLLM, Ollama, LM Studio).
-        </DialogDescription>
+        </p>
         {form}
       </>
     );

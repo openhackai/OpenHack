@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { Dots, File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
+import { ChevronRight, File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
 
 const LINKS = [
   { href: "https://openhack.com/docs", label: "Docs", Icon: File },
@@ -35,14 +35,14 @@ export function SidebarMenu({
     <Menu.Root>
       <Menu.Trigger
         className="sidebar-menu-trigger"
-        aria-label="More"
+        aria-label="Settings"
         data-active={active ? "true" : undefined}
-        title={rail ? "More" : undefined}
+        title={rail ? "Settings" : undefined}
       >
-        <Dots size={16} />
-        <span className="sidebar-menu-label">More</span>
+        <IconNavSettings size={16} className="sidebar-menu-gear" aria-hidden="true" />
+        <span className="sidebar-menu-label">Settings</span>
         <span className="sidebar-menu-dots" aria-hidden="true">
-          <Dots size={14} />
+          <ChevronRight size={14} />
         </span>
       </Menu.Trigger>
       <Menu.Portal>

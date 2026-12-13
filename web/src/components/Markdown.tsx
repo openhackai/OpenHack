@@ -27,7 +27,7 @@ function blocks(lines: string[]): ReactNode[] {
       continue;
     }
     if (!line.trim()) { i++; continue; }
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
     if (heading) {
       const level = Math.min(heading[1]!.length + 2, 6);
       const Tag = `h${level}` as "h3";
@@ -56,6 +56,9 @@ function blocks(lines: string[]): ReactNode[] {
     }
     const paragraph: string[] = [];
     while (i < lines.length && lines[i]!.trim() && !/^\s*(```|#{1,6}\s|>)/.test(lines[i]!) && !listItem(lines[i]!)) paragraph.push(lines[i++]!.trim());
+    // Guard against a line that no handler and the paragraph loop both reject:
+    // consume it as its own paragraph so `i` always advances.
+    if (!paragraph.length) { paragraph.push(line.trim()); i++; }
     out.push(<p key={out.length}>{inline(paragraph.join(" "))}</p>);
   }
   return out;

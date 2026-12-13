@@ -127,10 +127,26 @@
   overflow-y: auto;
   margin: 0 -4px;
   padding: 0 4px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
   scrollbar-width: thin;
+}
+/* Virtualized list: a sized spacer holding absolutely-placed header/row items. */
+.inbox-virtual {
+  position: relative;
+  width: 100%;
+}
+.inbox-virtual-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: 2px;
+}
+.inbox-virtual-item .inbox-group-header {
+  width: 100%;
+  margin-top: 8px;
+}
+.inbox-virtual-item:first-child .inbox-group-header {
+  margin-top: 0;
 }
 .inbox-groups .empty-state {
   padding: 48px 12px;
@@ -613,9 +629,34 @@
   margin: 0 0 6px;
   font-size: 13px;
 }
-.fd-review-details { margin-top: 14px; }
-.fd-review-details > summary { cursor: pointer; color: var(--fg-2); }
-.fd-review-details .fd-review { margin-top: 14px; }
+/* The validation reviews collapse into one accordion, shut by default. */
+.fd-validation > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--fg);
+  user-select: none;
+}
+.fd-validation > summary::-webkit-details-marker { display: none; }
+.fd-validation > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--icon);
+  border-bottom: 1.5px solid var(--icon);
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+.fd-validation[open] > summary::before { transform: rotate(45deg); }
+.fd-validation > summary:hover { color: var(--fg); }
+.fd-validation > summary:hover::before { border-color: var(--fg); }
+.fd-validation-body { margin-top: 14px; }
+.fd-validation-body .fd-review + .fd-review { margin-top: 14px; }
 .syntax .hljs-keyword, .syntax .hljs-selector-tag, .syntax .hljs-meta { color: light-dark(#6942a1, #c4a5ef); }
 .syntax .hljs-string, .syntax .hljs-regexp, .syntax .hljs-addition { color: light-dark(#20663f, #9bc8a9); }
 .syntax .hljs-title, .syntax .hljs-built_in, .syntax .hljs-type { color: light-dark(#23558b, #9cbee6); }

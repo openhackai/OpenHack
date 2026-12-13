@@ -103,8 +103,13 @@ export function ProviderSettings({
                     ? (endpoint && lists[ref]?.error ? `${endpoint.baseUrl} · ${lists[ref]!.error}` : lists[ref]?.error ?? status?.detail ?? describe(ref))
                     : setupHint(ref, status?.detail)}
                 </p>
-                <div className="provider-row-controls">
-                  <ProviderModelControl refId={ref} ready={ready} model={model} lists={lists} disabled={disabled} onModel={onModel} settings={settings} />
+                {ready && (
+                  <label className="provider-field">
+                    <span className="provider-field-label">Model</span>
+                    <ProviderModelControl refId={ref} ready={ready} model={model} lists={lists} disabled={disabled} onModel={onModel} settings={settings} />
+                  </label>
+                )}
+                <div className="provider-row-actions">
                   {ready && !isDefault && model && (
                     <Button className="button" disabled={disabled} onClick={() => onDefault(ref)}>
                       Make default

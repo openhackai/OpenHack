@@ -464,6 +464,13 @@ kbd,
   flex: 1;
   min-width: 0;
 }
+/* The gear leads the row in both the expanded sidebar and the collapsed rail. */
+.sidebar-menu-gear {
+  color: var(--icon);
+}
+.sidebar-menu-trigger[data-active="true"] .sidebar-menu-gear {
+  color: var(--fg);
+}
 .sidebar-menu-trigger[data-active="true"] {
   color: var(--fg-strong);
   font-weight: 500;
@@ -488,17 +495,9 @@ kbd,
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border: 1px solid var(--line-3);
-  border-radius: 50%;
-  background: var(--raised-2);
-  color: var(--fg);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.sidebar-menu-trigger:hover .sidebar-menu-dots,
-.sidebar-menu-trigger:focus-visible .sidebar-menu-dots,
-.sidebar-menu-trigger[data-popup-open] .sidebar-menu-dots {
-  opacity: 1;
+  border: 0;
+  background: transparent;
+  color: var(--icon);
 }
 /* Menu surface: radius 14, 6px padding, 36px rows with the icon on the right. */
 .sidebar-menu {
@@ -2479,4 +2478,169 @@ kbd,
 .select-item > svg:not([role="img"]) {
   flex-shrink: 0;
   opacity: 0.72;
+}
+
+/* Full-page 404 and error states (company/app app/not-found.tsx + error-state-page.tsx):
+   a centered column under an OpenHack header, over a faint fading dot grid. */
+.status-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg);
+}
+/* Inside the app shell (a page-level failure): fill the content pane, no header. */
+.status-page-compact {
+  min-height: 0;
+  flex: 1;
+  background: transparent;
+}
+.status-page-compact .status-main {
+  min-height: 70vh;
+}
+.status-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 80px;
+  flex-shrink: 0;
+}
+.status-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 4px;
+  color: var(--fg-menu);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  outline: none;
+}
+.status-brand:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+}
+.status-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 24px 80px;
+}
+.status-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: light-dark(#d9d9d9, #2a2a2a);
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1.5px);
+  background-size: 22px 22px;
+}
+:root[data-theme="dark"] .status-dots { color: #2a2a2a; }
+:root[data-theme="light"] .status-dots { color: #d9d9d9; }
+.status-dots-fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(50% 55% at 50% 45%, transparent 0%, var(--bg) 100%);
+}
+.status-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 480px;
+  text-align: center;
+}
+.status-404 {
+  margin: 0;
+  font-size: clamp(120px, 22vw, 200px);
+  font-weight: 600;
+  line-height: 0.88;
+  letter-spacing: -0.06em;
+  color: transparent;
+  background-image: linear-gradient(180deg, #171717 20%, #f2f2f2 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+:root[data-theme="dark"] .status-404 {
+  background-image: linear-gradient(180deg, #ededed 20%, #141414 100%);
+}
+.status-title {
+  margin: 20px 0 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--fg-menu);
+}
+.status-404 + .status-title { margin-top: 20px; }
+.status-subtitle {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--fg-3);
+}
+.status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 28px;
+}
+.status-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  outline: none;
+}
+.status-button:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+}
+.status-button-primary {
+  border: 0;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  transition: opacity 120ms ease;
+}
+.status-button-primary:hover { opacity: 0.9; }
+.status-button-secondary {
+  padding-left: 12px;
+  border: 1px solid var(--line-3);
+  background: transparent;
+  color: var(--fg-menu);
+  transition: background-color 120ms ease;
+}
+.status-button-secondary:hover { background: var(--hover); }
+.status-detail {
+  margin: 24px 0 0;
+  padding: 12px;
+  max-width: 100%;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--raised-2);
+  color: var(--fg-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
 }

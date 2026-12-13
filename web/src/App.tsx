@@ -1,8 +1,10 @@
 import { Button } from "./components/controls/Button";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen, Search } from "./components/nucleo-icons";
 import { GlobalShortcuts, MOD, NAV_SHORTCUT_LETTERS, ShortcutHint, isMac } from "./components/Shortcuts";
 import { FindPalette } from "./components/FindPalette";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { NotFoundPage } from "./components/StatusPage";
 import { SidebarMenu, type ThemeChoice } from "./components/SidebarMenu";
 import type {
   FindingRecord,
@@ -45,12 +47,15 @@ function decode(value?: string) {
 /** "#/" is Home, "#/chat/<id>" an open Home chat; filters ride in the hash query (url-state.ts). */
 function readRoute() {
   const [page, id, sub, extra] = hashParts().path.split("/");
-  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined, extra: undefined };
+  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined, extra: undefined, notFound: false };
+  const known = !page || (PAGES as readonly string[]).includes(page);
   return {
-    page: (PAGES as readonly string[]).includes(page ?? "") ? (page as Page) : "home",
+    page: known ? ((page || "home") as Page) : "home",
     id: decode(id),
     sub: decode(sub),
     extra: decode(extra),
+    // A non-empty first segment that is neither "chat" nor a known page is a 404.
+    notFound: !known,
   };
 }
 export function routeHash(page: Page, id?: string, sub?: string) {
@@ -121,14 +126,24 @@ export function App() {
   const railForced = useRailForced();
   const rail = collapsed || railForced;
   // The council can still reject a running scan's candidates; show settled results only.
-  const runningIds = new Set(
-    scans.filter((scan) => scan.state === "running").map((scan) => scan.id),
+  const runningIds = useMemo(
+    () => new Set(scans.filter((scan) => scan.state === "running").map((scan) => scan.id)),
+    [scans],
   );
-  const settledFindings = findings.filter(
-    (finding) => !runningIds.has(finding.scanId),
+  const settledFindings = useMemo(
+    () => findings.filter((finding) => !runningIds.has(finding.scanId)),
+    [findings, runningIds],
+  );
+  // Stable identity for the combined list so the findings tree is not rebuilt each render.
+  const allFindings = useMemo(
+    () => [...settledFindings, ...pentestFindings],
+    [settledFindings, pentestFindings],
   );
   const [theme, setTheme] = useState(readTheme);
   const resolvedTheme = useResolvedTheme(theme);
+  // Signatures of the last applied data, so an unchanged poll does not replace
+  // state (which would re-parse ~10MB and re-render the whole tree every tick).
+  const sigs = useRef({ scans: "", findings: "", pentest: "" });
   const refresh = useCallback(async () => {
     const signal = refreshGate.begin(true)!;
     try {
@@ -139,9 +154,12 @@ export function App() {
         request<PentestFindingsResponse>("/pentests/findings", { signal }).catch(() => ({ findings: [] })),
       ]);
       if (!refreshGate.owns(signal)) return;
-      setScans(scanResult.scans);
-      setFindings(findingResult.findings);
-      setPentestFindings(pentestResult.findings);
+      const scanSig = scanResult.scans.map((s) => `${s.id}:${s.state}:${s.startedAt}:${s.findings.length}`).join("|");
+      const findingSig = findingResult.findings.map((f) => `${f.key}:${f.status}:${f.validation}`).join("|");
+      const pentestSig = pentestResult.findings.map((f) => `${f.key}:${f.status}:${f.validation}`).join("|");
+      if (scanSig !== sigs.current.scans) { sigs.current.scans = scanSig; setScans(scanResult.scans); }
+      if (findingSig !== sigs.current.findings) { sigs.current.findings = findingSig; setFindings(findingResult.findings); }
+      if (pentestSig !== sigs.current.pentest) { sigs.current.pentest = pentestSig; setPentestFindings(pentestResult.findings); }
       setError(null);
     } catch (failure) {
       if (refreshGate.owns(signal)) setError(errorMessage(failure));
@@ -150,19 +168,26 @@ export function App() {
       refreshGate.finish(signal);
     }
   }, [refreshGate]);
+  // Poll fast while a scan or pentest is running (to catch it finishing), slow
+  // when everything is idle, and pause entirely when the tab is hidden.
+  const anyRunning = scans.some((scan) => scan.state === "running");
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    const next = () => (anyRunning ? 4000 : document.hidden ? 60000 : 20000);
     const poll = async () => {
-      await refresh();
-      if (active) timer = setTimeout(poll, 3000);
+      if (!document.hidden) await refresh();
+      if (active) timer = setTimeout(poll, next());
     };
     void poll();
+    const onVisible = () => { if (!document.hidden && active) { clearTimeout(timer); void poll(); } };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh]);
+  }, [refresh, anyRunning]);
   useEffect(() => {
     const change = () => setRoute(readRoute());
     window.addEventListener("hashchange", change);
@@ -192,10 +217,12 @@ export function App() {
       localStorage.setItem("openhack-theme", theme);
     } catch {}
   }, [theme]);
+  // An unknown hash route gets the full-page 404, matching the app.
+  if (route.notFound) return <NotFoundPage />;
   return (
     <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
       <GlobalShortcuts onFind={openFind} />
-      <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} />
+      <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} theme={theme} onTheme={setTheme} />
       <a
         href="#main-content"
         className="skip-link"
@@ -279,42 +306,44 @@ export function App() {
       <div className="main-frame">
       <main id="main-content" className="main" tabIndex={-1}>
         <ErrorBanner message={error} />
-        {route.page === "home" && (
-          <HomePage scans={scans} chatId={route.id} loading={loading} />
-        )}
-        {route.page === "dashboard" && (
-          <DashboardPage
-            scans={scans}
-            findings={settledFindings}
-            loading={loading}
-            refresh={refresh}
-          />
-        )}
-        {route.page === "scans" && (
-          <ScansPage
-            scans={scans}
-            loading={loading}
-            selectedId={route.id}
-            findingId={route.sub}
-            refresh={refresh}
-          />
-        )}
-        {route.page === "findings" && (
-          <FindingsPage
-            findings={[...settledFindings, ...pentestFindings]}
-            loading={loading}
-            selectedId={route.id}
-            refresh={refresh}
-          />
-        )}
-        {route.page === "pentests" && (
-          <PentestsPage id={route.id} sub={route.sub} extra={route.extra} refreshFindings={refresh} />
-        )}
-        {route.page === "projects" && (
-          <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
-        )}
-        {route.page === "settings" && <SettingsPage tab={route.id} />}
-        {route.page === "pro" && <ProPage />}
+        <ErrorBoundary resetKey={`${route.page}/${route.id ?? ""}/${route.sub ?? ""}`} where="this page">
+          {route.page === "home" && (
+            <HomePage scans={scans} chatId={route.id} loading={loading} />
+          )}
+          {route.page === "dashboard" && (
+            <DashboardPage
+              scans={scans}
+              findings={settledFindings}
+              loading={loading}
+              refresh={refresh}
+            />
+          )}
+          {route.page === "scans" && (
+            <ScansPage
+              scans={scans}
+              loading={loading}
+              selectedId={route.id}
+              findingId={route.sub}
+              refresh={refresh}
+            />
+          )}
+          {route.page === "findings" && (
+            <FindingsPage
+              findings={allFindings}
+              loading={loading}
+              selectedId={route.id}
+              refresh={refresh}
+            />
+          )}
+          {route.page === "pentests" && (
+            <PentestsPage id={route.id} sub={route.sub} extra={route.extra} refreshFindings={refresh} />
+          )}
+          {route.page === "projects" && (
+            <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
+          )}
+          {route.page === "settings" && <SettingsPage tab={route.id} />}
+          {route.page === "pro" && <ProPage />}
+        </ErrorBoundary>
       </main>
       </div>
     </div>

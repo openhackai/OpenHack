@@ -88,22 +88,34 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
     : ready.includes(settings?.provider as ProviderRef) ? (settings!.provider as ProviderRef)
     : ready[0]) as ProviderRef | undefined;
 
+  // The open chat is still loading when the URL names a chat the loaded data
+  // doesn't match yet. Sending during that gap would reach the previous chat.
+  const loadingChat = !!chatId && chat?.id !== chatId;
+
   async function ask(text = input) {
     const message = text.trim();
-    if (!message || sending || pending) return;
+    if (!message || sending || pending || loadingChat) return;
     if (!provider) { setError("Connect a provider in Settings to ask OpenHack."); return; }
+    // Bind this send to the chat open right now; a switch mid-request must not
+    // let the answer land in, or replace, a different conversation.
+    const targetId = chat?.id ?? null;
     setSending(true);
     setError(null);
     try {
       const body = JSON.stringify({ message, provider, root: root === "all" ? null : root });
-      const result = chat
-        ? await request<ChatResponse>(`/chats/${encodeURIComponent(chat.id)}/messages`, { method: "POST", body })
+      const result = targetId
+        ? await request<ChatResponse>(`/chats/${encodeURIComponent(targetId)}/messages`, { method: "POST", body })
         : await request<ChatResponse>("/chats", { method: "POST", body });
-      setChat(result.chat);
       setInput("");
       refreshSessions();
-      // The new chat keeps the chosen project and model in its URL.
-      if (!chat) window.location.hash = `${routeHash("home", result.chat.id)}${currentQuery()}`.slice(1);
+      if (!targetId) {
+        // The new chat keeps the chosen project and model in its URL.
+        setChat(result.chat);
+        window.location.hash = `${routeHash("home", result.chat.id)}${currentQuery()}`.slice(1);
+      } else if (result.chat.id === targetId && (!chatId || chatId === targetId)) {
+        // Only apply the answer if we're still on the chat we sent to.
+        setChat(result.chat);
+      }
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -133,7 +145,7 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
       onSubmit={() => void ask()}
       onStop={() => void stop()}
       busy={pending}
-      sending={sending}
+      sending={sending || loadingChat}
       projects={projects}
       project={root}
       onProjectChange={setProject}

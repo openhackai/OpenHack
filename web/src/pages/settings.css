@@ -273,8 +273,7 @@
   text-overflow: ellipsis;
 }
 .provider-row-model {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: 13px;
 }
 .provider-row-chevron {
   flex-shrink: 0;
@@ -285,29 +284,56 @@
   transform: rotate(180deg);
 }
 .provider-row-body {
-  padding: 0 16px 16px 60px;
+  padding: 2px 16px 18px 60px;
 }
 .provider-status {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   font-size: 13px;
-  line-height: 18px;
+  line-height: 19px;
   color: var(--fg-3);
+  max-width: 560px;
 }
-.provider-row-controls {
+.provider-field {
+  display: block;
+  max-width: 360px;
+  margin-bottom: 14px;
+}
+.provider-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.provider-row-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
+.provider-row-actions:empty {
+  display: none;
+}
+/* The model control reads clearly as an input: a raised fill, not a bare border. */
 .select-trigger.provider-model {
-  width: 300px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 10px;
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
   font-size: 13px;
+  background: var(--raised-2);
+  border-color: var(--line-2);
+}
+@media (hover: hover) {
+  .select-trigger.provider-model:hover {
+    border-color: var(--line-strong);
+  }
 }
 .provider-model-input {
-  width: 300px;
+  width: 100%;
+  background: var(--raised-2);
+  border-color: var(--line-2);
 }
 .provider-loading {
   font-size: 13px;
@@ -368,11 +394,7 @@
   .provider-row-body {
     padding-left: 16px;
   }
-  .select-trigger.provider-model,
-  .provider-model-input {
-    width: 100%;
-  }
-  .provider-row-controls {
-    width: 100%;
+  .provider-field {
+    max-width: none;
   }
 }

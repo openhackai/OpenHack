@@ -12,25 +12,61 @@ export function SourceCode({ children, language = "", inline = false }: { childr
 }
 
 export function CodeSnippet({ source, language, location, startLine, title }: {
-  source: string; language?: string; location?: string; startLine?: number; title?: string;
+  source: unknown; language?: string; location?: string; startLine?: number; title?: string;
 }) {
-  const lines = source.replace(/\n$/, "").split("\n");
+  const text = typeof source === "string" ? source : asText(source);
+  const lines = text.replace(/\n$/, "").split("\n");
   return <div className="fd-snippet">
     <div className="fd-snippet-head">
       {title && <strong>{title}</strong>}
       {location && <><span>Location</span><code>{location}</code></>}
-      <CopyForAgent markdown={() => source} label="Copy" />
+      <CopyForAgent markdown={() => text} label="Copy" />
     </div>
     <div className="fd-code-scroll" tabIndex={0} aria-label={location ?? "Code snippet"}>
       <pre className={startLine === undefined ? "" : "fd-flagged-code"}>
         <span className="fd-line-numbers" aria-hidden="true">{lines.map((_, i) => (startLine ?? 1) + i).join("\n")}</span>
-        <SourceCode language={language}>{source.replace(/\n$/, "")}</SourceCode>
+        <SourceCode language={language}>{text.replace(/\n$/, "")}</SourceCode>
       </pre>
     </div>
   </div>;
 }
 
-export function FindingMarkdown({ children, file = "" }: { children: string; file?: string }) {
+/** Coerce any value to plain text for a code block, never throwing. */
+function asText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value == null) return "";
+  if (Array.isArray(value)) return value.map(asText).join("\n");
+  if (typeof value === "object") {
+    try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+  }
+  return String(value);
+}
+
+/**
+ * Coerce finding content to markdown text. Engine fields are usually strings,
+ * but a field can arrive as a list of steps or another JSON value; react-markdown
+ * throws on a non-string child, which would blank the page. An array becomes a
+ * bulleted list; anything else is stringified.
+ */
+export function asMarkdown(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value == null) return "";
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === "string" ? item : asMarkdown(item)))
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => (/^\s*([-*+]|\d+[.)])\s/.test(line) ? line : `- ${line}`))
+      .join("\n");
+  }
+  if (typeof value === "object") {
+    try { return "```json\n" + JSON.stringify(value, null, 2) + "\n```"; } catch { return String(value); }
+  }
+  return String(value);
+}
+
+export function FindingMarkdown({ children, file = "" }: { children: unknown; file?: string }) {
+  const text = asMarkdown(children);
   return <div className="fd-prose"><Markdown components={{
     img: ({ alt }) => <>{alt}</>,
     pre: ({ node }) => {
@@ -46,24 +82,30 @@ export function FindingMarkdown({ children, file = "" }: { children: string; fil
       const language = className?.match(/^language-(.+)$/)?.[1];
       return <SourceCode language={language ?? file} inline={!language && !source.endsWith("\n")}>{source}</SourceCode>;
     },
-  }}>{children}</Markdown></div>;
+  }}>{text}</Markdown></div>;
 }
 
-export function ValidationReason({ reason, file }: { reason: string; file: string }) {
-  const matches = [...reason.matchAll(/^(Advocate|Validator|Judge): (validated|uncertain|rejected|missing) — /gm)];
-  if (matches.map(match => match[1]).join(",") !== "Advocate,Validator,Judge" || matches[0]?.index !== 0) {
-    return <FindingMarkdown file={file}>{reason || "This finding has not yet been reviewed."}</FindingMarkdown>;
-  }
-  const reviews = matches.map((match, i) => ({
-    role: match[1], verdict: match[2], body: reason.slice(match.index + match[0].length, matches[i + 1]?.index).trim(),
-  }));
-  function review({ role, verdict, body }: typeof reviews[number]) {
-    return <div key={role} className="fd-review">
-      <h4>{role} <span className={`validation validation-${verdict}`}>{verdict}</span></h4>
-      <FindingMarkdown file={file}>{body}</FindingMarkdown>
-    </div>;
-  }
-  return <>{review(reviews[2]!)}<details className="fd-review-details">
-    <summary>Independent reviews</summary>{reviews.slice(0, 2).map(review)}
-  </details></>;
+/**
+ * The Judge, Advocate and Validator reviews behind a verdict. They are
+ * supplementary detail, so the whole section is one accordion that stays
+ * collapsed until the reader opens it.
+ */
+export function ValidationReason({ reason, file }: { reason: unknown; file: string }) {
+  const text = asMarkdown(reason);
+  const matches = [...text.matchAll(/^(Advocate|Validator|Judge): (validated|uncertain|rejected|missing) — /gm)];
+  const structured = matches.map(match => match[1]).join(",") === "Advocate,Validator,Judge" && matches[0]?.index === 0;
+  const body = structured
+    ? matches.map((match, i) => {
+        const role = match[1]!, verdict = match[2]!;
+        const segment = text.slice(match.index! + match[0].length, matches[i + 1]?.index).trim();
+        return <div key={role} className="fd-review">
+          <h4>{role} <span className={`validation validation-${verdict}`}>{verdict}</span></h4>
+          <FindingMarkdown file={file}>{segment}</FindingMarkdown>
+        </div>;
+      })
+    : <FindingMarkdown file={file}>{text || "This finding has not yet been reviewed."}</FindingMarkdown>;
+  return <details className="fd-validation">
+    <summary>How this was validated</summary>
+    <div className="fd-validation-body">{body}</div>
+  </details>;
 }

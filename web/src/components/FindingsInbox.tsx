@@ -11,6 +11,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRequestGate } from "../use-request-gate";
 import {
   ArrowLeft,
@@ -59,6 +60,10 @@ interface Group {
   pentest: boolean;
   rows: InboxFinding[];
 }
+/** A flattened list entry: a group header, or a finding row under it. */
+type InboxItem =
+  | { type: "header"; group: Group; closed: boolean }
+  | { type: "row"; finding: InboxFinding; group: Group };
 /** Where a finding was found: its file and line, or the endpoint the pentest exercised. */
 const locationOf = (finding: InboxFinding) =>
   isPentestFinding(finding) ? finding.endpoint : `${finding.file}:${finding.line}`;
@@ -217,13 +222,48 @@ export function FindingsInbox({
     );
   }, [findings, severity, openClosed, query, groupBy]);
 
+  const collapsedSig = JSON.stringify(collapsed);
   const isCollapsed = (group: Group) =>
     !!collapsed[group.key] && !group.rows.some((row) => row.key === selectedId);
-  const visibleRows = groups.flatMap((group) =>
-    isCollapsed(group) ? [] : group.rows,
+  const visibleRows = useMemo(
+    () => groups.flatMap((group) => (isCollapsed(group) ? [] : group.rows)),
+    // isCollapsed depends on collapsed + selectedId; groups covers the rest.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groups, collapsedSig, selectedId],
   );
+  // One flat list of header + row items, so the long list can be virtualized
+  // while keeping groups, collapse/expand and keyboard nav intact.
+  const items = useMemo<InboxItem[]>(() => {
+    const out: InboxItem[] = [];
+    for (const group of groups) {
+      const closed = isCollapsed(group);
+      out.push({ type: "header", group, closed });
+      if (!closed) for (const finding of group.rows) out.push({ type: "row", finding, group });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, collapsedSig, selectedId]);
   const visibleCount = groups.reduce((sum, g) => sum + g.rows.length, 0);
   const firstKey = visibleRows[0]?.key;
+
+  // Virtualize the flat item list: only rows near the viewport are in the DOM.
+  const rowVirtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: (index) => (items[index]!.type === "header" ? 36 : 58),
+    overscan: 10,
+    getItemKey: (index) => {
+      const item = items[index]!;
+      return item.type === "header" ? `h:${item.group.key}` : `r:${item.finding.key}`;
+    },
+  });
+  // Scroll the selected row into view through the virtualizer (it may be unmounted).
+  useEffect(() => {
+    if (!selectedId) return;
+    const index = items.findIndex((item) => item.type === "row" && item.finding.key === selectedId);
+    if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: "auto" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, items]);
 
   // Auto-select the first visible finding on wide screens.
   useEffect(() => {
@@ -231,14 +271,6 @@ export function FindingsInbox({
     // hrefFor is recreated by callers each render; the route is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, narrow, firstKey]);
-
-  // Keep the selected row in view.
-  useEffect(() => {
-    if (!selectedId) return;
-    listRef.current
-      ?.querySelector(`[data-key="${CSS.escape(selectedId)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
 
   // ↑/↓ moves the selection (`/` focuses the search, app-wide in Shortcuts).
   const keyState = useRef({ visibleRows, selectedId, hrefFor });
@@ -384,58 +416,57 @@ export function FindingsInbox({
                 : "Try another search or filter."}
             </EmptyState>
           ) : (
-            groups.map((group) => {
-              const closed = isCollapsed(group);
-              return (
-                <div
-                  key={group.key}
-                  className="inbox-group"
-                  role="group"
-                  aria-label={group.label}
-                >
-                  <button
-                    type="button"
-                    className="inbox-group-header"
-                    aria-expanded={!closed}
-                    onClick={() =>
-                      setCollapsed((prev) => ({
-                        ...prev,
-                        [group.key]: !closed,
-                      }))
-                    }
+            <div className="inbox-virtual" style={{ height: rowVirtualizer.getTotalSize() }}>
+              {rowVirtualizer.getVirtualItems().map((virtual) => {
+                const item = items[virtual.index]!;
+                return (
+                  <div
+                    key={virtual.key}
+                    ref={rowVirtualizer.measureElement}
+                    data-index={virtual.index}
+                    className="inbox-virtual-item"
+                    style={{ transform: `translateY(${virtual.start}px)` }}
                   >
-                    <span className="inbox-group-label">
-                      {closed ? (
-                        <ChevronRight size={12} />
-                      ) : (
-                        <ChevronDown size={12} />
-                      )}
-                      {groupBy === "severity" ? (
-                        <Severity value={group.key} />
-                      ) : (
-                        <Tooltip content={group.root || group.label}>
-                          <span className="inbox-project-chip">
-                            {group.pentest ? <Globe size={12} /> : <GitHub size={12} />}
-                            <span className="truncate">{group.label}</span>
-                          </span>
-                        </Tooltip>
-                      )}
-                    </span>
-                    <span className="inbox-count">{group.rows.length}</span>
-                  </button>
-                  {!closed &&
-                    group.rows.map((finding) => (
+                    {item.type === "header" ? (
+                      <button
+                        type="button"
+                        className="inbox-group-header"
+                        aria-expanded={!item.closed}
+                        aria-label={item.group.label}
+                        onClick={() =>
+                          setCollapsed((prev) => ({
+                            ...prev,
+                            [item.group.key]: !item.closed,
+                          }))
+                        }
+                      >
+                        <span className="inbox-group-label">
+                          {item.closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                          {groupBy === "severity" ? (
+                            <Severity value={item.group.key} />
+                          ) : (
+                            <Tooltip content={item.group.root || item.group.label}>
+                              <span className="inbox-project-chip">
+                                {item.group.pentest ? <Globe size={12} /> : <GitHub size={12} />}
+                                <span className="truncate">{item.group.label}</span>
+                              </span>
+                            </Tooltip>
+                          )}
+                        </span>
+                        <span className="inbox-count">{item.group.rows.length}</span>
+                      </button>
+                    ) : (
                       <FindingRow
-                        key={finding.key}
-                        finding={finding}
-                        href={hrefFor(finding.key)}
+                        finding={item.finding}
+                        href={hrefFor(item.finding.key)}
                         showSeverity={groupBy !== "severity"}
-                        selected={finding.key === selectedId}
+                        selected={item.finding.key === selectedId}
                       />
-                    ))}
-                </div>
-              );
-            })
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
         <footer className="inbox-footer">
@@ -679,7 +710,6 @@ export function FindingDetail({
           <FindingMarkdown file={finding.file}>{finding.remediation}</FindingMarkdown>
         </section>
         <section className="fd-section">
-          <h3>Validation reasoning</h3>
           <ValidationReason reason={finding.validationReason} file={finding.file} />
         </section>
         <section className="fd-section fd-triage">

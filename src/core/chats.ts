@@ -134,20 +134,28 @@ export class LocalChats {
   }
 
   private async ask(chat: Chat, ask: ChatAsk): Promise<Chat> {
-    const root = ask.root === null ? null : await realpath(resolve(ask.root)).catch(() => { throw new Error("That project folder is invalid or no longer available."); });
-    if (root && !(await this.deps.listScans()).some(scan => scan.root === root)) throw new Error("A project must be scanned at least once before you can ask about it.");
-    const { client, settings } = await this.deps.client(ask.provider);
-    const history = chat.messages.filter(m => m.content.trim()).map(m => ({ role: m.role, content: m.content }));
-    const answer: ChatMessage = { id: newId(), role: "assistant", content: "", at: now(), state: "pending", steps: [], provider: settings.provider, model: settings.model };
-    chat.messages.push({ id: newId(), role: "user", content: ask.message, at: now() }, answer);
+    // Reserve the chat synchronously, before the first await, so two sends to
+    // the same idle chat can't both pass the running.has check and overwrite
+    // each other. Any failure during setup releases the reservation.
+    if (this.running.has(chat.id)) throw new Error("This chat is already answering. Stop it or wait for the answer.");
     const controller = new AbortController();
     const entry = { controller, done: Promise.resolve() };
     this.running.set(chat.id, entry);
-    try { await this.save(chat); }
-    catch (error) { this.running.delete(chat.id); throw error; }
-    entry.done = this.answer(chat, answer, { client, settings, root, question: ask.message, history, signal: controller.signal })
-      .finally(() => { if (this.running.get(chat.id) === entry) this.running.delete(chat.id); });
-    return structuredClone(chat);
+    try {
+      const root = ask.root === null ? null : await realpath(resolve(ask.root)).catch(() => { throw new Error("That project folder is invalid or no longer available."); });
+      if (root && !(await this.deps.listScans()).some(scan => scan.root === root)) throw new Error("A project must be scanned at least once before you can ask about it.");
+      const { client, settings } = await this.deps.client(ask.provider);
+      const history = chat.messages.filter(m => m.content.trim()).map(m => ({ role: m.role, content: m.content }));
+      const answer: ChatMessage = { id: newId(), role: "assistant", content: "", at: now(), state: "pending", steps: [], provider: settings.provider, model: settings.model };
+      chat.messages.push({ id: newId(), role: "user", content: ask.message, at: now() }, answer);
+      await this.save(chat);
+      entry.done = this.answer(chat, answer, { client, settings, root, question: ask.message, history, signal: controller.signal })
+        .finally(() => { if (this.running.get(chat.id) === entry) this.running.delete(chat.id); });
+      return structuredClone(chat);
+    } catch (error) {
+      if (this.running.get(chat.id) === entry) this.running.delete(chat.id);
+      throw error;
+    }
   }
 
   private async answer(chat: Chat, message: ChatMessage, run: { client: AgentClient; settings: Settings; root: string | null; question: string; history: { role: string; content: string }[]; signal: AbortSignal }): Promise<void> {
