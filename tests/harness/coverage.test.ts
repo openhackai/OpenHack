@@ -28,6 +28,43 @@ test("evidence anchoring repairs only a unique exact source block", () => {
   expect(canonicalizeEvidence(ambiguous, project)).toEqual(ambiguous);
 });
 
+test("primary imports do not consume related-source excerpt slots", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-related-source-"));
+  try {
+    // The first assignment contains entry, primary, and the four filler files.
+    const imports = ["b-primary", "z-one", "z-two", "z-three", "z-four"];
+    const files = [...imports, "filler-a", "filler-b", "filler-c", "filler-d"];
+    for (const file of files) {
+      await writeFile(join(root, file + ".ts"), "export default " + JSON.stringify(file) + ";");
+    }
+    await writeFile(join(root, "a-entry.ts"), imports.map((file, i) =>
+      `import dep${i} from "./${file}";`).join("\n"));
+
+    const prompts: string[] = [];
+    const client: AgentClient = { async run<T>(options: AgentOptions<T>) {
+      if (options.prompt.includes("SOURCE a-entry.ts · lines") && options.prompt.includes("Bounded related-source context")) {
+        prompts.push(options.prompt);
+      }
+      return options.schema.parse(withReviews(options.name === "Recon" ? recon : {findings: []}, options.prompt));
+    }};
+    const report = newReport(root, "test");
+    await scan({report, store: new Store(root, join(root, ".openhack")), client, steps: 2, signal: AbortSignal.timeout(5000), onChange() {}});
+    expect(report.state).toBe("complete");
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("SOURCE b-primary.ts · lines");
+      const excerpts = [...prompt.matchAll(/^RELATED TO a-entry\.ts: imports (.+)\n1: (.+)$/gm)];
+      expect(excerpts.map(match => [match[1], match[2]])).toEqual([
+        ["z-four.ts", 'export default "z-four";'],
+        ["z-one.ts", 'export default "z-one";'],
+        ["z-three.ts", 'export default "z-three";'],
+      ]);
+    }
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test("large repository includes manifests and assigns every source byte, including late files", async () => {
   const root = await mkdtemp(join(tmpdir(), "openhack-coverage-"));
   try {
