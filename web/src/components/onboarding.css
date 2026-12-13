@@ -76,10 +76,10 @@
   color: var(--success);
 }
 .setup-card {
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 30px;
-  background: var(--raised);
+  background: var(--panel);
 }
 .setup-card-heading {
   margin-bottom: 24px;
@@ -103,9 +103,9 @@
   min-height: 78px;
   padding: 15px;
   border: 1px solid var(--line-2);
-  border-radius: 7px;
+  border-radius: 8px;
   color: var(--fg);
-  background: var(--bg);
+  background: transparent;
   text-align: left;
   font: inherit;
 }
@@ -113,8 +113,8 @@
   background: var(--hover);
 }
 .setup-provider[aria-pressed="true"] {
-  border-color: var(--fg-2);
-  background: var(--chip);
+  border-color: var(--line-strong);
+  background: var(--hover);
 }
 .setup-provider > span {
   flex: 1;
@@ -143,8 +143,8 @@
 }
 .setup-login {
   padding: 16px;
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .setup-login p {
   margin: 0 0 12px;
@@ -208,8 +208,8 @@
 }
 .setup-folders {
   margin-top: 16px;
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   overflow: hidden;
 }
 .setup-folder-header {

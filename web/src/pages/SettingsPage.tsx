@@ -1,13 +1,11 @@
 import { Button } from "../components/controls/Button";
 import { NumberInput } from "../components/controls/NumberInput";
-import { Input } from "../components/controls/Input";
 import { Textarea } from "../components/controls/Textarea";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRequestGate } from "../use-request-gate";
 import { RefreshCw } from "../components/nucleo-icons";
-import { ProviderIcon } from "../components/provider-icons";
 import "./settings.css";
-import { ProviderCredentials } from "../components/ProviderCredentials";
+import { PROVIDER_NAMES, ProviderSettings, providerModel, type ModelLists } from "../components/ProviderSettings";
 import type {
   Settings,
   SettingsResponse,
@@ -15,23 +13,25 @@ import type {
 } from "../../../src/shared/contracts";
 import {
   providerDefinitions,
-  providerIds,
+  type ProviderId,
+  type ProviderModelsResponse,
   type ProviderStatus,
 } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
-import { ErrorBanner, Loading } from "../components/ui";
+import { routeHash } from "../App";
+import { ErrorBanner, Loading, Spinner } from "../components/ui";
 
-const SECTIONS = [
-  ["settings-provider", "Provider"],
-  ["settings-context", "Project context"],
-  ["settings-workspace", "Workspace"],
+/** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace. */
+export const SETTINGS_TABS = [
+  ["provider", "Provider"],
+  ["instructions", "System instructions"],
+  ["workspace", "Workspace"],
 ] as const;
-type SectionId = (typeof SECTIONS)[number][0];
+export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
+const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
 
-export function SettingsPage() {
-  const [active, setActive] = useState<SectionId>("settings-provider");
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const lockSpy = useRef(0);
+export function SettingsPage({ tab: requested }: { tab?: string }) {
+  const tab: SettingsTab = SETTINGS_TABS.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
   const action = useRequestGate();
   const revision = useRef(0);
   const [settings, setSettings] = useState<SettingsView>();
@@ -40,6 +40,8 @@ export function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [lists, setLists] = useState<ModelLists>({});
+  const [listVersion, setListVersion] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
@@ -59,17 +61,16 @@ export function SettingsPage() {
     setSaved(false);
     setDirty(true);
   }
-  function changeProvider(value: string) {
-    const provider = providerIds.find((id) => id === value);
-    if (!provider) return;
+  /** The default provider, with the model it runs. Only connected providers can be the default. */
+  function setDefault(provider: ProviderId) {
     revision.current++;
     setSettings((current) =>
       current
         ? {
             ...current,
             provider,
-            model: providerDefinitions[provider].defaultModel,
-            reasoning: undefined,
+            model: providerModel(current, lists, provider) ?? providerDefinitions[provider].defaultModel,
+            reasoning: provider === current.provider ? current.reasoning : undefined,
           }
         : current,
     );
@@ -77,10 +78,34 @@ export function SettingsPage() {
     setDirty(true);
     setError(null);
   }
-  const selectedProvider = settings && providerDefinitions[settings.provider];
-  const providerStatus = settings?.providers.find(
-    (provider) => provider.id === settings.provider,
-  );
+  /** Each provider keeps its own model; the default provider's is also `model`. */
+  function setModel(provider: ProviderId, model: string) {
+    revision.current++;
+    setSettings((current) =>
+      current
+        ? {
+            ...current,
+            models: { ...current.models, [provider]: model },
+            ...(provider === current.provider ? { model } : {}),
+          }
+        : current,
+    );
+    setSaved(false);
+    setDirty(true);
+  }
+  // Live model lists for every connected provider (the API, or the signed-in CLI).
+  const readyKey = settings?.providers.filter((item) => item.ready).map((item) => item.id).join(",") ?? "";
+  useEffect(() => {
+    if (!readyKey) return;
+    const controller = new AbortController();
+    for (const id of readyKey.split(",") as ProviderId[]) {
+      void request<ProviderModelsResponse>(`/providers/${id}/models${listVersion ? "?refresh=1" : ""}`, { signal: controller.signal })
+        .then((result) => { if (!controller.signal.aborted) setLists((current) => ({ ...current, [id]: { models: result.models } })); })
+        .catch((failure) => { if (!controller.signal.aborted) setLists((current) => ({ ...current, [id]: { error: errorMessage(failure) } })); });
+    }
+    return () => controller.abort();
+  }, [readyKey, listVersion]);
+  const defaultReady = !!settings?.providers.find((item) => item.id === settings.provider)?.ready;
   function mergeProviderMetadata(providers: ProviderStatus[]) {
     setSettings((current) =>
       current
@@ -104,7 +129,10 @@ export function SettingsPage() {
         "/providers/refresh",
         { method: "POST", body: "{}", signal },
       );
-      if (action.owns(signal)) mergeProviderMetadata(result.providers);
+      if (action.owns(signal)) {
+        mergeProviderMetadata(result.providers);
+        setListVersion((version) => version + 1);
+      }
     } catch (failure) {
       if (action.owns(signal)) setError(errorMessage(failure));
     } finally {
@@ -117,8 +145,14 @@ export function SettingsPage() {
     if (!settings || busy || refreshing) return;
     setError(null);
     setSaved(false);
-    const { provider, model, workers, steps, reasoning, context, port } =
-      settings;
+    const { provider, workers, steps, reasoning, context, port } = settings;
+    // Save each connected provider's shown model, so listed defaults become saved defaults.
+    const models = { ...settings.models };
+    for (const item of settings.providers) {
+      const shown = item.ready ? providerModel(settings, lists, item.id) : undefined;
+      if (shown) models[item.id] = shown;
+    }
+    const model = models[provider] ?? settings.model;
     if (!model.trim() || model.trim().length > 200) {
       setError("Enter a model name between 1 and 200 characters.");
       return;
@@ -136,7 +170,7 @@ export function SettingsPage() {
       return;
     }
     if (context.length > 12000) {
-      setError("Project context must be 12,000 characters or fewer.");
+      setError("System instructions must be 12,000 characters or fewer.");
       return;
     }
     const signal = action.begin();
@@ -150,6 +184,7 @@ export function SettingsPage() {
         body: JSON.stringify({
           provider,
           model: model.trim(),
+          models,
           workers,
           steps,
           reasoning: reasoning ?? null,
@@ -187,53 +222,25 @@ export function SettingsPage() {
         !error && <Loading />
       ) : (
         <form noValidate className="settings-layout" onSubmit={submit}>
-          <div
-            className="settings-scroll"
-            ref={scrollRef}
-            onScroll={(event) => {
-              // Highlight the section nearest the top; a click wins while it scrolls.
-              if (Date.now() < lockSpy.current) return;
-              const root = event.currentTarget;
-              const top = root.getBoundingClientRect().top + 48;
-              let current: SectionId = SECTIONS[0][0];
-              for (const [id] of SECTIONS) {
-                const el = document.getElementById(id);
-                if (el && el.getBoundingClientRect().top <= top) current = id;
-              }
-              if (root.scrollTop + root.clientHeight >= root.scrollHeight - 4)
-                current = "settings-workspace";
-              setActive(current);
-            }}
-          >
+          <nav className="view-tabs settings-tabs" aria-label="Settings sections">
+            {SETTINGS_TABS.map(([key, label]) => (
+              <a key={key} href={tabHref(key)} aria-current={tab === key ? "page" : undefined}>
+                {label}
+              </a>
+            ))}
+          </nav>
+          <div className="settings-scroll">
             <div className="settings-columns">
-              <nav className="settings-nav" aria-label="Settings sections">
-                {SECTIONS.map(([id, label]) => (
-                  <a
-                    key={id}
-                    href="#/settings"
-                    aria-current={active === id ? "true" : undefined}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      setActive(id);
-                      lockSpy.current = Date.now() + 800;
-                      document.getElementById(id)?.scrollIntoView({
-                        behavior: "smooth",
-                        block: "start",
-                      });
-                    }}
-                  >
-                    {label}
-                  </a>
-                ))}
-              </nav>
               <div className="settings-cards">
+                {tab === "provider" && (
                 <section className="settings-card" id="settings-provider">
                   <header className="settings-card-header">
                     <div>
-                      <h2>Provider</h2>
+                      <h2>Providers</h2>
                       <p>
-                        The model provider agents use for new scans. Running and
-                        resumed scans keep their saved configuration.
+                        Connect a provider and pick the model it uses. The
+                        default runs new scans and Home; running and resumed
+                        scans keep their saved configuration.
                       </p>
                     </div>
                     <Button
@@ -241,119 +248,43 @@ export function SettingsPage() {
                       onClick={() => void refreshAvailability()}
                       disabled={refreshing || busy}
                     >
-                      <RefreshCw
-                        size={12}
-                        className={refreshing ? "spin" : undefined}
-                      />
+                      {refreshing ? <Spinner size={12} /> : <RefreshCw size={12} />}
                       {refreshing ? "Checking…" : "Check availability"}
                     </Button>
                   </header>
-                  <div
-                    className="provider-options"
-                    role="radiogroup"
-                    aria-label="Scan provider"
-                  >
-                    {providerIds.map((id) => {
-                      const ready = settings.providers.find(
-                        (item) => item.id === id,
-                      )?.ready;
-                      const checked = settings.provider === id;
-                      return (
-                        <label
-                          key={id}
-                          className={`provider-option${checked ? " checked" : ""}`}
-                        >
-                          <input
-                            type="radio"
-                            name="provider"
-                            value={id}
-                            checked={checked}
-                            onChange={() => changeProvider(id)}
-                          />
-                          <span className="provider-tile">
-                            <ProviderIcon
-                              provider={id}
-                              size={15}
-                              aria-hidden="true"
-                            />
-                          </span>
-                          <span className="provider-option-text">
-                            <span className="settings-row-title">
-                              {providerDefinitions[id].label}
-                            </span>
-                            <span className="settings-row-desc">
-                              {providerDefinitions[id].description}
-                            </span>
-                          </span>
-                          <span
-                            className={`dot-status ${ready ? "tone-success" : "tone-muted"}`}
-                          >
-                            <i aria-hidden="true" />
-                            {ready ? "Available" : "Unavailable"}
-                          </span>
-                          <span className="radio-mark" aria-hidden="true" />
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <ProviderCredentials
-                    key={settings.provider}
-                    provider={settings.provider}
-                    status={providerStatus}
+                  {!defaultReady && (
+                    <p className="scan-note provider-note">
+                      Your default provider, {PROVIDER_NAMES[settings.provider]}, isn't connected. Make a connected provider the default for new scans.
+                    </p>
+                  )}
+                  <ProviderSettings
+                    settings={settings}
+                    lists={lists}
                     disabled={busy || refreshing}
-                    onMetadata={(result) =>
-                      mergeProviderMetadata(result.providers)
-                    }
+                    onDefault={setDefault}
+                    onModel={setModel}
+                    onMetadata={(result) => mergeProviderMetadata(result.providers)}
                   />
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <label
-                        className="settings-row-title"
-                        htmlFor="settings-model"
-                      >
-                        Model
-                      </label>
-                      <span className="settings-row-desc">
-                        {settings.provider === "codex"
-                          ? 'Use "default" for your Codex CLI model, or enter a model ID.'
-                          : settings.provider === "claude-code"
-                            ? "A Claude Code model alias or model ID."
-                            : settings.provider === "anthropic"
-                              ? "An Anthropic model ID with tool use support."
-                              : "An OpenAI model with Responses API, tools and structured output."}
-                      </span>
-                    </div>
-                    <div className="settings-row-control">
-                      <Input
-                        id="settings-model"
-                        className="mono-field"
-                        value={settings.model}
-                        onChange={(event) =>
-                          update("model", event.target.value)
-                        }
-                        required
-                        maxLength={200}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                    </div>
-                  </div>
                 </section>
 
-                <section className="settings-card" id="settings-context">
+                )}
+
+                {tab === "instructions" && (
+                <section className="settings-card" id="settings-instructions">
                   <header className="settings-card-header">
                     <div>
-                      <h2>Project context</h2>
+                      <h2>System instructions</h2>
                       <p>
-                        Optional notes included with every new scan: trust
-                        boundaries, deployment assumptions, areas to focus on.
+                        Instructions included with every new scan, for every
+                        project: trust boundaries, deployment assumptions, areas
+                        to focus on.
                       </p>
                     </div>
                   </header>
                   <div className="settings-block">
                     <Textarea
-                      rows={6}
-                      aria-label="Project context"
+                      rows={8}
+                      aria-label="System instructions"
                       value={settings.context}
                       onChange={(event) =>
                         update("context", event.target.value)
@@ -366,7 +297,9 @@ export function SettingsPage() {
                     </span>
                   </div>
                 </section>
+                )}
 
+                {tab === "workspace" && (
                 <section className="settings-card" id="settings-workspace">
                   <header className="settings-card-header">
                     <div>
@@ -405,6 +338,7 @@ export function SettingsPage() {
                     <code className="settings-path">{settings.home}</code>
                   </div>
                 </section>
+                )}
               </div>
             </div>
           </div>

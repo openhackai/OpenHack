@@ -4,7 +4,6 @@ import { Tooltip } from "../components/controls/Tooltip";
 import { providerDefinitions } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
-  ArrowLeft,
   ChevronRight,
   Play,
   RefreshCw,
@@ -16,8 +15,9 @@ import { CopyForAgent } from "../components/CopyForAgent";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
+import { currentQuery, useUrlState } from "../url-state";
 import { request, ApiError } from "../api";
-import { dateTime, duration, ErrorBanner, Status } from "../components/ui";
+import { dateTime, duration, ErrorBanner, relative, Status } from "../components/ui";
 
 type Task = NonNullable<Report["execution"]>["tasks"][number];
 type Tone = "running" | "success" | "danger" | "warning" | "muted";
@@ -379,7 +379,9 @@ export function ScanDetail({
     ? []
     : (records ?? []).filter((f) => f.validation !== "rejected");
   const open = listed.filter((f) => f.status === "open");
-  const [view, setView] = useState<"findings" | "overview">("findings");
+  const [viewParam, setViewParam] = useUrlState("view", "findings");
+  const view = viewParam === "progress" ? "overview" : "findings";
+  const setView = (next: "findings" | "overview") => setViewParam(next === "overview" ? "progress" : "findings");
   const tasks = scan.execution?.tasks ?? [];
   const done = tasks.filter((task) =>
     ["complete", "limited", "failed"].includes(task.state),
@@ -388,28 +390,35 @@ export function ScanDetail({
   return (
     <>
       <header className="pagebar scan-bar">
-        <div className="page-title">
-          <a className="button back-button" href="#/scans">
-            <ArrowLeft size={11} />
-            Back
-          </a>
-          <h1>Viewing scan {number ? `#${number}` : scan.id.slice(0, 8)}</h1>
+        <div className="scan-bar-main">
+          <nav className="breadcrumb" aria-label="Breadcrumb">
+            <a href="#/scans">Scans</a>
+            <ChevronRight size={10} aria-hidden="true" />
+            <span aria-current="page">
+              Scan {number ? `#${number}` : scan.id.slice(0, 8)}
+            </span>
+          </nav>
+          <Tooltip content={scan.root}>
+            <h1 className="page-heading" tabIndex={0}>
+              {scan.project}
+            </h1>
+          </Tooltip>
           <span className="scan-bar-meta">
-            <Tooltip content={scan.root}>
-              <span tabIndex={0}>{scan.project}</span>
-            </Tooltip>
             <Status value={scan.state} />
             <span className="fact-provider">
               <ProviderIcon provider={provider} size={12} />
               <code>{scan.model}</code>
             </span>
             <span>{duration(scan.startedAt, scan.finishedAt)}</span>
+            <Tooltip content={dateTime(scan.startedAt)}>
+              <span tabIndex={0}>{relative(scan.startedAt)}</span>
+            </Tooltip>
           </span>
         </div>
         <div className="actions">
           {scan.state === "running" ? (
             <Button
-              className="button bar-button tone-danger-text"
+              className="button tone-danger-text"
               disabled={busy}
               onClick={() => onAction("cancel")}
             >
@@ -419,7 +428,7 @@ export function ScanDetail({
           ) : (
             ["failed", "partial", "cancelled"].includes(scan.state) && (
               <Button
-                className="button bar-button"
+                className="button"
                 disabled={busy}
                 onClick={() => onAction("resume")}
               >
@@ -444,14 +453,14 @@ export function ScanDetail({
             />
           )}
           <Button
-            className="button icon-button bar-icon"
+            className="button icon-button"
             aria-label="Refresh scan"
             onClick={() => {
               reload();
               void onRefresh();
             }}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={14} />
           </Button>
         </div>
       </header>
@@ -484,8 +493,8 @@ export function ScanDetail({
           key={scan.id}
           findings={listed}
           selectedId={findingId}
-          hrefFor={(key) => routeHash("scans", scan.id, key)}
-          listHref={routeHash("scans", scan.id)}
+          hrefFor={(key) => `${routeHash("scans", scan.id, key)}${currentQuery()}`}
+          listHref={`${routeHash("scans", scan.id)}${currentQuery()}`}
           groupBy="severity"
           initialOpenClosed="all"
           searchPlaceholder="Find a finding in this scan…"

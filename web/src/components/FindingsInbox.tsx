@@ -27,6 +27,7 @@ import type {
   Status as FindingStatus,
 } from "../../../src/shared/contracts";
 import { replaceRoute } from "../App";
+import { useUrlState } from "../url-state";
 import { errorMessage, request } from "../api";
 import { EmptyState, ErrorBanner, Loading, Severity, dateTime } from "./ui";
 import { CopyForAgent } from "./CopyForAgent";
@@ -92,6 +93,8 @@ export function FindingsInbox({
   backLabel = "Findings",
   emptyDetail,
   emptyListText,
+  listHeader,
+  detailHeader,
 }: {
   findings: FindingRecord[];
   selectedId?: string;
@@ -108,11 +111,17 @@ export function FindingsInbox({
   /** Detail pane when there are no findings at all (e.g. a clean scan). */
   emptyDetail?: ReactNode;
   emptyListText?: string;
+  /** Pinned above the search field (e.g. the Findings page project filter). */
+  listHeader?: ReactNode;
+  /** Bar above the detail pane (company/app v2 inbox); shown above the list when narrow. */
+  detailHeader?: ReactNode;
 }) {
   const narrow = useNarrow();
-  const [query, setQuery] = useState("");
-  const [severity, setSeverity] = useState("all");
-  const [openClosed, setOpenClosed] = useState<OpenClosed>(initialOpenClosed);
+  // Search and filters live in the URL, so a refresh keeps the same list.
+  const [query, setQuery] = useUrlState("search", "");
+  const [severity, setSeverity] = useUrlState("severity", "all");
+  const [stateParam, setOpenClosed] = useUrlState("state", initialOpenClosed);
+  const openClosed = (["open", "closed", "all"].includes(stateParam) ? stateParam : initialOpenClosed) as OpenClosed;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [historical, setHistorical] = useState<FindingRecord>();
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -209,7 +218,7 @@ export function FindingsInbox({
       ?.scrollIntoView({ block: "nearest" });
   }, [selectedId]);
 
-  // ↑/↓ moves the selection, `/` focuses search.
+  // ↑/↓ moves the selection (`/` focuses the search, app-wide in Shortcuts).
   const keyState = useRef({ visibleRows, selectedId, hrefFor });
   keyState.current = { visibleRows, selectedId, hrefFor };
   useEffect(() => {
@@ -220,11 +229,6 @@ export function FindingsInbox({
         !!target?.closest(
           "input, textarea, select, [contenteditable], [role='listbox'], [role='option'], [role='combobox'], [role='dialog']",
         ) || !!target?.isContentEditable;
-      if (event.key === "/" && !typing) {
-        event.preventDefault();
-        searchRef.current?.focus();
-        return;
-      }
       if (typing || (event.key !== "ArrowDown" && event.key !== "ArrowUp"))
         return;
       const {
@@ -287,11 +291,15 @@ export function FindingsInbox({
       data-selected={selectedId ? "true" : "false"}
     >
       <aside className="inbox-list" aria-label="Findings">
+        {narrow && detailHeader}
+        {listHeader}
         <label className="inbox-search">
           <Search size={14} />
           <Input
             ref={searchRef}
             type="search"
+            data-page-search=""
+            aria-keyshortcuts="/"
             aria-label={searchPlaceholder}
             placeholder={searchPlaceholder}
             value={query}
@@ -408,6 +416,7 @@ export function FindingsInbox({
         </footer>
       </aside>
       <div className="inbox-detail">
+        {!narrow && detailHeader}
         {narrow && selectedId && (
           <div className="inbox-back">
             <a

@@ -13,3 +13,12 @@ export interface ProviderStatus {
   credentialSource?: "environment" | "saved";
   savedKeyConfigured?: boolean;
 }
+
+/** A model a provider offers; listed live from the API or the signed-in CLI. */
+export interface ProviderModel {
+  /** The exact model ID passed to the provider. */
+  id: string;
+  /** Display name ("Opus 5.5"); the ID when the provider gives none. */
+  label: string;
+}
+export interface ProviderModelsResponse { models: ProviderModel[] }

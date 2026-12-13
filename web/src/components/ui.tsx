@@ -1,19 +1,38 @@
 import { Input } from "./controls/Input";
-import { LoaderCircle, Search, ShieldCheck } from "./nucleo-icons";
+import { Search, ShieldCheck } from "./nucleo-icons";
 import type { ReactNode } from "react";
 
-export function GroundMark() {
+/** Official OpenHack mark (company/app components/v2/icons.tsx#IconOpenHackMark). */
+export function GroundMark({ size = 14 }: { size?: number }) {
   return (
     <svg
-      viewBox="4.8 4.2 14.4 14.4"
+      viewBox="-14 -6.5 193 193"
+      width={size}
+      height={size}
       fill="currentColor"
       aria-hidden="true"
       className="ground-mark"
     >
-      <rect x="11.3" y="4.7" width="1.4" height="6.9" rx=".15" />
-      <rect x="5.85" y="11.4" width="12.3" height="1.35" rx=".15" />
-      <rect x="7.55" y="14.1" width="8.9" height="1.3" rx=".15" />
-      <rect x="9.25" y="16.8" width="5.5" height="1.35" rx=".15" />
+      <path d="M1 108V90.25H73.75V0.999988H91.5V90.25H164.25V108H1ZM46 179.25V161.5H119.25V179.25H46ZM23.5 143.5V125.75H141.75V143.5H23.5Z" />
+    </svg>
+  );
+}
+
+/** OpenHack logo (brand asset "OpenHack logo - dark svg"), cropped to the mark, in currentColor. */
+export function OpenHackLogo({ size = 18 }: { size?: number }) {
+  return (
+    <svg viewBox="198 198 800 800" width={size} height={size} fill="currentColor" aria-hidden="true" className="openhack-logo">
+      <path d="M234.458 678.512V599.386H558.765V201.524H637.892V599.386H962.199V678.512H234.458ZM435.06 996.133V917.006H761.597V996.133H435.06ZM334.759 836.765V757.639H861.898V836.765H334.759Z" />
+    </svg>
+  );
+}
+
+/** The one loading spinner (company/app components/ui/button-label.tsx): a faint ring with a turning arc. */
+export function Spinner({ size = 14, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" aria-hidden="true" className={`spinner ${className}`}>
+      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" />
+      <path d="M8 1.75a6.25 6.25 0 0 1 6.25 6.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -58,11 +77,17 @@ export function SearchField({
       <Search size={14} />
       <Input
         type="search"
+        data-page-search=""
         aria-label={placeholder}
+        aria-keyshortcuts="/"
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.currentTarget.blur();
+        }}
       />
+      {!value && <kbd aria-hidden="true">/</kbd>}
     </label>
   );
 }
@@ -103,7 +128,7 @@ export function ErrorBanner({
 export function Loading() {
   return (
     <div className="loading" role="status">
-      <LoaderCircle size={16} className="spin" /> Loading…
+      <Spinner /> Loading…
     </div>
   );
 }

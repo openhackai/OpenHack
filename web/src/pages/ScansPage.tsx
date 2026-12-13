@@ -4,9 +4,10 @@ import { Select } from "../components/controls/Select";
 import { Tooltip } from "../components/controls/Tooltip";
 import { useEffect, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
-import { ArrowLeft, Play, RefreshCw } from "../components/nucleo-icons";
+import { ArrowLeft, GitHub, Play, RefreshCw } from "../components/nucleo-icons";
 import type { Report } from "../../../src/shared/contracts";
 import { navigate } from "../App";
+import { useUrlState } from "../url-state";
 import { request, errorMessage } from "../api";
 import {
   dateTime,
@@ -37,9 +38,10 @@ export function ScansPage({
   refresh: () => Promise<void>;
 }) {
   const action = useRequestGate();
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const [project, setProject] = useState("all");
+  // Filters live in the URL, so a refresh or a shared link shows the same list.
+  const [query, setQuery] = useUrlState("q", "");
+  const [status, setStatus] = useUrlState("status", "all");
+  const [project, setProject] = useUrlState("project", "all");
   const [newScan, setNewScan] = useState(false);
   const [createdScan, setCreatedScan] = useState<Report>();
   const [error, setError] = useState<string | null>(null);
@@ -163,14 +165,10 @@ export function ScansPage({
             />
             <Select
               className="bar-filter"
-              prefix="Project"
               aria-label="Filter by project"
               value={project}
               onValueChange={setProject}
-              options={[
-                { value: "all", label: "All" },
-                ...projects,
-              ]}
+              options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
             />
             <Select
               className="bar-filter"
@@ -192,6 +190,7 @@ export function ScansPage({
             <table className="scans-table">
               <thead>
                 <tr>
+                  <th>Scan</th>
                   <th>Project</th>
                   <th>Provider</th>
                   <th>Status</th>
@@ -224,6 +223,9 @@ export function ScansPage({
                           navigate("scans", scan.id);
                       }}
                     >
+                      <td className="scan-number">
+                        #{numbers.get(scan.id)}
+                      </td>
                       <td>
                         <a href={href} className="project-name">
                           <span className="truncate">{scan.project}</span>

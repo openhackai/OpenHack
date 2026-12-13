@@ -3,6 +3,7 @@ import { extname, resolve } from "node:path";
 import { z } from "zod";
 import type { LocalWorkspace } from "../core/workspace";
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
+import { chatAskSchema } from "../shared/chat";
 import { dashboardFile } from "./static";
 import { standalone } from "./embedded";
 import { localRequestError, mutationRequestError, securityHeaders } from "./security";
@@ -14,7 +15,8 @@ import { version } from "../../package.json";
 export type DashboardWorkspace = Pick<LocalWorkspace,
   "getSettings" | "updateSettings" | "listScans" | "getScan" | "listFindings" | "listScanFindings" |
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
-  "configureCredential" | "removeCredential" | "refreshProviders"
+  "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
+  "listChats" | "getChat" | "createChat" | "sendChatMessage" | "stopChat" | "deleteChat"
 >;
 
 export interface DashboardOptions {
@@ -54,6 +56,7 @@ function errorStatus(error: Error): number {
   if (error instanceof FolderPickerError) return error.status;
   if (error instanceof z.ZodError) return 400;
   if (/not found|no saved scan/i.test(error.message)) return 404;
+  if (/already answering|not answering/i.test(error.message)) return 409;
   if (/shutting down/i.test(error.message)) return 503;
   if (/already running|already complete|another process|scan lock|currently running|not running|no resumable checkpoint|storage is busy/i.test(error.message)) return 409;
   if (/invalid|must |requires?|cannot |can't |not a directory|no folder at|ENOENT|not resumable|API.key|no source/i.test(error.message)) return 400;
@@ -161,6 +164,28 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (method !== "PATCH") throw new HttpError(405, "Method not allowed.");
           return json({ finding: await workspace.updateFinding(scanId, findingId, triagePatchSchema.parse(await body(request))) });
         }
+        if (path === "/api/chats") {
+          if (method === "GET") return json({ chats: await workspace.listChats() });
+          if (method === "POST") return json({ chat: await workspace.createChat(chatAskSchema.parse(await body(request))) }, 202);
+          throw new HttpError(405, "Method not allowed.");
+        }
+        const chatRoute = path.match(/^\/api\/chats\/([^/]+)(?:\/(messages|stop))?$/);
+        if (chatRoute) {
+          const id = routeId(decodeURIComponent(chatRoute[1]!));
+          const action = chatRoute[2];
+          if (!action && method === "GET") return json({ chat: await workspace.getChat(id) });
+          if (!action && method === "DELETE") {
+            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Deleting a chat expects an empty JSON object.");
+            await workspace.deleteChat(id);
+            return json({ deleted: true });
+          }
+          if (action === "messages" && method === "POST") return json({ chat: await workspace.sendChatMessage(id, chatAskSchema.parse(await body(request))) }, 202);
+          if (action === "stop" && method === "POST") {
+            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Stopping a chat expects an empty JSON object.");
+            return json({ chat: await workspace.stopChat(id) });
+          }
+          throw new HttpError(405, "Method not allowed.");
+        }
         if (path === "/api/settings") {
           if (method === "GET") return json({ settings: await workspace.getSettings() });
           if (method === "PATCH") return json({ settings: await workspace.updateSettings(settingsPatchSchema.parse(await body(request))) });
@@ -170,6 +195,13 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (method !== "POST") throw new HttpError(405, "Method not allowed.");
           if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Provider refresh expects an empty JSON object.");
           return json({ providers: await workspace.refreshProviders() });
+        }
+        const modelsRoute = path.match(/^\/api\/providers\/(openai|anthropic|codex|claude-code)\/models$/);
+        if (modelsRoute) {
+          if (method !== "GET") throw new HttpError(405, "Method not allowed.");
+          const provider = modelsRoute[1] as "openai" | "anthropic" | "codex" | "claude-code";
+          try { return json({ models: await workspace.listModels(provider, url.searchParams.get("refresh") === "1") }); }
+          catch (failure) { throw new HttpError(502, failure instanceof Error ? failure.message : "The provider could not list its models."); }
         }
         const credentialRoute = path.match(/^\/api\/providers\/(openai|anthropic)\/credentials$/);
         if (credentialRoute) {

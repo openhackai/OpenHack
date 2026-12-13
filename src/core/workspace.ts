@@ -3,11 +3,15 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harness/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
+import { listProviderModels } from "../providers/models";
+import type { ProviderId, ProviderModel } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl } from "../harness/scanner";
 import { Store, projectStores } from "../harness/store";
 import { stateFor, type Report } from "../harness/types";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
+import { LocalChats } from "./chats";
+import type { ChatAsk } from "../shared/chat";
 import { atomicJson, dataHome, isMissing, privateDirectory, processLock, readRegular, regularDirectory } from "./files";
 
 export interface WorkspaceOptions {
@@ -27,11 +31,56 @@ export class LocalWorkspace {
 
   get activeScanCount(): number { return this.active.size; }
 
+  private readonly chats: LocalChats;
+
   constructor(options: WorkspaceOptions = {}) {
     this.home = dataHome(options.home);
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
+    this.chats = new LocalChats({
+      home: this.home,
+      client: provider => this.chatClient(provider),
+      listScans: root => this.listScans(root),
+      listFindings: root => this.listFindings(root),
+    });
   }
+  /** Scan settings with the chosen provider; its saved model only when it is the configured provider. */
+  private async chatClient(provider: ChatAsk["provider"]) {
+    if (this.closing) throw new Error("The scanner is shutting down.");
+    const current = await this.getConfiguration();
+    const switched = provider !== current.provider;
+    const settings = settingsSchema.parse({...current, provider, ...(switched ? {model: await this.modelFor(provider, current), reasoning: undefined} : {})});
+    const credentials = await readCredentials(this.home);
+    if (this.checkProvider) await requireProvider(settings.provider, credentials);
+    return {client: this.clientFactory(settings, effectiveCredentials(credentials)), settings};
+  }
+  /** A provider's saved model, else the first model it lists (live), else the built-in default. */
+  private async modelFor(provider: ProviderId, current: Settings): Promise<string> {
+    return current.models?.[provider] ?? await this.defaultModelFor(provider);
+  }
+  private async defaultModelFor(provider: ProviderId): Promise<string> {
+    if (!this.checkProvider) return defaultModel(provider);
+    const listed = await this.listModels(provider).catch(() => []);
+    return listed[0]?.id ?? defaultModel(provider);
+  }
+  private modelCache = new Map<ProviderId, {expires: number; pending: Promise<ProviderModel[]>}>();
+  /** Live model list for a provider (API, or the signed-in CLI), cached for five minutes. */
+  async listModels(provider: ProviderId, refresh = false): Promise<ProviderModel[]> {
+    const cached = this.modelCache.get(provider);
+    if (!refresh && cached && cached.expires > Date.now()) return cached.pending;
+    const credentials = effectiveCredentials(await readCredentials(this.home));
+    const key = provider === "openai" ? credentials.openai : provider === "anthropic" ? credentials.anthropic : undefined;
+    const pending = listProviderModels(provider, {key});
+    this.modelCache.set(provider, {expires: Date.now() + 5 * 60_000, pending});
+    pending.catch(() => { if (this.modelCache.get(provider)?.pending === pending) this.modelCache.delete(provider); });
+    return pending;
+  }
+  listChats() { return this.chats.list(); }
+  getChat(id: string) { return this.chats.get(id); }
+  createChat(input: ChatAsk) { return this.chats.create(input); }
+  sendChatMessage(id: string, input: ChatAsk) { return this.chats.send(id, input); }
+  stopChat(id: string) { return this.chats.stop(id); }
+  deleteChat(id: string) { return this.chats.remove(id); }
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.operations.then(operation, operation);
     this.operations = next.catch(() => {});
@@ -53,7 +102,9 @@ export class LocalWorkspace {
     const provider = saved.provider ?? "openai";
     const defaults: Settings = {provider, model: defaultModel(provider), workers: 4, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
     const merged = {...defaults, ...saved};
-    const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
+    // Older settings had one model; it belongs to the saved provider.
+    const models = {[merged.provider]: merged.model, ...merged.models};
+    const settings = settingsSchema.parse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined});
     return settings;
   }
   async getSettings(): Promise<SettingsView> { return this.settingsView(await this.getConfiguration()); }
@@ -64,7 +115,12 @@ export class LocalWorkspace {
     try {
       const current = await this.getConfiguration();
       const switched = valid.provider !== undefined && valid.provider !== current.provider;
-      const merged = {...current, ...(switched ? {model: defaultModel(valid.provider!), reasoning: undefined} : {}), ...valid};
+      const provider = valid.provider ?? current.provider;
+      const models = {...current.models, ...valid.models};
+      // The default provider's model is `model`; each provider keeps its own in `models`.
+      const model = valid.model ?? models[provider] ?? (switched ? await this.defaultModelFor(provider) : current.model);
+      models[provider] = model;
+      const merged = {...current, ...(switched ? {reasoning: undefined} : {}), ...valid, provider, model, models};
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       await atomicJson(join(this.home, "settings.json"), {...settings, reasoning: settings.reasoning ?? null}, { durable: true });
       return this.settingsView(settings);
@@ -77,10 +133,12 @@ export class LocalWorkspace {
   }
   async configureCredential(provider: CredentialProvider, key: string): Promise<SettingsView> {
     await saveCredential(this.home, provider, key);
+    this.modelCache.delete(provider);
     return this.getSettings();
   }
   async removeCredential(provider: CredentialProvider): Promise<SettingsView> {
     await deleteSavedCredential(this.home, provider);
+    this.modelCache.delete(provider);
     return this.getSettings();
   }
   async refreshProviders() {
@@ -150,7 +208,7 @@ export class LocalWorkspace {
       if (!(await stat(root)).isDirectory()) throw new Error("Scan path must be a directory.");
       const current = await this.getConfiguration();
       const switched = valid.provider !== undefined && valid.provider !== current.provider;
-      const merged = {...current, ...(switched ? {model: defaultModel(valid.provider!), reasoning: undefined} : {}), ...valid};
+      const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...valid};
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials);
@@ -217,6 +275,6 @@ export class LocalWorkspace {
     await this.operations;
     const entries = [...this.active.values()];
     for (const entry of entries) entry.abort.abort(new Error("Scanner shutting down."));
-    await Promise.allSettled(entries.map(entry => entry.done));
+    await Promise.allSettled([...entries.map(entry => entry.done), this.chats.shutdown()]);
   }
 }

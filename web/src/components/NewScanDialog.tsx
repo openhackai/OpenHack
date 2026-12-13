@@ -21,13 +21,16 @@ import {
 export function NewScanDialog({
   onClose,
   onStarted,
+  initialPath = "",
 }: {
   onClose: () => void;
   onStarted: (scan: ScanResponse["scan"]) => void;
+  /** Prefills the folder (scanning a known project again). */
+  initialPath?: string;
 }) {
   const action = useRequestGate();
   const input = useRef<HTMLInputElement>(null);
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState(initialPath);
   const [settings, setSettings] = useState<SettingsResponse["settings"]>();
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);

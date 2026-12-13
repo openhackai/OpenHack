@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { ChevronRight, Play, RefreshCw } from "../components/nucleo-icons";
+import { ArrowRight, Play, RefreshCw } from "../components/nucleo-icons";
 import { ProviderIcon } from "../components/provider-icons";
 import { Onboarding } from "../components/Onboarding";
 import { NewScanDialog } from "../components/NewScanDialog";
@@ -39,14 +39,17 @@ function Column({
   );
 }
 
+/** Bordered dashboard card (company/app v2 dashboard parts): title, muted meta, "View all". */
 function Card({
   title,
+  meta,
   href,
   linkLabel = "View all",
   className = "",
   children,
 }: {
   title: string;
+  meta?: React.ReactNode;
   href?: string;
   linkLabel?: string;
   className?: string;
@@ -55,11 +58,14 @@ function Card({
   return (
     <section className={`dash-card ${className}`} aria-label={title}>
       <header>
-        <h2>{title}</h2>
+        <div className="dash-card-title">
+          <h2>{title}</h2>
+          {meta && <span className="dash-card-meta">{meta}</span>}
+        </div>
         {href && (
           <a href={href} className="dash-link">
             {linkLabel}
-            <ChevronRight size={10} />
+            <ArrowRight size={12} />
           </a>
         )}
       </header>
@@ -136,10 +142,9 @@ export function DashboardPage({
   const top = [...open]
     .sort((a, b) => rank(a.severity) - rank(b.severity))
     .slice(0, 6);
-  const maxSeverity = Math.max(1, ...SEVERITIES.map((s) => bySeverity[s]));
 
   return (
-    <section className="page">
+    <section className="page dash-page">
       <div className="pagebar">
         <div className="page-title">
           <h1>Dashboard</h1>
@@ -192,7 +197,7 @@ export function DashboardPage({
           />
         </div>
       ) : (
-        <div className="dash-scroll">
+        <div className="dash-scroll dash-content">
           <section className="posture" aria-label="Security posture">
             <Column label="Open findings">
               <span className="posture-value">{open.length}</span>
@@ -244,69 +249,10 @@ export function DashboardPage({
 
           <div className="dash-row">
             <Card
-              title="Open by severity"
+              title="Fix first"
+              meta={urgent ? `${urgent} critical or high open` : undefined}
               href="#/findings"
-              className="dash-narrow"
             >
-              <ul className="severity-bars">
-                {SEVERITIES.map((s) => (
-                  <li key={s}>
-                    <span className="severity-bar-label">{cap(s)}</span>
-                    <span className="severity-bar-track">
-                      <span
-                        className={`severity-bar-fill ${s}`}
-                        style={{
-                          width: `${(bySeverity[s] / maxSeverity) * 100}%`,
-                        }}
-                      />
-                    </span>
-                    <span className="severity-bar-count">{bySeverity[s]}</span>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-            <Card title="Projects" href="#/scans">
-              {projects.length ? (
-                <ul className="dash-list">
-                  {projects.slice(0, 6).map((p) => (
-                    <li key={p.root}>
-                      <a
-                        href={routeHash("scans", p.lastScan.id)}
-                        className="dash-item"
-                      >
-                        <span className="dash-item-main">
-                          <span className="truncate">{p.name}</span>
-                          <small className="truncate" title={p.root}>
-                            {p.root}
-                          </small>
-                        </span>
-                        <span className="severity-summary">
-                          {p.counts.length ? (
-                            p.counts.slice(0, 2).map(({ severity, count }) => (
-                              <span key={severity}>
-                                <i className={`severity-square ${severity}`} />
-                                {count} {cap(severity)}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="muted">No open findings</span>
-                          )}
-                        </span>
-                        <span className="dash-item-time">
-                          {relative(p.lastScan.startedAt)}
-                        </span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="dash-empty">Run a scan to see projects here.</p>
-              )}
-            </Card>
-          </div>
-
-          <div className="dash-row">
-            <Card title="Fix first" href="#/findings" className="dash-half">
               {top.length ? (
                 <ul className="dash-list">
                   {top.map((f) => (
@@ -330,7 +276,30 @@ export function DashboardPage({
                 <p className="dash-empty">No open findings. Nice.</p>
               )}
             </Card>
-            <Card title="Recent scans" href="#/scans" className="dash-half">
+            <Card
+              title="Open by severity"
+              href="#/findings"
+              className="dash-narrow"
+              meta={`${open.length} total`}
+            >
+              <ul className="severity-rows">
+                {SEVERITIES.map((s) => (
+                  <li key={s}>
+                    <i className={`severity-square ${s}`} aria-hidden="true" />
+                    <span className="severity-row-label">{cap(s)}</span>
+                    <span className="severity-row-count">{bySeverity[s]}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </div>
+
+          <div className="dash-row">
+            <Card
+              title="Recent scans"
+              meta={running.length ? `${running.length} running` : `${scans.length} total`}
+              href="#/scans"
+            >
               {scans.length ? (
                 <ul className="dash-list">
                   {scans.slice(0, 6).map((scan) => {
@@ -387,6 +356,49 @@ export function DashboardPage({
                     Run your first scan
                   </button>
                 </p>
+              )}
+            </Card>
+            <Card
+              title="Projects"
+              meta={atRisk ? `${atRisk} at risk` : undefined}
+              href="#/scans"
+              className="dash-narrow"
+            >
+              {projects.length ? (
+                <ul className="dash-list">
+                  {projects.slice(0, 6).map((p) => (
+                    <li key={p.root}>
+                      <a
+                        href={routeHash("scans", p.lastScan.id)}
+                        className="dash-item"
+                        title={p.root}
+                      >
+                        <span className="dash-item-main">
+                          <span className="truncate">{p.name}</span>
+                          <small className="truncate">
+                            Scanned {relative(p.lastScan.startedAt)} · {p.root}
+                          </small>
+                        </span>
+                        <span className="dash-item-side">
+                          <span>
+                            {p.open ? `${p.open} open` : "No open findings"}
+                          </span>
+                          {p.counts.length > 0 && (
+                            <small>
+                              {p.counts.slice(0, 2).map(({ severity, count }) => (
+                                <span key={severity} className={`severity-text ${severity}`}>
+                                  {count} {severity}
+                                </span>
+                              ))}
+                            </small>
+                          )}
+                        </span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="dash-empty">Run a scan to see projects here.</p>
               )}
             </Card>
           </div>

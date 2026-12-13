@@ -159,13 +159,6 @@ export const CircleSlash = (p: IconProps) => (
   </NucleoSvg>
 );
 
-/** OpenHack app: components/ui/nucleo-icons.tsx#IconArrowRotateClockwise */
-export const LoaderCircle = (p: IconProps) => (
-  <NucleoSvg {...p}>
-    <path d="M15,13.071c-1.304,1.919-3.505,3.179-6,3.179-4.004,0-7.25-3.246-7.25-7.25S4.996,1.75,9,1.75c3.031,0,5.627,1.86,6.71,4.5" />
-    <polyline points="16.12 3.305 15.712 6.25 12.768 5.843" />
-  </NucleoSvg>
-);
 
 /** OpenHack app: components/ui/nucleo-icons.tsx#IconSearch */
 export const Search = (p: IconProps) => (
@@ -270,30 +263,31 @@ export const PanelLeftOpen = (p: IconProps) => (
   </NucleoSvg>
 );
 
-/** OpenHack app: components/ui/nucleo-icons.tsx#IconNavOverview */
+/** OpenHack app: components/v2/icons.tsx#IconDashboard */
 export const IconNavOverview = (p: IconProps) => (
   <NucleoSvg {...p}>
-    <rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1" ry="1" />
-    <rect x="10.75" y="10.75" width="4.5" height="4.5" rx="1" ry="1" />
-    <circle cx="13" cy="5" r="2.5" />
-    <circle cx="5" cy="13" r="2.5" />
+    <rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1" />
+    <rect x="10.75" y="2.75" width="4.5" height="4.5" rx="1" />
+    <rect x="2.75" y="10.75" width="4.5" height="4.5" rx="1" />
+    <rect x="10.75" y="10.75" width="4.5" height="4.5" rx="1" />
   </NucleoSvg>
 );
 
-/** OpenHack app: components/ui/nucleo-icons.tsx#IconNavScans */
+/** OpenHack app: components/v2/icons.tsx#IconScans */
 export const IconNavScans = (p: IconProps) => (
   <NucleoSvg {...p}>
-    <path d="m15.16,6.25h-3.41c-.552,0-1-.448-1-1V1.852" />
-    <path d="m15.25,13.25v1c0,1.105-.895,2-2,2H4.75c-1.105,0-2-.895-2-2v-1" />
-    <path d="m2.75,10.25V3.75c0-1.105.895-2,2-2h5.586c.265,0,.52.105.707.293l3.914,3.914c.188.188.293.442.293.707v3.586" />
-    <line x1="1.5" y1="10.25" x2="16.5" y2="10.25" />
+    <path d="M15.75 15.75L11.639 11.639" />
+    <path d="M9.599 2.568C9.021 2.362 8.399 2.25 7.75 2.25C4.713 2.25 2.25 4.713 2.25 7.75C2.25 10.787 4.713 13.25 7.75 13.25C10.787 13.25 13.25 10.787 13.25 7.75C13.25 7.719 13.25 7.688 13.249 7.658" />
+    <path d="M6.75 5.75L9 8.25L13.25 2.75" />
   </NucleoSvg>
 );
 
-/** OpenHack app: components/ui/nucleo-icons.tsx#IconNavShield */
+/** OpenHack app: components/v2/icons.tsx#IconVulnerabilities */
 export const IconNavShield = (p: IconProps) => (
   <NucleoSvg {...p}>
-    <path d="M9.305,1.848l5.25,1.68c.414,.133,.695,.518,.695,.952v6.52c0,3.03-4.684,4.748-5.942,5.155-.203,.066-.413,.066-.616,0-1.258-.407-5.942-2.125-5.942-5.155V4.48c0-.435,.281-.82,.695-.952l5.25-1.68c.198-.063,.411-.063,.61,0Z" />
+    <path d="M9.305 1.848L14.555 3.528C14.969 3.661 15.25 4.046 15.25 4.48V11C15.25 14.03 10.566 15.748 9.308 16.155C9.105 16.221 8.895 16.221 8.692 16.155C7.434 15.748 2.75 14.03 2.75 11V4.48C2.75 4.045 3.031 3.66 3.445 3.528L8.695 1.848C8.893 1.785 9.106 1.785 9.305 1.848Z" />
+    <path d="M9 5.75V9" />
+    <path fill="currentColor" stroke="none" d="M9 13C8.449 13 8 12.551 8 12C8 11.449 8.449 11 9 11C9.551 11 10 11.449 10 12C10 12.551 9.551 13 9 13Z" />
   </NucleoSvg>
 );
 
@@ -302,6 +296,106 @@ export const IconNavSettings = (p: IconProps) => (
   <NucleoSvg {...p}>
     <path d="M9 11.249C10.243 11.249 11.25 10.242 11.25 9C11.25 7.757 10.243 6.75 9 6.75C7.757 6.75 6.75 7.757 6.75 9C6.75 10.242 7.757 11.249 9 11.249Z" />
     <path d="M16.25 9.354V8.645C16.25 8.134 15.867 7.707 15.36 7.651L14.266 7.529L13.763 6.315L14.451 5.456C14.769 5.058 14.738 4.484 14.377 4.123L13.875 3.621C13.515 3.261 12.941 3.229 12.543 3.547L11.684 4.236L10.47 3.733L10.348 2.638C10.292 2.132 9.864 1.748 9.354 1.748H8.644C8.134 1.748 7.706 2.131 7.65 2.638L7.528 3.733L6.314 4.236L5.455 3.548C5.057 3.23 4.484 3.261 4.123 3.623L3.621 4.125C3.261 4.485 3.229 5.059 3.547 5.457L4.235 6.315L3.732 7.53L2.638 7.651C2.132 7.707 1.748 8.136 1.748 8.646V9.355C1.748 9.866 2.131 10.293 2.638 10.35L3.732 10.472L4.235 11.685L3.548 12.544C3.23 12.943 3.261 13.517 3.622 13.877L4.124 14.379C4.484 14.739 5.058 14.771 5.456 14.453L6.315 13.764L7.529 14.268L7.651 15.361C7.707 15.867 8.135 16.252 8.645 16.252H9.355C9.865 16.252 10.293 15.868 10.349 15.361L10.471 14.268L11.685 13.764L12.544 14.453C12.942 14.771 13.515 14.739 13.876 14.379L14.378 13.877C14.738 13.517 14.77 12.943 14.452 12.544L13.765 11.685L14.268 10.472L15.362 10.35C15.868 10.293 16.252 9.866 16.252 9.355L16.25 9.354Z" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2/icons.tsx#IconArrowRight */
+export const ArrowRight = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <line x1="15.25" y1="9" x2="2.75" y2="9" />
+    <polyline points="11 4.75 15.25 9 11 13.25" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2/icons.tsx#IconDots */
+export const Dots = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <circle cx="9" cy="9" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="3.75" cy="9" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="14.25" cy="9" r="1.1" fill="currentColor" stroke="none" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2/icons.tsx#IconHome */
+export const IconNavHome = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M3.145 5.95L8.395 1.96C8.753 1.688 9.248 1.688 9.605 1.96L14.855 5.95C15.104 6.139 15.25 6.434 15.25 6.746V14.25C15.25 15.355 14.355 16.25 13.25 16.25H4.75C3.645 16.25 2.75 15.355 2.75 14.25V6.746C2.75 6.433 2.896 6.139 3.145 5.95Z" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/ui/nucleo-icons.tsx#IconClock */
+export const Clock = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <circle cx="9" cy="9" r="7.25" />
+    <polyline points="9 4.75 9 9 12.25 11.25" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/ui/nucleo-icons.tsx#IconTrash */
+export const Trash = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M13.6977 7.75L13.35 14.35C13.294 15.4201 12.416 16.25 11.353 16.25H6.64804C5.58404 16.25 4.70703 15.42 4.65103 14.35L4.30334 7.75" />
+    <path d="M2.75 4.75H15.25" />
+    <path d="M6.75 4.75V2.75C6.75 2.2 7.198 1.75 7.75 1.75H10.25C10.802 1.75 11.25 2.2 11.25 2.75V4.75" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2-pages/home/icons.tsx#ComposeIcon */
+export const Compose = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M15.25,7.75v5.5c0,1.105-.895,2-2,2H4.75c-1.105,0-2-.895-2-2V4.75c0-1.105,.895-2,2-2h5.5" />
+    <line x1="16" y1="2" x2="7.75" y2="10.25" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2-pages/home/icons.tsx#ArrowUpIcon */
+export const ArrowUp = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <line x1="9" y1="2.75" x2="9" y2="15.25" strokeWidth={1.75} />
+    <polyline points="4.75 7 9 2.75 13.25 7" strokeWidth={1.75} />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Design & Development/plug.svg */
+export const Plug = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <line x1="6.25" y1="4.75" x2="6.25" y2="1.75" />
+    <line x1="11.75" y1="4.75" x2="11.75" y2="1.75" />
+    <path d="M3.75,4.75H14.25c.552,0,1,.448,1,1v1.75c0,3.449-2.801,6.25-6.25,6.25h0c-3.449,0-6.25-2.801-6.25-6.25v-1.75c0-.552,.448-1,1-1Z" />
+    <line x1="9" y1="16.25" x2="9" y2="13.75" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Files/notes.svg */
+export const Notes = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <rect x="1.75" y="4.75" width="14.5" height="11" rx="2" ry="2" />
+    <line x1="5" y1="11.75" x2="9.25" y2="11.75" />
+    <line x1="5" y1="8.75" x2="13" y2="8.75" />
+    <line x1="14.25" y1="1.75" x2="3.75" y2="1.75" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2-pages/home/icons.tsx#DocumentIcon */
+export const File = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M15.16,6.25h-3.41c-.552,0-1-.448-1-1V1.852" />
+    <path d="M2.75,14.25V3.75c0-1.105,.895-2,2-2h5.586c.265,0,.52,.105,.707,.293l3.914,3.914c.188,.188,.293,.442,.293,.707v7.586c0,1.105-.895,2-2,2H4.75c-1.105,0-2-.895-2-2Z" />
+  </NucleoSvg>
+);
+
+/** OpenHack app: components/v2/icons.tsx#IconGitHub (filled mark; the project picker icon, as in the app). */
+export const GitHub = ({ size = 14, ...props }: IconProps) => (
+  <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" focusable="false" fill="currentColor" {...props} style={{ flexShrink: 0, ...props.style }}>
+    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+  </svg>
+);
+
+/** OpenHack app: components/v2/icons.tsx#IconRepositories */
+export const IconNavProjects = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M2.58,6.149L8.385,1.949c.367-.266,.864-.266,1.231,0l5.805,4.2c.579,.419,.579,1.282,0,1.701l-5.805,4.2c-.367,.266-.864,.266-1.231,0L2.58,7.851c-.579-.419-.579-1.282,0-1.701Z" />
+    <path d="M15.746,10.533c.217,.439,.109,1.003-.326,1.317l-5.805,4.2c-.184,.133-.4,.199-.615,.199-.216,0-.432-.066-.615-.199L2.58,11.851c-.434-.314-.543-.878-.326-1.317" />
   </NucleoSvg>
 );
 

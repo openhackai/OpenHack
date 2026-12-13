@@ -108,7 +108,7 @@ Switching the saved provider chooses its default model. A model supplied for an 
 - **Scans:** all projects, live activity, agent tasks, coverage, findings, and controls to stop or resume scans.
 - **Findings:** source evidence, validation, remediation guidance, notes, and manual open/resolved/dismissed status.
 - **OpenHack Pro:** learn about the enterprise product's business-impact assessment, triage, automatic fixes, and Slack integration. These are Pro capabilities, not integrations enabled in the local scanner.
-- **Settings:** provider credentials, model, reasoning effort, worker count, tool rounds, project context, and local configuration.
+- **Settings:** provider credentials, model, reasoning effort, worker count, tool rounds, system instructions, and local configuration.
 
 A scan with useful results and unfinished work is marked **Partial**. Its findings remain available, and resume retries unfinished tasks. A partial scan does not mean the codebase is clean.
 

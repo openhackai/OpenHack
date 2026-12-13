@@ -1,12 +1,9 @@
 import { Button } from "./components/controls/Button";
 import { useCallback, useEffect, useState } from "react";
-import {
-  ChevronRight,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Sun,
-} from "./components/nucleo-icons";
+import { PanelLeftClose, PanelLeftOpen, Search } from "./components/nucleo-icons";
+import { GlobalShortcuts, MOD, NAV_SHORTCUT_LETTERS, ShortcutHint, isMac } from "./components/Shortcuts";
+import { FindPalette } from "./components/FindPalette";
+import { SidebarMenu, type ThemeChoice } from "./components/SidebarMenu";
 import type {
   FindingRecord,
   FindingsResponse,
@@ -14,11 +11,12 @@ import type {
   ScansResponse,
 } from "../../src/shared/contracts";
 import { request, errorMessage } from "./api";
-import { GroundMark, ErrorBanner } from "./components/ui";
+import { GroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
 import {
+  IconNavHome,
   IconNavOverview,
+  IconNavProjects,
   IconNavScans,
-  IconNavSettings,
   IconNavShield,
 } from "./components/nav-icons";
 import { ScansPage } from "./pages/ScansPage";
@@ -26,10 +24,13 @@ import { FindingsPage } from "./pages/FindingsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProPage } from "./pages/ProPage";
-import { ProLogo } from "./components/ProLogo";
+import { HomePage } from "./pages/HomePage";
+import { ProjectsPage } from "./pages/ProjectsPage";
 import { useRequestGate } from "./use-request-gate";
+import { hashParts, replaceRoute } from "./url-state";
 
-type Page = "dashboard" | "scans" | "findings" | "pro" | "settings";
+export type Page = "home" | "dashboard" | "scans" | "findings" | "projects" | "pro" | "settings";
+const PAGES: readonly Page[] = ["dashboard", "scans", "findings", "projects", "pro", "settings"];
 function decode(value?: string) {
   if (!value) return undefined;
   try {
@@ -38,28 +39,67 @@ function decode(value?: string) {
     return value;
   }
 }
+/** "#/" is Home, "#/chat/<id>" an open Home chat; filters ride in the hash query (url-state.ts). */
 function readRoute() {
-  const [page, id, sub] = window.location.hash.slice(2).split("/");
+  const [page, id, sub] = hashParts().path.split("/");
+  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined };
   return {
-    page: (["scans", "findings", "pro", "settings"].includes(page ?? "")
-      ? page
-      : "dashboard") as Page,
+    page: (PAGES as readonly string[]).includes(page ?? "") ? (page as Page) : "home",
     id: decode(id),
     sub: decode(sub),
   };
 }
 export function routeHash(page: Page, id?: string, sub?: string) {
-  if (page === "dashboard") return "#/";
+  if (page === "home") return id ? `#/chat/${encodeURIComponent(id)}` : "#/";
   return `#/${page}${id ? `/${encodeURIComponent(id)}` : ""}${id && sub ? `/${encodeURIComponent(sub)}` : ""}`;
 }
 export function navigate(page: Page, id?: string, sub?: string) {
   window.location.hash = routeHash(page, id, sub).slice(1);
 }
-/** Changes the route without adding a history entry (selection, auto-select). */
-export function replaceRoute(hash: string) {
-  if (window.location.hash === hash) return;
-  window.history.replaceState(null, "", hash);
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
+export { replaceRoute };
+
+const NAV_ITEMS = [
+  { page: "home", label: "Home", Icon: IconNavHome },
+  { page: "dashboard", label: "Dashboard", Icon: IconNavOverview },
+  { page: "scans", label: "Scans", Icon: IconNavScans },
+  { page: "findings", label: "Findings", Icon: IconNavShield },
+  { page: "projects", label: "Projects", Icon: IconNavProjects },
+] as const;
+
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+/** The saved theme choice; "system" follows the OS (company/app account menu). */
+function readTheme(): ThemeChoice {
+  try {
+    const saved = localStorage.getItem("openhack-theme");
+    return saved === "light" || saved === "system" ? saved : "dark";
+  } catch {
+    return "dark";
+  }
+}
+function useResolvedTheme(choice: ThemeChoice) {
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia(DARK_QUERY).matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia(DARK_QUERY);
+    const change = () => setSystemDark(media.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  return choice === "system" ? (systemDark ? "dark" : "light") : choice;
+}
+
+/** Below this width the sidebar is always the 56px rail (company/app v2 shell). */
+const RAIL_QUERY = "(max-width: 760px)";
+function useRailForced() {
+  const [forced, setForced] = useState(() => window.matchMedia(RAIL_QUERY).matches);
+  useEffect(() => {
+    const media = window.matchMedia(RAIL_QUERY);
+    const change = () => setForced(media.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  return forced;
 }
 
 export function App() {
@@ -70,6 +110,10 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const openFind = useCallback(() => setFindOpen(true), []);
+  const railForced = useRailForced();
+  const rail = collapsed || railForced;
   // The council can still reject a running scan's candidates; show settled results only.
   const runningIds = new Set(
     scans.filter((scan) => scan.state === "running").map((scan) => scan.id),
@@ -77,15 +121,8 @@ export function App() {
   const settledFindings = findings.filter(
     (finding) => !runningIds.has(finding.scanId),
   );
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem("openhack-theme") === "light"
-        ? "light"
-        : "dark";
-    } catch {
-      return "dark";
-    }
-  });
+  const [theme, setTheme] = useState(readTheme);
+  const resolvedTheme = useResolvedTheme(theme);
   const refresh = useCallback(async () => {
     const signal = refreshGate.begin(true)!;
     try {
@@ -123,17 +160,33 @@ export function App() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    // ⌘B / Ctrl+B toggles the sidebar, as in company/app.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() === "b" &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        setCollapsed((value) => !value);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+  }, [resolvedTheme]);
+  useEffect(() => {
     try {
       localStorage.setItem("openhack-theme", theme);
     } catch {}
   }, [theme]);
-  const pageTitle =
-    route.page === "pro"
-      ? "OpenHack Pro"
-      : route.page.charAt(0).toUpperCase() + route.page.slice(1);
   return (
-    <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
+    <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
+      <GlobalShortcuts onFind={openFind} />
+      <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} />
       <a
         href="#main-content"
         className="skip-link"
@@ -144,80 +197,82 @@ export function App() {
       >
         Skip to content
       </a>
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="Sidebar">
         <div className="sidebar-header">
-          <a href="#/" className="brand" aria-label="OpenHack dashboard">
-            <GroundMark />
-            <span>OpenHack</span>
+          <a href="#/" className="brand" aria-label="OpenHack home">
+            <OpenHackLogo size={15} />
+            <span className="brand-name">OpenHack</span>
           </a>
-          <Button
-            className="icon-button collapse-toggle"
-            onClick={() => setCollapsed(!collapsed)}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!collapsed}
-          >
-            {collapsed ? (
-              <PanelLeftOpen size={15} />
-            ) : (
-              <PanelLeftClose size={15} />
-            )}
-          </Button>
+          {!railForced && (
+            <Button
+              className="icon-button collapse-toggle"
+              onClick={() => setCollapsed(!collapsed)}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!collapsed}
+              title={`${collapsed ? "Expand" : "Collapse"} sidebar (⌘B)`}
+            >
+              {collapsed ? (
+                <PanelLeftOpen size={16} />
+              ) : (
+                <PanelLeftClose size={16} />
+              )}
+            </Button>
+          )}
         </div>
-        <div className="nav-section-label">Workspace</div>
+        <div className="sidebar-find">
+          <button
+            type="button"
+            className="find-button"
+            onClick={openFind}
+            aria-label="Find"
+            aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}
+            title={rail ? `Find (${MOD}K)` : undefined}
+          >
+            <Search size={16} />
+            <span>Find</span>
+            <kbd>{MOD} K</kbd>
+          </button>
+        </div>
         <nav aria-label="Main navigation">
-          {(
-            [
-              { page: "dashboard", label: "Dashboard", Icon: IconNavOverview },
-              { page: "scans", label: "Scans", Icon: IconNavScans },
-              { page: "findings", label: "Findings", Icon: IconNavShield },
-              { page: "pro", label: "OpenHack Pro", Icon: ProLogo },
-              { page: "settings", label: "Settings", Icon: IconNavSettings },
-            ] as const
-          ).map(({ page, label, Icon }) => (
+          {NAV_ITEMS.map(({ page, label, Icon }) => (
             <a
               key={page}
-              href={page === "dashboard" ? "#/" : `#/${page}`}
+              href={routeHash(page)}
               aria-label={label}
+              title={rail ? label : undefined}
               aria-current={route.page === page ? "page" : undefined}
             >
-              <Icon />
+              <Icon size={16} />
               <span>{label}</span>
+              <ShortcutHint keys={["G", NAV_SHORTCUT_LETTERS[page]!]} />
             </a>
           ))}
         </nav>
         <div className="sidebar-footer">
-          <Button
-            className="icon-button"
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          <a
+            href={routeHash("pro")}
+            className="sidebar-link"
+            aria-label="OpenHack Pro"
+            title={rail ? "OpenHack Pro" : undefined}
+            aria-current={route.page === "pro" ? "page" : undefined}
           >
-            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-          </Button>
+            <GroundMark size={16} />
+            <span>OpenHack Pro</span>
+          </a>
+          <SidebarMenu
+            rail={rail}
+            active={route.page === "settings"}
+            theme={theme}
+            onThemeChange={setTheme}
+          />
         </div>
       </aside>
+      <div className="main-frame">
       <main id="main-content" className="main" tabIndex={-1}>
-        <header className="topbar">
-          <span>Local workspace</span>
-          <ChevronRight size={12} />
-          {route.id ? (
-            <>
-              <a className="crumb-link" href={`#/${route.page}`}>
-                {pageTitle}
-              </a>
-              <ChevronRight size={12} />
-              <span className="crumb-current">
-                {route.page === "scans"
-                  ? (scans.find((scan) => scan.id === route.id)?.project ??
-                    "Scan")
-                  : (findings.find((finding) => finding.key === route.id)
-                      ?.project ?? "Finding")}
-              </span>
-            </>
-          ) : (
-            <span className="crumb-current">{pageTitle}</span>
-          )}
-        </header>
         <ErrorBanner message={error} />
+        {route.page === "home" && (
+          <HomePage scans={scans} chatId={route.id} loading={loading} />
+        )}
         {route.page === "dashboard" && (
           <DashboardPage
             scans={scans}
@@ -243,9 +298,13 @@ export function App() {
             refresh={refresh}
           />
         )}
-        {route.page === "settings" && <SettingsPage />}
+        {route.page === "projects" && (
+          <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
+        )}
+        {route.page === "settings" && <SettingsPage tab={route.id} />}
         {route.page === "pro" && <ProPage />}
       </main>
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { startDashboard, type DashboardWorkspace } from "../src/server";
 import { dashboardFile } from "../src/server/static";
 import { FolderPickerError, NO_NATIVE_PICKER, type FolderPicker } from "../src/server/folder-picker";
 import type { FindingRecord, Report, SettingsView } from "../src/shared/contracts";
+import type { Chat } from "../src/shared/chat";
 import { LocalWorkspace } from "../src/core/workspace";
 import type { AgentClient } from "../src/harness/openai";
 import { withReviews } from "./harness/review-fixture";
@@ -43,6 +44,11 @@ const settings: SettingsView = {
   ],
 };
 
+const chat: Chat = {
+  version: 1, id: "chat-1", title: "Fixture question", createdAt: "", updatedAt: "",
+  messages: [{ id: "m-1", role: "user", content: "Fixture question", at: "" }],
+};
+
 function fixtureWorkspace() {
   let changes = 0;
   const workspace: DashboardWorkspace = {
@@ -51,6 +57,7 @@ function fixtureWorkspace() {
     configureCredential: async () => { changes++; return settings; },
     removeCredential: async () => { changes++; return settings; },
     refreshProviders: async () => settings.providers,
+    listModels: async () => [{ id: "fixture-model", label: "Fixture model" }],
     listScans: async () => [report],
     getScan: async id => { if (id !== report.id) throw new Error(`Scan ${id} not found.`); return report; },
     listFindings: async () => [finding],
@@ -60,6 +67,12 @@ function fixtureWorkspace() {
     startScan: async input => { changes++; return { ...report, root: input.path, state: "running" }; },
     resumeScan: async () => { changes++; return { ...report, state: "running" }; },
     cancelScan: async () => { changes++; return { ...report, state: "cancelled" }; },
+    listChats: async () => [{ id: chat.id, title: chat.title, updatedAt: "", messageCount: 1, pending: false }],
+    getChat: async id => { if (id !== chat.id) throw new Error(`Chat ${id} not found.`); return chat; },
+    createChat: async input => { changes++; return { ...chat, title: input.message }; },
+    sendChatMessage: async () => { changes++; return chat; },
+    stopChat: async () => { throw new Error("This chat is not answering."); },
+    deleteChat: async () => { changes++; },
   };
   return { workspace, changes: () => changes };
 }

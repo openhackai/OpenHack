@@ -1,0 +1,155 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { FindingRecord, Report } from "../../../src/shared/contracts";
+import type { ChatSummary, ChatsResponse } from "../../../src/shared/chat";
+import { request } from "../api";
+import { routeHash, type Page } from "../App";
+import { projectOptions } from "../project-options";
+import { Clock, GitHub, IconNavHome, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Search } from "./nucleo-icons";
+import { GroundMark, Severity, relative } from "./ui";
+
+interface Result {
+  key: string;
+  group: string;
+  label: string;
+  detail?: string;
+  href: string;
+  icon?: ReactNode;
+  trailing?: ReactNode;
+}
+
+const PAGES: { page: Page; label: string; icon: ReactNode }[] = [
+  { page: "home", label: "Home", icon: <IconNavHome size={16} /> },
+  { page: "dashboard", label: "Dashboard", icon: <IconNavOverview size={16} /> },
+  { page: "scans", label: "Scans", icon: <IconNavScans size={16} /> },
+  { page: "findings", label: "Findings", icon: <IconNavShield size={16} /> },
+  { page: "projects", label: "Projects", icon: <IconNavProjects size={16} /> },
+  { page: "pro", label: "OpenHack Pro", icon: <GroundMark size={16} /> },
+  { page: "settings", label: "Settings", icon: <IconNavSettings size={16} /> },
+];
+const LIMIT = 8;
+
+/**
+ * Find (company/app command palette): one search over pages, projects, scans,
+ * findings and Home chats. Opens with ⌘K or the sidebar Find button.
+ */
+export function FindPalette({
+  open, onOpenChange, scans, findings,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  scans: Report[];
+  findings: FindingRecord[];
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActive(0);
+    void request<ChatsResponse>("/chats").then((result) => setChats(result.chats)).catch(() => {});
+  }, [open]);
+
+  const results = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const match = (...values: (string | undefined)[]) => !needle || values.some((value) => value?.toLowerCase().includes(needle));
+    const numbers = new Map([...scans].sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id)).map((scan, index) => [scan.id, index + 1]));
+    const out: Result[] = [];
+    const add = (items: Result[]) => out.push(...items.slice(0, needle ? LIMIT : 4));
+    add(PAGES.filter((item) => match(item.label)).map((item) => ({ key: `page:${item.page}`, group: "Pages", label: item.label, href: routeHash(item.page), icon: item.icon })));
+    add(projectOptions(scans).filter((option) => match(option.label, option.value)).map((option) => ({
+      key: `project:${option.value}`, group: "Projects", label: option.label, detail: option.value,
+      href: `${routeHash("scans")}?project=${encodeURIComponent(option.value)}`, icon: <GitHub size={16} />,
+    })));
+    add(scans.filter((scan) => match(scan.project, scan.root, scan.model, `#${numbers.get(scan.id)}`, scan.id)).map((scan) => ({
+      key: `scan:${scan.id}`, group: "Scans", label: `Scan #${numbers.get(scan.id)} · ${scan.project}`,
+      detail: `${scan.model} · ${relative(scan.startedAt)}`, href: routeHash("scans", scan.id), icon: <IconNavScans size={16} />,
+    })));
+    add(findings.filter((finding) => finding.validation !== "rejected" && match(finding.title, finding.file, finding.cwe, finding.project)).map((finding) => ({
+      key: `finding:${finding.key}`, group: "Findings", label: finding.title, detail: `${finding.project} · ${finding.file}:${finding.line}`,
+      href: routeHash("findings", finding.key), icon: <IconNavShield size={16} />, trailing: <Severity value={finding.severity} />,
+    })));
+    add(chats.filter((chat) => match(chat.title)).map((chat) => ({
+      key: `chat:${chat.id}`, group: "Chats", label: chat.title, detail: relative(chat.updatedAt), href: routeHash("home", chat.id), icon: <Clock size={16} />,
+    })));
+    return out;
+  }, [query, scans, findings, chats]);
+
+  const current = Math.min(active, Math.max(0, results.length - 1));
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-index="${current}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [current]);
+
+  function go(result?: Result) {
+    if (!result) return;
+    onOpenChange(false);
+    window.location.hash = result.href.slice(1);
+  }
+
+  let lastGroup = "";
+  return (
+    <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
+      <BaseDialog.Portal>
+        <BaseDialog.Backdrop className="dialog-backdrop" />
+        <BaseDialog.Viewport className="find-viewport">
+          <BaseDialog.Popup className="find" initialFocus={inputRef}>
+            <BaseDialog.Title className="sr-only">Find</BaseDialog.Title>
+            <label className="find-input">
+              <Search size={16} />
+              <input
+                ref={inputRef}
+                type="search"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="find-results"
+                aria-activedescendant={results[current] ? `find-${current}` : undefined}
+                aria-label="Find pages, projects, scans, findings and chats"
+                placeholder="Find pages, projects, scans, findings and chats"
+                value={query}
+                onChange={(event) => { setQuery(event.target.value); setActive(0); }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") { event.preventDefault(); setActive(Math.min(results.length - 1, current + 1)); }
+                  else if (event.key === "ArrowUp") { event.preventDefault(); setActive(Math.max(0, current - 1)); }
+                  else if (event.key === "Enter") { event.preventDefault(); go(results[current]); }
+                }}
+              />
+              <kbd>Esc</kbd>
+            </label>
+            <div id="find-results" role="listbox" aria-label="Results" className="find-results" ref={listRef}>
+              {results.length === 0 && <p className="find-empty">No matches for “{query}”.</p>}
+              {results.map((result, index) => {
+                const header = result.group !== lastGroup;
+                lastGroup = result.group;
+                return (
+                  <div key={result.key}>
+                    {header && <div className="find-group">{result.group}</div>}
+                    <div
+                      id={`find-${index}`}
+                      role="option"
+                      aria-selected={index === current}
+                      data-index={index}
+                      className="find-row"
+                      onMouseMove={() => setActive(index)}
+                      onClick={() => go(result)}
+                    >
+                      {result.icon && <span className="find-icon">{result.icon}</span>}
+                      <span className="find-text">
+                        <span className="truncate">{result.label}</span>
+                        {result.detail && <small className="truncate">{result.detail}</small>}
+                      </span>
+                      {result.trailing}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </BaseDialog.Popup>
+        </BaseDialog.Viewport>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
+  );
+}

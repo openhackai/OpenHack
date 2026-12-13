@@ -6,10 +6,10 @@
   min-width: 0;
   min-height: 36px;
   padding: 7px 12px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--raised);
-  color: var(--fg-menu);
+  background: transparent;
+  color: var(--fg);
   font: inherit;
   font-size: 13px;
   line-height: 20px;
@@ -19,20 +19,14 @@
     box-shadow 120ms ease;
 }
 .control-field::placeholder {
-  color: var(--fg-4);
+  color: var(--fg-3);
 }
 .control-field:focus-visible,
 .number-group:focus-within,
 .select-trigger[data-popup-open] {
   outline: none;
-  border-color: var(--fg-4);
-  box-shadow: 0 0 0 3px rgb(0 0 0 / 6%);
-}
-[data-theme="dark"] .control-field:focus-visible,
-[data-theme="dark"] .number-group:focus-within,
-[data-theme="dark"] .select-trigger[data-popup-open] {
-  border-color: #5a5a5a;
-  box-shadow: 0 0 0 3px #ffffff14;
+  border-color: var(--line-strong);
+  box-shadow: none;
 }
 .control-field[aria-invalid="true"] {
   border-color: var(--danger);
@@ -95,14 +89,11 @@ input[type="search"]::-webkit-search-decoration {
   padding: 6px;
   border: 1px solid var(--line-3);
   border-radius: 12px;
-  background: var(--raised);
-  color: var(--fg-menu);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 12%);
+  background: var(--menu);
+  color: var(--fg);
+  box-shadow: var(--shadow-menu);
   outline: none;
   transform-origin: var(--transform-origin);
-}
-[data-theme="dark"] .select-popup {
-  box-shadow: 0 16px 40px #000c;
 }
 .select-list {
   max-height: min(320px, calc(var(--available-height) - 14px));
@@ -125,7 +116,7 @@ input[type="search"]::-webkit-search-decoration {
   outline: none;
 }
 .select-item[data-highlighted] {
-  background: var(--hover);
+  background: var(--menu-hover);
 }
 .select-item[data-disabled] {
   opacity: 0.45;
@@ -220,8 +211,7 @@ input[type="search"]::-webkit-search-decoration {
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: #0008;
-  backdrop-filter: blur(2px);
+  background: var(--scrim);
 }
 .dialog-viewport {
   position: fixed;
@@ -245,12 +235,12 @@ input[type="search"]::-webkit-search-decoration {
   padding: 6px 9px;
   max-width: min(420px, calc(100vw - 24px));
   overflow-wrap: anywhere;
-  color: var(--fg-menu);
-  background: var(--raised);
+  color: var(--fg);
+  background: var(--menu);
   border: 1px solid var(--line-3);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px #0002;
-  font-size: 11px;
+  border-radius: 8px;
+  box-shadow: var(--shadow-menu);
+  font-size: 12px;
   line-height: 1.5;
 }
 @media (hover: hover) {
@@ -287,4 +277,19 @@ input[type="search"]::-webkit-search-decoration {
   .control-field {
     transition: none;
   }
+}
+.select-detail {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--fg-4);
+}
+.select-trigger .select-detail {
+  flex: 1;
+}
+.select-item .select-detail {
+  margin-left: auto;
 }

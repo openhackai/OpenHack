@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   ChevronRight,
   Folder,
-  LoaderCircle,
   X,
 } from "./nucleo-icons";
 import {
@@ -16,7 +15,7 @@ import {
   DialogTitle,
   Input,
 } from "./controls";
-import { ErrorBanner } from "./ui";
+import { ErrorBanner, Spinner } from "./ui";
 
 /** Browses directory names on the local server; selecting returns only an absolute path. */
 export function FolderPicker({
@@ -140,7 +139,7 @@ export function FolderPicker({
         <div className="folder-list" aria-label="Folders" aria-busy={loading}>
           {loading ? (
             <div className="folder-empty" role="status">
-              <LoaderCircle className="spin" size={16} /> Loading folders…
+              <Spinner /> Loading folders…
             </div>
           ) : listing?.directories.length ? (
             listing.directories.map((directory) => (
