@@ -11,6 +11,15 @@ const call = (name: string, args: unknown, id = "call-1") => ({type: "function_c
 const response = (output: unknown = text, status = "completed") => Response.json({status, output});
 
 describe("OpenAI source-only boundary", () => {
+  test("supports a single bounded pass without exposing source tools", async () => {
+    let body: Record<string, unknown> = {}, finish = "";
+    const client = new OpenAIClient("fixture", "fixture", undefined, async (_url, init) => {
+      body = JSON.parse(String(init.body)); return response();
+    });
+    expect(await client.run(options({steps: 0, allowTools: false, onFinish(reason) {finish = reason;}}))).toEqual({ok: true});
+    expect(body.tools).toBeUndefined(); expect(body.tool_choice).toBeUndefined();
+    expect(finish).toBe("completed");
+  });
   test("does not dispatch unknown tools or malformed arguments", async () => {
     for (const tool of [call("shell", {command: "not allowed"}), call("read_file", {path: "app.ts", start: 0}), call("read_file", {path: "app.ts", start: 1, extra: "unexpected"})]) {
       let executions = 0, requests = 0;
