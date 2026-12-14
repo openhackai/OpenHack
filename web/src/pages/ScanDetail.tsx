@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
@@ -263,13 +263,16 @@ function useScanFindings(scan: Report) {
   const [records, setRecords] = useState<FindingRecord[]>();
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const loadedScan = useRef<string | undefined>(undefined);
   const signature = `${scan.id}|${scan.findings.length}|${scan.state}|${scan.findings
     .map((f) => f.validation)
     .join(",")}`;
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
-    setRecords(undefined);
+    // A new verdict refreshes the list in place; only another scan starts empty.
+    if (loadedScan.current !== scan.id) setRecords(undefined);
+    loadedScan.current = scan.id;
     setError(null);
     void request<{ findings: FindingRecord[] }>(
       `/scans/${encodeURIComponent(scan.id)}/findings`,
@@ -373,11 +376,14 @@ export function ScanDetail({
   onRefresh: () => Promise<void>;
 }) {
   const { records, reload, error: findingsError } = useScanFindings(scan);
-  // Findings stay hidden until the scan finishes: the council can still reject them.
+  // While the scan runs, show only findings the judge has already ruled on;
+  // a pending one can still be rejected. A resumed scan keeps its judged
+  // findings in view while it re-checks the rest.
   const running = scan.state === "running";
-  const listed = running
-    ? []
-    : (records ?? []).filter((f) => f.validation !== "rejected");
+  const listed = (records ?? []).filter(
+    (f) => f.validation !== "rejected" && !(running && f.validation === "pending"),
+  );
+  const judging = running ? (records ?? []).filter((f) => f.validation === "pending").length : 0;
   const open = listed.filter((f) => f.status === "open");
   const [viewParam, setViewParam] = useUrlState("view", "findings");
   const view = viewParam === "progress" ? "overview" : "findings";
@@ -470,7 +476,7 @@ export function ScanDetail({
           aria-pressed={view === "findings"}
           onClick={() => setView("findings")}
         >
-          Findings <span>{listed.length || ""}</span>
+          Findings <span>{listed.length || ""}{judging ? ` · ${judging} being judged` : ""}</span>
         </button>
         <button
           type="button"
@@ -504,7 +510,7 @@ export function ScanDetail({
             records === undefined
               ? "Loading findings…"
               : scan.state === "running"
-                ? "Findings appear when the scan finishes."
+                ? "Findings appear here once they're judged."
                 : "No findings in this scan."
           }
           emptyDetail={
@@ -521,7 +527,7 @@ export function ScanDetail({
               </h2>
               <p>
                 {scan.state === "running"
-                  ? "Findings show here once the council finishes validating and judging them, so nothing you see is later rejected. You can leave this page."
+                  ? "Each finding shows here once the council has validated and judged it, so nothing you see is later rejected. You can leave this page."
                   : scan.findings.length
                     ? "Every candidate was rejected during validation."
                     : "This scan didn't report any vulnerabilities."}

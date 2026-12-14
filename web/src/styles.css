@@ -2051,6 +2051,8 @@ kbd,
   align-items: flex-end;
   padding-top: 24px;
   padding-bottom: 20px;
+  /* Full width, so the title lines up with the tabs and panes below on wide windows. */
+  max-width: none;
 }
 .scan-bar-main {
   display: flex;
