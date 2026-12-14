@@ -49,7 +49,7 @@ export class LocalWorkspace {
     this.modelLister = options.listModels ?? listProviderModels;
     this.pentests = new LocalPentests({
       home: this.home,
-      model: () => this.pentestModel(),
+      model: choice => this.pentestModel(choice),
       ...options.pentests,
     });
     this.chats = new LocalChats({
@@ -122,7 +122,7 @@ export class LocalWorkspace {
    * The model pentests run on: the default provider when it can run them (OpenAI,
    * Morph or a custom endpoint), else the first of those that is connected.
    */
-  private async pentestModel(): Promise<PentestModel> {
+  private async pentestModel(choice?: {provider: string; name: string}): Promise<PentestModel> {
     const settings = await this.getConfiguration();
     const saved = await readCredentials(this.home);
     const credentials = effectiveCredentials(saved);
@@ -132,19 +132,31 @@ export class LocalWorkspace {
     // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
     const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
     const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
-    const provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-    if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
-    const model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
+    let provider: ProviderRef | undefined;
+    let model: string | undefined;
+    if (choice) {
+      // A pentest's own model: used as chosen, never swapped for another behind the user's back.
+      const ref = choice.provider as ProviderRef;
+      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : choice.provider;
+      if (!canPentest(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name ?? "a provider"}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
+      provider = ref;
+      model = choice.name;
+    } else {
+      provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
+      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
+    }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
-    if (provider === "openai") return {ok: true, label: "the OpenAI API", model, api: "responses", key: credentials.openai!, reasoningEffort: "high"};
+    if (provider === "openai") return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high"};
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
       const prices = await morphCatalog().then(catalog => catalog.find(item => item.id === model)?.prices).catch(() => undefined);
-      return {ok: true, label: "Morph", model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
+      return {ok: true, label: "Morph", ref: provider, model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
     }
     const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
     return {
-      ok: true, label: endpoint.name, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key: credentials[customKeyName(endpoint.id)] ?? "",
+      ok: true, label: endpoint.name, ref: provider, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key: credentials[customKeyName(endpoint.id)] ?? "",
       ...(endpoint.auth === "header" ? {authHeader: endpoint.header} : {}), ...(endpoint.auth === "none" ? {noAuth: true} : {}),
     };
   }
