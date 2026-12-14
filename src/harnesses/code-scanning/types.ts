@@ -4,6 +4,8 @@ import { providerIds, isCustomRef } from "../../shared/providers";
 export const MAX_WORKERS = 32;
 export const severities = ["critical", "high", "medium", "low"] as const;
 export const statuses = ["open", "resolved", "dismissed"] as const;
+/** Shared by every agent that assigns severity, so ratings are comparable. */
+export const SEVERITY_RUBRIC = "Severity rubric. critical: an unauthenticated attacker, or any self-registered user, can execute code or commands, bypass authentication, take over other accounts, gain admin privileges, or read, modify or delete other users' data or arbitrary server files. high: the same kinds of impact but needing a meaningful precondition (a privileged account, victim interaction such as stored XSS, a non-default configuration), or exposure of secrets or credentials. medium: impact limited in scope, such as partial data disclosure, SSRF without shown internal reach, CSRF, open redirect or business-logic abuse with bounded loss. low: hardening and defense-in-depth gaps with little direct impact. Rate the realistic impact if exploited from the source; do not lower severity only because exploitation was not run.";
 export const candidateSchema = z.object({
   title: z.string().min(1).max(180), severity: z.enum(severities),
   cwe: z.string().regex(/^CWE-\d+$/), file: z.string().min(1).max(500),
@@ -18,9 +20,20 @@ export const reconSchema = z.object({
   risks: z.array(z.string()).max(12),
 });
 export const huntSchema = z.object({ findings: z.array(candidateSchema).max(12) });
+/**
+ * Whether a reviewed segment's defect reached the findings: "none" (no defect),
+ * "reported" (in findings, or an existing candidate covers it) or "unreported"
+ * (the reason describes a defect that is not in findings). An unreported
+ * defect sends the segment to a recovery agent that files it.
+ */
+export const reviewDefects = ["none", "reported", "unreported"] as const;
+const segmentReviewSchema = z.object({ key: z.string(), status: z.enum(["reviewed", "unreviewed"]), reason: z.string().min(1).max(1500) });
+/** What a research agent returns. `defect` is required of the model. */
 export const sourceReviewSchema = huntSchema.extend({
-  reviews: z.array(z.object({ key: z.string(), status: z.enum(["reviewed", "unreviewed"]), reason: z.string().min(1).max(1500) })).max(32),
+  reviews: z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects) })).max(32),
 });
+/** Reviews as stored; checkpoints written before `defect` existed lack it. */
+const storedReviewsSchema = z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects).optional() })).max(32);
 export const verdictSchema = z.object({
   verdict: z.enum(["validated", "rejected", "uncertain"]),
   reason: z.string().min(1).max(5000), severity: z.enum(severities),
@@ -41,7 +54,7 @@ export const agentTaskSchema = z.object({
   candidate: z.string().optional(), results: z.array(z.number()), trace: z.array(agentEventSchema),
   instruction: z.string().optional(), findingIds: z.array(z.string()).optional(), verdict: verdictSchema.optional(),
   segments: z.array(sourceSegmentSchema).optional(), stopReason: z.enum(["completed", "tool_limit"]).optional(),
-  reviews: sourceReviewSchema.shape.reviews.optional(), recoveryOf: z.string().optional(), recovered: z.boolean().optional(),
+  reviews: storedReviewsSchema.optional(), recoveryOf: z.string().optional(), recovered: z.boolean().optional(),
 });
 export type AgentTask = z.infer<typeof agentTaskSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;

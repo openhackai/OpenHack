@@ -152,6 +152,43 @@ test("coordinator assigns focused recovery agents and stops when recovery makes 
   }
 });
 
+test("a reviewed segment that describes an unfiled defect gets a recovery agent that files it", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-unfiled-"));
+  try {
+    await writeFile(join(root,"orders.ts"),"export async function GET(id: string) {\n  return db.order.findUnique({ where: { id } });\n}\n");
+    const report=newReport(root,"test");
+    const prompts: Record<string,string[]>={};
+    const finding={title:"Any user can read any order",severity:"critical",cwe:"CWE-639",file:"orders.ts",line:2,endLine:2,
+      evidence:"return db.order.findUnique({ where: { id } });",summary:"No ownership check",dataFlow:"id from URL to findUnique",impact:"Read any order",remediation:"Scope by owner"};
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      (prompts[o.name.split(" ")[0]!] ??= []).push(o.prompt);
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover "))return o.schema.parse({findings:[finding],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported"}))});
+      if(["Advocacy","Validation","Judgment"].includes(o.name))return o.schema.parse({verdict:"validated",severity:"critical",reason:"Fixture"});
+      return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:"GET returns any order by ID without an ownership check."}))});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    const recovery=e.tasks.filter(t=>t.recoveryOf);
+    const parents=e.tasks.filter(t=>t.role==="research" && !t.recoveryOf);
+    expect(recovery.length).toBe(parents.length);
+    for(const t of recovery){
+      expect(t.instruction).toContain("did not report it as a finding");
+      expect(t.instruction).toContain("without an ownership check");
+    }
+    expect(parents.every(t=>t.recovered && t.state==="complete")).toBe(true);
+    expect(e.events.some(ev=>ev.text.includes("1 described defect(s) were not filed"))).toBe(true);
+    expect(report.findings.map(f=>[f.title,f.severity,f.validation])).toEqual([["Any user can read any order","critical","validated"]]);
+    expect(report.state).toBe("complete");
+    // Every agent that rates severity gets the same rubric.
+    const graded=Object.entries(prompts).filter(([name])=>name!=="Recon");
+    expect(graded.map(([name])=>name)).toEqual(expect.arrayContaining(["Recover","Advocacy","Validation","Judgment"]));
+    expect(graded.length).toBeGreaterThan(4);
+    for(const [,list] of graded) expect(list.every(p=>p.includes("Severity rubric. critical:"))).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
 test("recovery replaces a parent budget warning with the remaining source blocker", async () => {
   const root=await mkdtemp(join(tmpdir(),"openhack-recovery-summary-"));
   try {

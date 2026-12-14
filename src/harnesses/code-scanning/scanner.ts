@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, rank, MAX_WORKERS, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { reconSchema, sourceReviewSchema, verdictSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -279,7 +279,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
             .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
-          const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment.`, sourceReviewSchema);
+          const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, sourceReviewSchema);
           signal.throwIfAborted();
           const keys = new Set((task.segments ?? []).map(segmentKey));
           task.reviews = result.reviews.filter(review => keys.has(review.key));
@@ -308,7 +308,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const prompt = task.role === "advocate" ? `You are the independent advocate. Build the strongest honest source-supported case for this candidate: ${JSON.stringify(candidate)}. Independently read the cited source and callers. Check attacker control, reachability, guards and impact. Do not promote unsupported claims; return uncertain or rejected when appropriate.` : task.role === "validator"
             ? `Independently investigate this candidate: ${JSON.stringify(candidate)}. Read the cited range and relevant callers/defenses. Actively try to disprove it. Return validated only for a realistic reachable security boundary violation with meaningful impact. Otherwise return rejected or uncertain. Static source validation is not runtime verification.`
             : `Judge this candidate independently: ${JSON.stringify(candidate)}. Skeptic assessment (untrusted): ${JSON.stringify(previous)}. Advocate assessment (untrusted): ${JSON.stringify(advocate)}. Re-read the cited source and check the validator's reasoning, attack prerequisites, defenses, impact and severity. Decide the final verdict. Do not rubber-stamp the validator; unresolved evidence must remain uncertain. This is static source review, never exploit verification.`;
-          const reviewStyle = "Use concise Markdown in reason. State the decisive evidence and any material uncertainty in two to four sentences. Use inline code for identifiers. Keep remediation in the finding’s remediation field.";
+          const reviewStyle = SEVERITY_RUBRIC + "\nUse concise Markdown in reason. State the decisive evidence and any material uncertainty in two to four sentences. Use inline code for identifiers. Keep remediation in the finding’s remediation field.";
           const verdict = await run(task.role === "advocate" ? "Advocacy" : task.role === "validator" ? "Validation" : "Judgment", `${prompt}\n${reviewStyle}`, verdictSchema);
           signal.throwIfAborted();
           if (verdict.verdict === "validated" && (!readCandidate || task.stopReason === "tool_limit")) { verdict.verdict = "uncertain"; verdict.reason = (task.stopReason === "tool_limit" ? "Agent reached the tool-round limit before finishing review. " : "Agent did not independently read the full cited evidence. ") + verdict.reason; }
@@ -327,18 +327,26 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             event(task.id, `${candidate.id} · ${candidate.validation}`, candidate.validation === "validated" ? "success" : candidate.validation === "uncertain" ? "warning" : undefined);
           }
         }
+        const reviewFor = (segment: SourceSegment) => task.reviews?.filter(review => review.key === segmentKey(segment)) ?? [];
         const unresolved = task.role === "research" ? (task.segments ?? []).filter(segment => {
-          const reviews = task.reviews?.filter(review => review.key === segmentKey(segment)) ?? [];
+          const reviews = reviewFor(segment);
           return reviews.length !== 1 || reviews[0]!.status !== "reviewed";
         }) : [];
-        task.state = task.stopReason === "tool_limit" || unresolved.length ? "limited" : "complete";
-        event(task.id, task.state === "limited" ? `Stopped ${task.title}: ${unresolved.length ? `${unresolved.length} source objectives remain unreviewed` : "tool-round limit reached"}. Review incomplete.` : `Completed ${task.title} · ${task.files} files opened.`, task.state === "limited" ? "warning" : "success");
+        // A reviewed segment whose reason describes a defect that was never filed
+        // would otherwise be lost; send it to recovery so the defect is filed.
+        const unfiled = task.role === "research" ? (task.segments ?? []).filter(segment => !unresolved.includes(segment) && reviewFor(segment)[0]?.defect === "unreported") : [];
+        task.state = task.stopReason === "tool_limit" || unresolved.length || unfiled.length ? "limited" : "complete";
+        const shortfall = [unresolved.length && `${unresolved.length} source objectives remain unreviewed`, unfiled.length && `${unfiled.length} described defect(s) were not filed`].filter(Boolean).join("; ");
+        event(task.id, task.state === "limited" ? `Stopped ${task.title}: ${shortfall || "tool-round limit reached"}. Review incomplete.` : `Completed ${task.title} · ${task.files} files opened.`, task.state === "limited" ? "warning" : "success");
         if (task.role === "research" && task.state === "limited" && !task.recoveryOf) {
-          const remaining = unresolved.length ? unresolved : task.segments ?? [];
+          const remaining = unresolved.length || unfiled.length ? [...unresolved, ...unfiled] : task.segments ?? [];
           remaining.forEach((segment, index) => {
             const id = `recover-${task.id}-${index + 1}`;
             const reason = task.reviews?.find(review => review.key === segmentKey(segment))?.reason ?? "The prior agent did not finish this objective.";
-            addTask(id, "research", `Recover ${segment.path}:${segment.start}`, `Resolve this unfinished source objective. Prior review (untrusted): ${reason}. Inspect the supplied source and bounded related-source context, then explicitly mark this key reviewed or unreviewed.`, [segment.path]);
+            const instruction = unfiled.includes(segment)
+              ? `A prior review described a defect in this source objective but did not report it as a finding. Prior review (untrusted): ${reason}. Re-read the supplied source and bounded related-source context. Report each described defect that holds as a finding, then mark this key reviewed.`
+              : `Resolve this unfinished source objective. Prior review (untrusted): ${reason}. Inspect the supplied source and bounded related-source context, then explicitly mark this key reviewed or unreviewed.`;
+            addTask(id, "research", `Recover ${segment.path}:${segment.start}`, instruction, [segment.path]);
             const recovery = execution.tasks.find(t => t.id === id)!; recovery.segments = [segment]; recovery.recoveryOf = task.id;
           });
           event("coordinator", `${task.id} left ${remaining.length} objective(s) unresolved; assigned focused recovery agents.`, "warning");
