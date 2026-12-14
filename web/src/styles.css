@@ -403,8 +403,7 @@ kbd,
   padding: 8px;
   flex-shrink: 0;
 }
-/* OpenHack Pro: no resting fill; a slow golden shimmer sweeps the text + mark
-   every few seconds. Gap below it separates it from the More trigger. */
+/* OpenHack Pro: a plain sidebar link with a gap below it before the Settings row. */
 .sidebar-pro {
   margin-bottom: 6px;
   background: transparent;
@@ -412,31 +411,6 @@ kbd,
 }
 .sidebar-pro[aria-current="page"] {
   background: var(--hover);
-}
-.sidebar-pro > span {
-  background: linear-gradient(100deg, var(--fg-nav) 0%, var(--fg-nav) 38%, #f5c86a 50%, var(--fg-nav) 62%, var(--fg-nav) 100%);
-  background-size: 260% 100%;
-  background-position: 160% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: sidebar-pro-shimmer 4.2s ease-in-out infinite;
-}
-.sidebar-pro > svg {
-  animation: sidebar-pro-mark 4.2s ease-in-out infinite;
-}
-@keyframes sidebar-pro-shimmer {
-  0%, 62% { background-position: 160% 0; }
-  86%, 100% { background-position: -60% 0; }
-}
-@keyframes sidebar-pro-mark {
-  0%, 64% { color: var(--icon); }
-  75% { color: #f5c86a; }
-  90%, 100% { color: var(--icon); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-pro > span { animation: none; -webkit-text-fill-color: var(--fg-nav); }
-  .sidebar-pro > svg { animation: none; }
 }
 /* Settings row (company/app v2 account row): quiet at rest; the fill and the
    round "…" only show on hover, keyboard focus or while the menu is open. */
