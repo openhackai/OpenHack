@@ -432,6 +432,52 @@ export const IconNavPentests = (p: IconProps) => (
   </NucleoSvg>
 );
 
+/** Nucleo UI: outline/18px/Sport/target.svg — the Targets step in New pentest. */
+export const Target = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M9 9L12.25 5.75" />
+    <path d="M12.25 5.75L11.5 3.5L14 1L14.75 3.25L17 4L14.5 6.5L12.25 5.75Z" />
+    <path d="M8.757 4.75677C6.5231 4.88277 4.75 6.7346 4.75 9C4.75 11.3469 6.653 13.25 9 13.25C11.2653 13.25 13.1171 11.477 13.2432 9.24323" />
+    <path d="M9.06329 1.75031C9.04219 1.75011 9.0212 1.75 9 1.75C4.996 1.75 1.75 4.9961 1.75 9C1.75 13.0039 4.996 16.25 9 16.25C13.004 16.25 16.25 13.0039 16.25 9C16.25 8.9788 16.2499 8.95772 16.2497 8.93652" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Design & Development/code.svg — the Source code step. */
+export const Code = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <polyline points="6.5 13.75 1.75 9 6.5 4.25" />
+    <polyline points="11.5 13.75 16.25 9 11.5 4.25" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Security/key.svg — the Access step. */
+export const Key = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M6.64636 12.3536C6.64636 12.9056 6.19866 13.3536 5.64636 13.3536C5.09406 13.3536 4.64636 12.9056 4.64636 12.3536C4.64636 11.8016 5.09406 11.3536 5.64636 11.3536C6.19866 11.3536 6.64636 11.8016 6.64636 12.3536Z" fill="currentColor" stroke="none" />
+    <path d="M12.4216 2.75L7.27299 7.8984C6.9446 7.8112 6.6059 7.75 6.25 7.75C4.0408 7.75 2.25 9.5408 2.25 11.75C2.25 13.9592 4.0408 15.75 6.25 15.75C8.4592 15.75 10.25 13.959 10.25 11.75C10.25 11.394 10.1887 11.0554 10.1014 10.7271L12.25 8.5789V6.5074H14.321L15.25 5.5784V2.75H12.4216Z" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Technology & Devices/microchip.svg — the Model step. */
+export const Microchip = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <rect x="3.75" y="3.75" width="10.5" height="10.5" rx="2" ry="2" />
+    <rect x="6.75" y="6.75" width="4.5" height="4.5" transform="translate(0 18) rotate(-90)" />
+    <line x1="9" y1="1.75" x2="9" y2="3.75" />
+    <line x1="5.75" y1="1.75" x2="5.75" y2="3.75" />
+    <line x1="12.25" y1="1.75" x2="12.25" y2="3.75" />
+    <line x1="16.25" y1="9" x2="14.25" y2="9" />
+    <line x1="16.25" y1="5.75" x2="14.25" y2="5.75" />
+    <line x1="16.25" y1="12.25" x2="14.25" y2="12.25" />
+    <line x1="9" y1="16.25" x2="9" y2="14.25" />
+    <line x1="12.25" y1="16.25" x2="12.25" y2="14.25" />
+    <line x1="5.75" y1="16.25" x2="5.75" y2="14.25" />
+    <line x1="1.75" y1="9" x2="3.75" y2="9" />
+    <line x1="1.75" y1="12.25" x2="3.75" y2="12.25" />
+    <line x1="1.75" y1="5.75" x2="3.75" y2="5.75" />
+  </NucleoSvg>
+);
+
 /** Nucleo UI: outline/18px/Security/lock.svg — the https:// option in New pentest. */
 export const Lock = (p: IconProps) => (
   <NucleoSvg {...p}>

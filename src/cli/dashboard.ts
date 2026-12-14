@@ -97,7 +97,8 @@ export async function getDashboardStatus(workspace: Pick<LocalWorkspace, "home">
 export async function openDashboard(workspace: Pick<LocalWorkspace, "home">, port: number): Promise<DashboardStatus> {
   const status = await getDashboardStatus(workspace, port);
   if (status.state !== "running" && status.state !== "unmanaged") throw new Error(status.detail ?? "The dashboard is not running.");
-  await openBrowser(status.url);
+  // A machine with no way to open a browser (a server, a minimal Linux) still has a running dashboard.
+  await openBrowser(status.url).catch(() => console.error(`Open ${status.url} in your browser.`));
   return status;
 }
 

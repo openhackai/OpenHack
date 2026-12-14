@@ -987,7 +987,7 @@ export function Onboarding({
                           <ChevronRight size={12} />
                         </Button>
                       ))}
-                      {!listing.directories.length && <p className="setup-empty">No subfolders. You can use this folder.</p>}
+                      {!listing.directories.length && <p className="setup-empty">No folders inside. Use this folder if it is your project. If your code is not on this machine yet, clone or copy it here first: OpenHack reviews code on the machine it runs on.</p>}
                       {listing.truncated && <p className="setup-empty">Some folders aren’t shown. Paste a full path to go straight there.</p>}
                     </ScrollList>
                   )}
