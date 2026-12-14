@@ -1,13 +1,17 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { Report, SettingsResponse } from "../../../src/shared/contracts";
-import type { Chat, ChatResponse, ChatSummary, ChatsResponse } from "../../../src/shared/chat";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { FindingRecord, Report, SettingsResponse } from "../../../src/shared/contracts";
+import type { Chat, ChatAction, ChatResponse, ChatSummary, ChatsResponse } from "../../../src/shared/chat";
+import type { PentestFindingRecord, PentestsResponse } from "../../../src/shared/pentest";
+import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
 import { navigate, routeHash } from "../App";
 import { Select } from "../components/controls/Select";
-import { Markdown } from "../components/Markdown";
-import { ArrowUp, ChevronRight, Clock, Compose, File, GitHub, Plug, Square, Trash, X } from "../components/nucleo-icons";
+import { ChatMarkdown, type ChatLinks } from "../components/ChatMarkdown";
+import { ModelPicker, type ModelGroup } from "../components/ModelPicker";
+import { EntitySheet, type SheetEntry } from "../components/EntitySheet";
+import type { InboxFinding } from "../components/FindingsInbox";
+import { ArrowUp, ArrowUpRight, ChevronRight, Clock, Compose, File, GitHub, Plug, Square, Trash, X } from "../components/nucleo-icons";
 import { GroundMark, relative, Spinner } from "../components/ui";
 import { ProviderIcon } from "../components/provider-icons";
 import { projectOptions } from "../project-options";
@@ -18,8 +22,22 @@ const SUGGESTIONS = [
   "Summarize my security posture",
   "What are my critical findings right now?",
   "What should I fix first, and why?",
-  "Which findings are still unvalidated?",
+  "Check if I'm ready to run a pentest",
 ];
+/** A new install has nothing scanned yet: offer to get started. */
+const FIRST_SUGGESTIONS = [
+  "What can you do?",
+  "Find a project on this machine and scan it",
+  "Set up a pentest of my local app",
+  "Check if I'm ready to run a pentest",
+];
+
+/** The model picked per provider, remembered in this browser. */
+const MODELS_KEY = "openhack-chat-models";
+function readPicked(): Record<string, string> {
+  try { const value = JSON.parse(localStorage.getItem(MODELS_KEY) ?? "{}"); return value && typeof value === "object" ? value as Record<string, string> : {}; }
+  catch { return {}; }
+}
 
 /** Base providers in composer order; custom endpoints are appended at runtime. */
 const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph"];
@@ -30,7 +48,7 @@ const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai"
  * and read the chosen project's source with the scan harness's read-only tools.
  * Chats are saved locally; "#/chat/<id>" is the open chat.
  */
-export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?: string; loading: boolean }) {
+export function HomePage({ scans, findings, chatId, loading, refresh }: { scans: Report[]; findings: InboxFinding[]; chatId?: string; loading: boolean; refresh: () => Promise<void> }) {
   const [project, setProject] = useUrlState("project", "all");
   const [modelParam, setModel] = useUrlState("model", "");
   const [settings, setSettings] = useState<SettingsResponse["settings"]>();
@@ -40,6 +58,16 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [models, setModels] = useState<Partial<Record<ProviderRef, ProviderModel[]>>>({});
+  const [picked, setPicked] = useState(readPicked);
+  const [pentests, setPentests] = useState<ChatLinks["pentests"]>([]);
+  const [sheet, setSheet] = useState<SheetEntry[]>([]);
+  const [deciding, setDeciding] = useState<string>();
+
+  const loadPentests = useCallback(() => {
+    void request<PentestsResponse>("/pentests").then((result) => setPentests(result.pentests)).catch(() => {});
+  }, []);
+  useEffect(loadPentests, [loadPentests]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -78,6 +106,18 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
     // Re-poll after sending (pending flips back on).
   }, [chatId, pending, refreshSessions]);
 
+  // Reopening a chat restores the project its last question was limited to, so a
+  // follow-up never silently widens to every project.
+  const restoredFor = useRef<string | undefined>(undefined);
+  // Every time a chat is opened (again), restore its project once.
+  useEffect(() => { restoredFor.current = undefined; }, [chatId]);
+  useEffect(() => {
+    if (!chat || chat.id !== chatId || restoredFor.current === chat.id) return;
+    restoredFor.current = chat.id;
+    const last = [...chat.messages].reverse().find((message) => message.role === "user" && message.root !== undefined);
+    if (last) setProject(last.root ?? "all");
+  }, [chat, chatId, setProject]);
+
   // Projects scanned at least once (or scanning now), and the providers that are ready.
   const projects = projectOptions(scans);
   const root = projects.some((option) => option.value === project) ? project : "all";
@@ -87,6 +127,53 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
   const provider = (ready.includes(modelParam as ProviderRef) ? (modelParam as ProviderRef)
     : ready.includes(settings?.provider as ProviderRef) ? (settings!.provider as ProviderRef)
     : ready[0]) as ProviderRef | undefined;
+
+  // Every ready provider's models, listed live (an API, or the signed-in CLI), for the picker.
+  const readyKey = ready.join(",");
+  useEffect(() => {
+    const controller = new AbortController();
+    for (const ref of ready) {
+      if (models[ref]) continue;
+      void request<ProviderModelsResponse>(`/providers/${ref}/models`, { signal: controller.signal })
+        .then((result) => setModels((current) => ({ ...current, [ref]: result.models })))
+        .catch(() => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [ref]: [] })); });
+    }
+    return () => controller.abort();
+    // models is read only to skip lists already loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readyKey]);
+  // A provider's model: the one picked here, else its saved model, else the first it lists.
+  const savedFor = (ref: ProviderRef) => settings?.models?.[ref] ?? (ref === settings?.provider ? settings?.model : undefined);
+  const modelFor = (ref: ProviderRef) => {
+    const listed = models[ref], pick = picked[ref];
+    return pick && (!listed?.length || listed.some((item) => item.id === pick)) ? pick : savedFor(ref) ?? listed?.[0]?.id;
+  };
+  const model = provider ? modelFor(provider) : undefined;
+  const groups: ModelGroup[] = ready.map((ref) => ({ ref, label: providerLabel(ref, settings?.customEndpoints), models: models[ref], current: modelFor(ref) }));
+  function chooseModel(ref: ProviderRef, value: string) {
+    setModel(ref);
+    if (!value) return;
+    const next = { ...picked, [ref]: value };
+    setPicked(next);
+    try { localStorage.setItem(MODELS_KEY, JSON.stringify(next)); } catch {}
+  }
+
+  const links: ChatLinks = useMemo(() => ({ findings, scans, pentests, open: (entry: SheetEntry) => setSheet([entry]) }), [findings, scans, pentests]);
+
+  async function decide(action: ChatAction, decision: "run" | "cancel") {
+    if (!chat || deciding) return;
+    setDeciding(action.id);
+    setError(null);
+    try {
+      const result = await request<ChatResponse>(`/chats/${encodeURIComponent(chat.id)}/actions/${encodeURIComponent(action.id)}`, { method: "POST", body: JSON.stringify({ decision }) });
+      if (result.chat.id === chatId) setChat(result.chat);
+      if (decision === "run") { loadPentests(); void refresh(); }
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setDeciding(undefined);
+    }
+  }
 
   // The open chat is still loading when the URL names a chat the loaded data
   // doesn't match yet. Sending during that gap would reach the previous chat.
@@ -102,7 +189,7 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
     setSending(true);
     setError(null);
     try {
-      const body = JSON.stringify({ message, provider, root: root === "all" ? null : root });
+      const body = JSON.stringify({ message, provider, ...(model ? { model } : {}), root: root === "all" ? null : root });
       const result = targetId
         ? await request<ChatResponse>(`/chats/${encodeURIComponent(targetId)}/messages`, { method: "POST", body })
         : await request<ChatResponse>("/chats", { method: "POST", body });
@@ -149,10 +236,19 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
       projects={projects}
       project={root}
       onProjectChange={setProject}
-      providers={ready}
       provider={provider}
-      onProviderChange={setModel}
-      customEndpoints={settings?.customEndpoints}
+      picker={provider ? <ModelPicker groups={groups} provider={provider} model={model} onChange={chooseModel} /> : undefined}
+    />
+  );
+  const sideSheet = (
+    <EntitySheet
+      stack={sheet}
+      findings={findings}
+      scans={scans}
+      onPush={(entry) => setSheet((current) => [...current, entry])}
+      onBack={() => setSheet((current) => current.slice(0, -1))}
+      onClose={() => setSheet([])}
+      onSaved={refresh}
     />
   );
   const history = (
@@ -172,16 +268,16 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
             </a>
           </div>
         </header>
-        <Transcript chat={chat} />
+        <Transcript chat={chat} links={links} deciding={deciding} onDecide={(action, decision) => void decide(action, decision)} />
         <div className="home-chat-composer">
           {error && <p className="home-error" role="alert">{error}</p>}
           {composer("chat")}
         </div>
+        {sideSheet}
       </section>
     );
   }
 
-  if (!loading && !scans.length) return <Welcome history={history} />;
 
   return (
     <section className="page home-page">
@@ -191,72 +287,36 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
       </div>
       <div className="home-history">{history}</div>
       <div className="home-center">
-        {/* Nothing until scans load: a first run shows the welcome instead. */}
-        {loading ? null : (
-          <>
-            <div className="home-heading">
-              <h1>What should we secure today?</h1>
-              <p>Ask about scans and findings across your local projects.</p>
-            </div>
-            {composer("home")}
-            {error && <p className="home-error" role="alert">{error}</p>}
-            {settings && !ready.length && (
-              <p className="home-note">
-                No provider is ready. <a href="#/settings">Connect one in Settings</a> to ask OpenHack.
-              </p>
-            )}
-            <div className="home-suggestions" aria-label="Suggested questions">
-              {SUGGESTIONS.map((suggestion) => (
-                <button key={suggestion} type="button" disabled={sending || !provider} onClick={() => void ask(suggestion)}>
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          </>
+        <div className="home-heading">
+          <h1>What should we secure today?</h1>
+          <p>Ask about your projects, or tell OpenHack to scan code or pentest an app.</p>
+        </div>
+        {composer("home")}
+        {error && <p className="home-error" role="alert">{error}</p>}
+        {settings && !ready.length && (
+          <p className="home-note">
+            No provider is ready. <a href="#/settings">Connect one in Settings</a> to ask OpenHack.
+          </p>
+        )}
+        {!loading && (
+          <div className="home-suggestions" aria-label="Suggested questions">
+            {(scans.length ? SUGGESTIONS : FIRST_SUGGESTIONS).map((suggestion) => (
+              <button key={suggestion} type="button" disabled={sending || !provider} onClick={() => void ask(suggestion)}>
+                {suggestion}
+              </button>
+            ))}
+          </div>
         )}
       </div>
     </section>
   );
 }
 
-/**
- * First run, before any scan: a welcome with the OpenHack mark assembling
- * itself, leading into provider, model and project setup on the dashboard.
- */
-function Welcome({ history }: { history: ReactNode }) {
-  const start = useRef<HTMLAnchorElement>(null);
-  useEffect(() => { start.current?.focus({ preventScroll: true }); }, []);
-  return (
-    <section className="page home-page home-welcome-page">
-      <div className="home-history">{history}</div>
-      <div className="home-welcome">
-        <div className="welcome-mark" aria-hidden="true">
-          <svg viewBox="-14 -6.5 193 193" width={88} height={88} fill="currentColor">
-            <rect className="welcome-stem" x="73.75" y="1" width="17.75" height="89.25" />
-            <rect className="welcome-bar welcome-bar-1" x="1" y="90.25" width="163.25" height="17.75" />
-            <rect className="welcome-bar welcome-bar-2" x="23.5" y="125.75" width="118.25" height="17.75" />
-            <rect className="welcome-bar welcome-bar-3" x="46" y="161.5" width="73.25" height="17.75" />
-          </svg>
-        </div>
-        <h1 className="welcome-rise" style={{ animationDelay: "900ms" }}>Welcome to OpenHack</h1>
-        <p className="welcome-rise" style={{ animationDelay: "1020ms" }}>
-          Scan your code and pentest your running apps for security issues, right on this machine.
-          Connect an AI provider and run your first scan in minutes.
-        </p>
-        <a ref={start} className="button primary welcome-start welcome-rise" style={{ animationDelay: "1140ms" }} href={routeHash("dashboard")}>
-          Get started
-          <ChevronRight size={12} />
-        </a>
-      </div>
-    </section>
-  );
-}
-
-function Transcript({ chat }: { chat?: Chat }) {
+function Transcript({ chat, links, deciding, onDecide }: { chat?: Chat; links: ChatLinks; deciding?: string; onDecide: (action: ChatAction, decision: "run" | "cancel") => void }) {
   const end = useRef<HTMLDivElement>(null);
   const count = chat?.messages.length ?? 0;
   const latest = chat?.messages.at(-1);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [count, latest?.state, latest?.content]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [count, latest?.state, latest?.content, latest?.actions?.length]);
   return (
     <div className="home-transcript" aria-live="polite">
       <div className="home-messages">
@@ -264,7 +324,7 @@ function Transcript({ chat }: { chat?: Chat }) {
           message.role === "user" ? (
             <div key={message.id} className="home-user-message">{message.content}</div>
           ) : (
-            <Answer key={message.id} message={message} />
+            <Answer key={message.id} message={message} links={links} deciding={deciding} onDecide={onDecide} />
           ),
         )}
         <div ref={end} />
@@ -273,7 +333,7 @@ function Transcript({ chat }: { chat?: Chat }) {
   );
 }
 
-function Answer({ message }: { message: Chat["messages"][number] }) {
+function Answer({ message, links, deciding, onDecide }: { message: Chat["messages"][number]; links: ChatLinks; deciding?: string; onDecide: (action: ChatAction, decision: "run" | "cancel") => void }) {
   const live = message.state === "pending";
   return (
     <div className="home-answer">
@@ -283,7 +343,10 @@ function Answer({ message }: { message: Chat["messages"][number] }) {
         startedAt={message.at}
         finishedAt={message.finishedAt}
       />
-      {message.content && <Markdown text={message.content} />}
+      {message.content && <ChatMarkdown text={message.content} links={links} />}
+      {(message.actions ?? []).map((action) => (
+        <ActionCard key={action.id} action={action} busy={deciding === action.id} blocked={live || (!!deciding && deciding !== action.id)} onDecide={onDecide} />
+      ))}
       {message.state === "failed" && <p className="home-error">{message.error ?? "The provider could not answer."}</p>}
       {message.state === "stopped" && <p className="home-note">{message.error ?? "Stopped."}</p>}
     </div>
@@ -320,8 +383,8 @@ function WorkLog({ steps, live, startedAt, finishedAt }: { steps: string[]; live
         {steps.length > 0 && <span className="work-log-count">· {steps.length === 1 ? "1 step" : `${steps.length} steps`}</span>}
       </button>
       {open && steps.map((step, index) => (
-        <div key={index} className="work-log-step">
-          <File size={13} />
+        <div key={index} className="work-log-step" data-tone={step.startsWith("Couldn't") ? "error" : undefined}>
+          {step.startsWith("Couldn't") ? <X size={13} /> : <File size={13} />}
           <span>{step}</span>
         </div>
       ))}
@@ -330,12 +393,49 @@ function WorkLog({ steps, live, startedAt, finishedAt }: { steps: string[]; live
 }
 
 
+/** A risky action the assistant prepared: it runs only when the person clicks Run. */
+function ActionCard({ action, busy, blocked, onDecide }: { action: ChatAction; busy: boolean; blocked: boolean; onDecide: (action: ChatAction, decision: "run" | "cancel") => void }) {
+  const state = busy ? "running" : action.state;
+  return (
+    <div className="action-card" data-state={state}>
+      <div className="action-card-head">
+        <span className="action-card-title">{action.title}</span>
+        {state === "done" && <span className="action-card-status">Ran</span>}
+        {state === "cancelled" && <span className="action-card-status">Cancelled</span>}
+        {state === "failed" && <span className="action-card-status action-card-failed">Failed</span>}
+      </div>
+      {action.detail.length > 0 && (
+        <ul className="action-card-detail">
+          {action.detail.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      )}
+      {action.result && (state === "done" || state === "failed") && (
+        <p className={state === "failed" ? "action-card-result action-card-failed" : "action-card-result"}>
+          {action.result}
+          {action.link && state === "done" && (
+            <a className="action-card-link" href={action.link}>View<ArrowUpRight size={12} /></a>
+          )}
+        </p>
+      )}
+      {(state === "pending" || state === "running") && (
+        <div className="action-card-actions">
+          <button type="button" className="button primary" disabled={blocked || busy} aria-busy={busy || undefined} onClick={() => onDecide(action, "run")}>
+            {busy && <Spinner size={12} />}
+            Run
+          </button>
+          <button type="button" className="button" disabled={blocked || busy} onClick={() => onDecide(action, "cancel")}>Cancel</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const LINE_HEIGHT = 20;
 const MAX_HEIGHT = 200;
 
 function Composer({
   inputRef, variant, value, onChange, onSubmit, onStop, busy, sending,
-  projects, project, onProjectChange, providers, provider, onProviderChange, customEndpoints,
+  projects, project, onProjectChange, provider, picker,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   variant: "home" | "chat";
@@ -348,10 +448,9 @@ function Composer({
   projects: { value: string; label: string }[];
   project: string;
   onProjectChange: (value: string) => void;
-  providers: ProviderRef[];
   provider?: ProviderRef;
-  onProviderChange: (value: string) => void;
-  customEndpoints: SettingsResponse["settings"]["customEndpoints"];
+  /** The provider and model dropdown; absent when no provider is ready. */
+  picker?: ReactNode;
 }) {
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -377,7 +476,7 @@ function Composer({
           rows={1}
           value={value}
           aria-label="Ask OpenHack"
-          placeholder={variant === "home" ? "Ask OpenHack about your scans and findings" : "Ask a follow-up"}
+          placeholder={variant === "home" ? "Ask OpenHack, or tell it what to do" : "Ask a follow-up"}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape" && busy) { event.preventDefault(); onStop(); return; }
@@ -398,15 +497,7 @@ function Composer({
           options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
         />
         <span className="composer-spacer" data-composer-pad="" />
-        {providers.length > 0 && provider ? (
-          <Select
-            className="composer-pill"
-            aria-label="Model"
-            value={provider}
-            onValueChange={onProviderChange}
-            options={providers.map((id) => ({ value: id, label: providerLabel(id, customEndpoints), icon: <ProviderIcon provider={id} size={14} /> }))}
-          />
-        ) : (
+        {picker ?? (
           <a className="composer-pill composer-configure" href={routeHash("settings")}>
             <Plug size={14} />
             Configure provider
@@ -444,7 +535,7 @@ function ChatHistory({
         History
       </BaseDialog.Trigger>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="dialog-backdrop" />
+        <BaseDialog.Backdrop className="dialog-backdrop sheet-backdrop" />
         <BaseDialog.Popup className="sheet">
           <div className="sheet-header">
             <BaseDialog.Title className="sheet-title">Chat history</BaseDialog.Title>

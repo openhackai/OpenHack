@@ -22,12 +22,12 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getSettings" | "updateSettings" | "listScans" | "getScan" | "listFindings" | "listScanFindings" |
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
-  "listChats" | "getChat" | "createChat" | "sendChatMessage" | "stopChat" | "deleteChat"
+  "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
 > & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"] };
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "prepare"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare"
 >;
 
 /** Pentest forms show the first validation message, which names the field to fix. */
@@ -77,6 +77,7 @@ function errorStatus(error: Error): number {
   if (error instanceof z.ZodError) return 400;
   if (/not found|no saved scan/i.test(error.message)) return 404;
   if (/already answering|not answering/i.test(error.message)) return 409;
+  if (/action already ran|action was cancelled|action is no longer available|wait for the answer to finish/i.test(error.message)) return 409;
   if (/Docker is not running|Docker is not installed|Install Docker|engine is missing|Stop the running pentest/i.test(error.message)) return 409;
   if (/shutting down/i.test(error.message)) return 503;
   if (/already running|already complete|another process|scan lock|currently running|not running|no resumable checkpoint|storage is busy/i.test(error.message)) return 409;
@@ -206,6 +207,13 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (method === "POST") return json({ chat: await workspace.createChat(chatAskSchema.parse(await body(request))) }, 202);
           throw new HttpError(405, "Method not allowed.");
         }
+        // An action card's Run / Cancel: POST /api/chats/<id>/actions/<actionId> {decision}.
+        const actionRoute = path.match(/^\/api\/chats\/([^/]+)\/actions\/([a-zA-Z0-9-]+)$/);
+        if (actionRoute) {
+          if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+          const id = routeId(decodeURIComponent(actionRoute[1]!));
+          return json({ chat: await workspace.decideChatAction(id, actionRoute[2]!, await body(request)) });
+        }
         const chatRoute = path.match(/^\/api\/chats\/([^/]+)(?:\/(messages|stop))?$/);
         if (chatRoute) {
           const id = routeId(decodeURIComponent(chatRoute[1]!));
@@ -234,6 +242,12 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (path === "/api/pentests/setup") {
             if (method === "GET") return json({ setup: await pentests.setup() });
             throw new HttpError(405, "Method not allowed.");
+          }
+          if (path === "/api/pentests/docker/install") {
+            if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "This action expects an empty JSON object.");
+            // Runs in the background; GET /api/pentests/setup reports each step.
+            return json({ setup: await pentests.installDocker() }, 202);
           }
           if (path === "/api/pentests/docker/start" || path === "/api/pentests/sandbox/prepare") {
             if (method !== "POST") throw new HttpError(405, "Method not allowed.");

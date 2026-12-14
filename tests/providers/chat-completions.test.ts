@@ -84,3 +84,24 @@ test("keys go where the endpoint wants them", async () => {
   expect(seen[1]!.get("authorization")).toBeNull();
   expect(jsonFromText("Here you go: {\"a\": 1} thanks")).toEqual({ a: 1 });
 });
+
+test("a chat agent gets its own tools, its own system prompt and a plain Markdown answer", async () => {
+  const { createToolSet } = await import("../../src/harnesses/code-scanning/tools");
+  const bodies: any[] = [];
+  const markdown = "## Posture\n\n- **2 critical** findings\n\n| Project | Open |\n|---|---|\n| app | 4 |";
+  const replies = [
+    reply({ content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "get_overview", arguments: "{}" } }] }),
+    reply({ content: markdown }),
+  ];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async (_url, init) => { bodies.push(JSON.parse(String(init.body))); return replies.shift()!; });
+  const run = agent("OpenHack chat");
+  const tools = createToolSet([{ name: "get_overview", description: "Overview.", args: z.object({}) }]);
+  const result = await client.run({ ...run.options, schema: z.object({ answer: z.string() }), system: "You are the OpenHack Assistant.", tools, textResult: text => ({ answer: text }) });
+  expect(result).toEqual({ answer: markdown });
+  expect(run.tools).toEqual(["get_overview"]);
+  expect(bodies[0].messages[0]).toEqual({ role: "system", content: "You are the OpenHack Assistant." });
+  expect(bodies[0].tools.map((tool: any) => tool.function.name)).toEqual(["get_overview"]);
+  expect(bodies[0].response_format).toBeUndefined();
+  expect(bodies[0].messages[1].content).toContain("then write your answer");
+  expect(bodies[0].messages[1].content).not.toContain("source objectives");
+});

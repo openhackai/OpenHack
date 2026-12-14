@@ -1,8 +1,13 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { CopyForAgent } from "./CopyForAgent";
 import Markdown from "react-markdown";
+import { lazyWithFallback } from "../stale-build";
 
-const SyntaxTokens = lazy(() => import("./SyntaxTokens"));
+// Plain, unhighlighted code if the highlighter's file can't load (a tab left open across an update).
+const SyntaxTokens = lazyWithFallback(
+  () => import("./SyntaxTokens"),
+  ({ children }: { children: string; language?: string; inline?: boolean }) => <>{children}</>,
+);
 
 export function SourceCode({ children, language = "", inline = false }: { children: string; language?: string; inline?: boolean }) {
   const code = <code className="syntax"><Suspense fallback={children}>

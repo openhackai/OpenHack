@@ -11,6 +11,7 @@ import type {
   FindingsResponse,
   Report,
   ScansResponse,
+  SettingsResponse,
 } from "../../src/shared/contracts";
 import type { PentestFindingRecord, PentestFindingsResponse } from "../../src/shared/pentest";
 import { request, errorMessage } from "./api";
@@ -31,6 +32,8 @@ import { ProPage } from "./pages/ProPage";
 import { HomePage } from "./pages/HomePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { PentestsPage } from "./pages/pentests/PentestsPage";
+import { projectOptions } from "./project-options";
+import { Onboarding } from "./components/Onboarding";
 import { useRequestGate } from "./use-request-gate";
 import { hashParts, replaceRoute } from "./url-state";
 
@@ -130,6 +133,8 @@ export function App() {
     () => new Set(scans.filter((scan) => scan.state === "running").map((scan) => scan.id)),
     [scans],
   );
+  // Folders scanned before: offered as a new pentest's source code.
+  const pentestProjects = useMemo(() => projectOptions(scans), [scans]);
   const settledFindings = useMemo(
     () => findings.filter((finding) => !runningIds.has(finding.scanId)),
     [findings, runningIds],
@@ -139,6 +144,32 @@ export function App() {
     () => [...settledFindings, ...pentestFindings],
     [settledFindings, pentestFindings],
   );
+  // First-run setup shows once per workspace: until it is finished or skipped,
+  // and only while there is no scan yet. `?onboarding` replays it on demand.
+  const [setupDone, setSetupDone] = useState<boolean>();
+  const [setupPreview, setSetupPreview] = useState(() => new URLSearchParams(window.location.search).has("onboarding"));
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<SettingsResponse>("/settings", { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setSetupDone(!!result.settings.onboarding?.done); })
+      // Settings that can't be read must not lock the app behind setup.
+      .catch(() => { if (!controller.signal.aborted) setSetupDone(true); });
+    return () => controller.abort();
+  }, []);
+  // A workspace that already has scans is past setup: record it, so emptying it later doesn't bring setup back.
+  useEffect(() => {
+    if (setupDone !== false || loading || !scans.length) return;
+    setSetupDone(true);
+    void request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify({ onboarding: { done: true } }) }).catch(() => {});
+  }, [setupDone, loading, scans.length]);
+  const leaveSetup = useCallback((then: () => void) => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("onboarding");
+    window.history.replaceState(window.history.state, "", url);
+    setSetupPreview(false);
+    setSetupDone(true);
+    then();
+  }, []);
   const [theme, setTheme] = useState(readTheme);
   const resolvedTheme = useResolvedTheme(theme);
   // Signatures of the last applied data, so an unchanged poll does not replace
@@ -219,6 +250,24 @@ export function App() {
   }, [theme]);
   // An unknown hash route gets the full-page 404, matching the app.
   if (route.notFound) return <NotFoundPage />;
+  const showSetup = setupPreview || (setupDone === false && !loading && !scans.length);
+  // Hold the shell back until we know whether setup owns the window.
+  if (!setupPreview && (setupDone === undefined || (setupDone === false && loading))) return <div className="app-shell" />;
+  if (showSetup) {
+    return (
+      <div className="app-shell">
+        <div className="main-frame">
+          <main id="main-content" className="main" tabIndex={-1}>
+            <Onboarding
+              preview={setupPreview}
+              onSkip={() => leaveSetup(() => navigate("home"))}
+              onStarted={(scan) => leaveSetup(() => { navigate("scans", scan.id); void refresh(); })}
+            />
+          </main>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
       <GlobalShortcuts onFind={openFind} />
@@ -308,7 +357,7 @@ export function App() {
         <ErrorBanner message={error} />
         <ErrorBoundary resetKey={`${route.page}/${route.id ?? ""}/${route.sub ?? ""}`} where="this page">
           {route.page === "home" && (
-            <HomePage scans={scans} chatId={route.id} loading={loading} />
+            <HomePage scans={scans} findings={allFindings} chatId={route.id} loading={loading} refresh={refresh} />
           )}
           {route.page === "dashboard" && (
             <DashboardPage
@@ -336,7 +385,7 @@ export function App() {
             />
           )}
           {route.page === "pentests" && (
-            <PentestsPage id={route.id} sub={route.sub} extra={route.extra} refreshFindings={refresh} />
+            <PentestsPage id={route.id} sub={route.sub} extra={route.extra} refreshFindings={refresh} projects={pentestProjects} />
           )}
           {route.page === "projects" && (
             <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />

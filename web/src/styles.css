@@ -2646,3 +2646,20 @@ kbd,
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* A tab left open across an update: offer a reload rather than forcing one. */
+.update-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--line-3);
+  border-radius: 12px;
+  background: var(--menu);
+  box-shadow: var(--shadow-menu);
+  font-size: 13px;
+  color: var(--fg-2);
+}

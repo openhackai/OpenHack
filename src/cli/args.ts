@@ -42,6 +42,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
   config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context or port.\nUse reasoning default to clear an override. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
+  docker: { usage: "docker [status|install] [--json]", description: "Pentests run in a Docker sandbox.\nstatus: show whether Docker is installed and running (the default).\ninstall: on macOS, download Docker Desktop from docker.com, check it is signed\n         by Docker, install it (macOS asks for your password) and start it.\n         Docker asks you to accept its agreement when it first starts.", flags: ["json"], min: 0, max: 1 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
 };
 
@@ -62,6 +63,7 @@ export function validateCli(positionals: string[], values: CliValues): void {
     if (values.json && action !== "stop" && action !== "status") throw new Error("--json applies to dashboard status or stop.");
   }
   if (name === "config" && count && (positionals[1] !== "set" || count !== 3)) throw new Error("Use openhack config or openhack config set <key> <value>.");
+  if (name === "docker" && positionals[1] !== undefined && !["status", "install"].includes(positionals[1])) throw new Error("Use openhack docker status or openhack docker install.");
 }
 
 export function helpFor(topic?: string): string {
@@ -86,6 +88,7 @@ Run openhack to open the local dashboard, starting it in the background if neede
   dashboard [start|stop|status] Manage the dashboard; no action runs foreground
   providers                   Check provider availability (alias: doctor)
   config [set <key> <value>]   Show or update settings (alias: settings)
+  docker [status|install]      Check Docker for pentests, or install Docker Desktop (macOS)
   help [command]              Show command-specific help
   version                     Print installed version
 

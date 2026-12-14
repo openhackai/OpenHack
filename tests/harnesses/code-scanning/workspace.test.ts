@@ -78,6 +78,16 @@ describe("local workspace", () => {
     await expect(app.updateSettings({workers: 0})).rejects.toThrow();
     await expect(app.updateSettings({apiKey: "forbidden"} as never)).rejects.toThrow();
   });
+  test("first-run setup progress persists with the workspace and stays out of scan settings", async () => {
+    const {home} = await fixture(), app = workspace(home);
+    expect((await app.getSettings()).onboarding).toBeUndefined();
+    await app.updateSettings({onboarding: {step: 2, provider: "codex", path: "/tmp/project"}});
+    expect((await workspace(home).getSettings()).onboarding).toEqual({step: 2, provider: "codex", path: "/tmp/project"});
+    await app.updateSettings({onboarding: {step: 3, provider: "codex", path: "/tmp/project", done: true}});
+    expect((await workspace(home).getSettings()).onboarding?.done).toBe(true);
+    await expect(app.updateSettings({onboarding: {step: 9}})).rejects.toThrow();
+    await expect(app.updateSettings({onboarding: {done: true, secret: "x"}} as never)).rejects.toThrow();
+  });
   test("failed or interrupted runs can resume while live external owners cannot be claimed", async () => {
     const {home, project} = await fixture(), app = workspace(home);
     const stored = new Store(project, home), report = newReport(project, "test");

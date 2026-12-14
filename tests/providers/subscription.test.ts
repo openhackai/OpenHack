@@ -38,6 +38,15 @@ describe("subscription CLI adapter", () => {
     expect(env.HOME).toBe("/home/test"); expect(env.CODEX_HOME).toBe("/private/auth");
     for (const key of ["OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "NODE_OPTIONS", "BASH_ENV", "CODEX_THREAD_ID"]) expect(env[key]).toBeUndefined();
   });
+  test("finds the CLIs in common install folders that a stripped PATH leaves out", () => {
+    if (process.platform === "win32") return;
+    const env = subscriptionEnvironment({HOME: "/home/test", PATH: "/usr/bin:/bin:/opt/homebrew/bin"});
+    const path = env.PATH!.split(":");
+    expect(path.slice(0, 3)).toEqual(["/usr/bin", "/bin", "/opt/homebrew/bin"]);
+    expect(path.filter(dir => dir === "/opt/homebrew/bin")).toHaveLength(1);
+    expect(path).toContain("/usr/local/bin");
+    expect(path).toContain("/home/test/.local/bin");
+  });
   test("reuses both known Codex API-key status formats without exposing credentials or forcing ChatGPT", async () => {
     for (const status of ["Logged in using an API key: secret-sensitive-fragment", "API key configured - secret-sensitive-fragment\nAuthentication is checked when you send a request."]) {
       const requests: CliRequest[] = [];

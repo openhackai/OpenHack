@@ -47,25 +47,41 @@ export class LocalWorkspace {
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
     this.modelLister = options.listModels ?? listProviderModels;
-    this.chats = new LocalChats({
-      home: this.home,
-      client: provider => this.chatClient(provider),
-      listScans: root => this.listScans(root),
-      listFindings: root => this.listFindings(root),
-    });
     this.pentests = new LocalPentests({
       home: this.home,
       model: () => this.pentestModel(),
       ...options.pentests,
     });
+    this.chats = new LocalChats({
+      home: this.home,
+      client: (provider, model) => this.chatClient(provider, model),
+      actions: {
+        listScans: () => this.listScans(),
+        getScan: id => this.getScan(id),
+        startScan: input => this.startScan(input),
+        resumeScan: id => this.resumeScan(id),
+        cancelScan: id => this.cancelScan(id),
+        listFindings: () => this.listFindings(),
+        getFinding: (scanId, findingId) => this.getFinding(scanId, findingId),
+        updateFinding: (scanId, findingId, patch) => this.updateFinding(scanId, findingId, patch),
+        getSettings: () => this.getSettings(),
+        updateSettings: patch => this.updateSettings(patch),
+        refreshProviders: () => this.refreshProviders(),
+        listModels: provider => this.listModels(provider),
+        pentests: this.pentests,
+      },
+    });
   }
-  /** Scan settings with the chosen provider; its saved model only when it is the configured provider. */
-  private async chatClient(providerRaw: ChatAsk["provider"]) {
+  /** Scan settings with the chosen provider and model (else that provider's saved model). */
+  private async chatClient(providerRaw: ChatAsk["provider"], model?: string) {
     const provider = providerRaw as ProviderRef;
     if (this.closing) throw new Error("The scanner is shutting down.");
     const current = await this.getConfiguration();
     const switched = provider !== current.provider;
-    const settings = settingsSchema.parse({...current, provider, ...(switched ? {model: await this.modelFor(provider, current), reasoning: undefined} : {})});
+    const chosen = model ?? (switched ? await this.modelFor(provider, current) : current.model);
+    // Reasoning effort belongs to the configured provider's model; drop it for any other.
+    const keepReasoning = !switched && chosen === current.model;
+    const settings = settingsSchema.parse({...current, provider, model: chosen, ...(keepReasoning ? {} : {reasoning: undefined})});
     const credentials = await readCredentials(this.home);
     if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
     return {client: this.clientFactory(settings, effectiveCredentials(credentials)), settings};
@@ -136,6 +152,7 @@ export class LocalWorkspace {
   getChat(id: string) { return this.chats.get(id); }
   createChat(input: ChatAsk) { return this.chats.create(input); }
   sendChatMessage(id: string, input: ChatAsk) { return this.chats.send(id, input); }
+  decideChatAction(id: string, actionId: string, input: unknown) { return this.chats.decide(id, actionId, input); }
   stopChat(id: string) { return this.chats.stop(id); }
   deleteChat(id: string) { return this.chats.remove(id); }
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {

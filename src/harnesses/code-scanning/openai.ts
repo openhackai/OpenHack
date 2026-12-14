@@ -1,11 +1,25 @@
 import { z } from "zod";
 import { systemPrompt } from "./prompts";
 
-import { scanTools, parseScanToolArguments } from "./tools";
+import { scanTools, scanToolSet, type ToolSet } from "./tools";
 const tools = scanTools.map(tool => ({type: "function", strict: true, ...tool}));
 export interface AgentOptions<T> {
   name: string; prompt: string; schema: z.ZodType<T>; signal: AbortSignal; steps: number;
   allowTools?: boolean;
+  /** The tools the agent may call; the scan's read-only source tools when omitted. */
+  tools?: ToolSet;
+  /**
+   * A non-scan agent's system prompt (the Home chat). Replaces the scan
+   * reviewer prompt and its source-review framing; scans leave it unset.
+   */
+  system?: string;
+  /**
+   * Take the final answer as plain text instead of structured JSON, where the
+   * provider allows it (the API providers). Chat answers are Markdown, and
+   * models write it far better as text than inside a JSON string. The CLI
+   * providers keep their JSON envelope and ignore this.
+   */
+  textResult?: (text: string) => unknown;
   onTool: (name: string, args: Record<string, unknown>) => unknown;
   onUsage: (input: number, output: number, cached?: number) => void;
   onEvent: (message: string) => void;
@@ -13,6 +27,17 @@ export interface AgentOptions<T> {
   onFinish?: (reason: "completed" | "tool_limit") => void;
 }
 export interface AgentClient { run<T>(options: AgentOptions<T>): Promise<T> }
+
+/** Budget wording for a non-scan agent (`options.system` set); scans keep their own text. */
+export function agentFraming(steps: number, allowTools: boolean, text = false) {
+  const finish = text ? "write your answer" : "return the requested JSON";
+  return {
+    intro: allowTools
+      ? `Tool budget: at most ${steps} tool rounds. Call tools when they help answer or act, then ${finish}.`
+      : `No tools are available for this turn. ${text ? "Write your answer." : "Return the requested JSON."}`,
+    checkpoint: (remaining: number) => `${remaining} tool round(s) remain. Finish the essential calls, then ${finish}.`,
+  };
+}
 export const reasoningEfforts = ["none", "minimal", "low", "medium", "high", "xhigh"] as const;
 export type ReasoningEffort = typeof reasoningEfforts[number];
 type Output = { type: string; name?: string; arguments?: string; call_id?: string; content?: { type: string; text?: string }[] };
@@ -78,19 +103,22 @@ export class OpenAIClient implements AgentClient {
   }
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const allowTools = options.allowTools !== false;
-    const input: unknown[] = [{ role: "user", content: `${options.prompt}\n\n${allowTools ? `Coordinator budget: at most ${options.steps} tool rounds.` : "No source tools are available for this pass; use only the supplied snapshot evidence."} Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
+    const toolSet = options.tools ?? scanToolSet;
+    const definitions = options.tools ? options.tools.definitions.map(tool => ({type: "function", strict: true, ...tool})) : tools;
+    const custom = options.system ? agentFraming(options.steps, allowTools, !!options.textResult) : undefined;
+    const input: unknown[] = [{ role: "user", content: custom ? `${options.prompt}\n\n${custom.intro}` : `${options.prompt}\n\n${allowTools ? `Coordinator budget: at most ${options.steps} tool rounds.` : "No source tools are available for this pass; use only the supplied snapshot evidence."} Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
     for (let step = 0; step <= options.steps; step++) {
       options.signal.throwIfAborted();
       if (step > 0 && (step === Math.floor(options.steps * 0.75) || step === options.steps - 1)) {
-        input.push({ role: "user", content: `Coordinator checkpoint: ${options.steps - step} tool round(s) remain. Complete only decisive evidence checks, then return the requested JSON. Identify unresolved source objectives explicitly; do not expand scope.` });
+        input.push({ role: "user", content: custom ? custom.checkpoint(options.steps - step) : `Coordinator checkpoint: ${options.steps - step} tool round(s) remain. Complete only decisive evidence checks, then return the requested JSON. Identify unresolved source objectives explicitly; do not expand scope.` });
       }
       options.onEvent(`${options.name} · ${step === options.steps ? "completing" : `step ${step + 1}`}`);
       const response = await this.post({
-        model: this.model, instructions: systemPrompt, input, store: false,
+        model: this.model, instructions: options.system ?? systemPrompt, input, store: false,
         ...(this.reasoningEffort ? { reasoning: { effort: this.reasoningEffort } } : {}),
         include: ["reasoning.encrypted_content"], max_output_tokens: 10000,
-        ...(allowTools ? { tools, tool_choice: step === options.steps ? "none" : "auto", parallel_tool_calls: false } : {}),
-        text: { format: { type: "json_schema", name: options.name.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 64) || "Agent", strict: true, schema: z.toJSONSchema(options.schema) } },
+        ...(allowTools ? { tools: definitions, tool_choice: step === options.steps ? "none" : "auto", parallel_tool_calls: false } : {}),
+        ...(options.textResult ? {} : { text: { format: { type: "json_schema", name: options.name.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 64) || "Agent", strict: true, schema: z.toJSONSchema(options.schema) } } }),
       }, options.signal, options.beforeRequest, options.onEvent);
       options.onUsage(response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, response.usage?.input_tokens_details?.cached_tokens ?? 0);
       options.signal.throwIfAborted();
@@ -111,9 +139,9 @@ export class OpenAIClient implements AgentClient {
           ids.add(call.call_id);
           let result: unknown;
           try {
-            const args = parseScanToolArguments(call.name ?? "", JSON.parse(call.arguments ?? "{}"));
+            const args = toolSet.parse(call.name ?? "", JSON.parse(call.arguments ?? "{}"));
             result = await options.onTool(call.name ?? "", args);
-          } catch { result = { error: "Invalid tool arguments or unavailable source" }; }
+          } catch (error) { result = { error: options.tools && error instanceof Error ? error.message : "Invalid tool arguments or unavailable source" }; }
           options.signal.throwIfAborted();
           input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(result ?? null) });
         }
@@ -122,6 +150,10 @@ export class OpenAIClient implements AgentClient {
       const content = output.flatMap(o => o.content ?? []);
       if (content.some(c => c.type === "refusal")) throw new Error("The model declined this pass; no complete scan was produced.");
       const text = content.filter(c => c.type === "output_text").map(c => c.text ?? "").join("");
+      if (options.textResult) {
+        if (!text.trim()) throw new Error(`${this.label} returned an empty answer.`);
+        const result = options.schema.parse(options.textResult(text)); options.onFinish?.("completed"); return result;
+      }
       try { const result = options.schema.parse(JSON.parse(text)); options.onFinish?.("completed"); return result; }
       catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
     }

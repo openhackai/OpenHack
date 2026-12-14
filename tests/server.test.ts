@@ -71,6 +71,7 @@ function fixtureWorkspace() {
     getChat: async id => { if (id !== chat.id) throw new Error(`Chat ${id} not found.`); return chat; },
     createChat: async input => { changes++; return { ...chat, title: input.message }; },
     sendChatMessage: async () => { changes++; return chat; },
+    decideChatAction: async () => { changes++; return chat; },
     stopChat: async () => { throw new Error("This chat is not answering."); },
     deleteChat: async () => { changes++; },
   };

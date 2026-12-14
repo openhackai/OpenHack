@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { AgentClient, AgentOptions } from "../harnesses/code-scanning/openai";
+import { agentFraming, type AgentClient, type AgentOptions } from "../harnesses/code-scanning/openai";
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
-import { scanTools, parseScanToolArguments } from "../harnesses/code-scanning/tools";
+import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import type { CustomEndpoint } from "../shared/providers";
 
 export type Request = (url: string, init: RequestInit) => Promise<Response>;
@@ -120,22 +120,25 @@ export class ChatCompletionsClient implements AgentClient {
 
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const schema = z.toJSONSchema(options.schema);
+    const toolSet = options.tools ?? scanToolSet;
+    const definitions = options.tools ? options.tools.definitions.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters, strict: true } })) : tools;
+    const custom = options.system ? agentFraming(options.steps, true, !!options.textResult) : undefined;
     const messages: Message[] = [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: `${options.prompt}\n\nCoordinator budget: at most ${options.steps} tool rounds. Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` },
+      { role: "system", content: options.system ?? systemPrompt },
+      { role: "user", content: custom ? `${options.prompt}\n\n${custom.intro}` : `${options.prompt}\n\nCoordinator budget: at most ${options.steps} tool rounds. Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished; do not keep exploring unrelated code. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` },
     ];
     for (let step = 0; step <= options.steps; step++) {
       options.signal.throwIfAborted();
       if (step > 0 && (step === Math.floor(options.steps * 0.75) || step === options.steps - 1)) {
-        messages.push({ role: "user", content: `Coordinator checkpoint: ${options.steps - step} tool round(s) remain. Complete only decisive evidence checks, then return the requested JSON. Identify unresolved source objectives explicitly; do not expand scope.` });
+        messages.push({ role: "user", content: custom ? custom.checkpoint(options.steps - step) : `Coordinator checkpoint: ${options.steps - step} tool round(s) remain. Complete only decisive evidence checks, then return the requested JSON. Identify unresolved source objectives explicitly; do not expand scope.` });
       }
       options.onEvent(`${options.name} · ${step === options.steps ? "completing" : `step ${step + 1}`}`);
       const finishing = step === options.steps;
       const body: Record<string, unknown> = {
-        model: this.model, messages: this.schemaInPrompt ? [...messages, { role: "user", content: schemaNote(schema) }] : messages,
-        tools, tool_choice: finishing ? "none" : "auto", parallel_tool_calls: false, max_tokens: 10000,
+        model: this.model, messages: this.schemaInPrompt && !options.textResult ? [...messages, { role: "user", content: schemaNote(schema) }] : messages,
+        tools: definitions, tool_choice: finishing ? "none" : "auto", parallel_tool_calls: false, max_tokens: 10000,
       };
-      if (!this.schemaInPrompt) body.response_format = { type: "json_schema", json_schema: { name: options.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "Agent", strict: true, schema } };
+      if (!this.schemaInPrompt && !options.textResult) body.response_format = { type: "json_schema", json_schema: { name: options.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "Agent", strict: true, schema } };
       const response = await this.post(body, options.signal, options.beforeRequest, options.onEvent);
       options.onUsage(response.usage?.prompt_tokens ?? 0, response.usage?.completion_tokens ?? 0, response.usage?.prompt_tokens_details?.cached_tokens ?? 0);
       options.signal.throwIfAborted();
@@ -154,15 +157,22 @@ export class ChatCompletionsClient implements AgentClient {
           ids.add(call.id);
           let result: unknown;
           try {
-            const args = parseScanToolArguments(call.function.name, JSON.parse(call.function.arguments || "{}"));
+            const args = toolSet.parse(call.function.name, JSON.parse(call.function.arguments || "{}"));
             result = await options.onTool(call.function.name, args);
-          } catch { result = { error: "Invalid tool arguments or unavailable source" }; }
+          } catch (error) { result = { error: options.tools && error instanceof Error ? error.message : "Invalid tool arguments or unavailable source" }; }
           options.signal.throwIfAborted();
           messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result ?? null) });
         }
         continue;
       }
       if (message.refusal) throw new Error("The model declined this pass; no complete scan was produced.");
+      if (options.textResult) {
+        const text = message.content ?? "";
+        if (!text.trim()) throw new Error(`${this.label} returned an empty answer.`);
+        const result = options.schema.parse(options.textResult(text));
+        options.onFinish?.(finishing ? "tool_limit" : "completed");
+        return result;
+      }
       try {
         const result = options.schema.parse(jsonFromText(message.content ?? ""));
         // A valid answer is a finished review, even on the final no-tools step

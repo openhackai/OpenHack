@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
-import type { SettingsView } from "../../../src/shared/contracts";
+import { useState, type FormEvent, type ReactNode } from "react";
+import type { SettingsResponse, SettingsView } from "../../../src/shared/contracts";
 import {
+  customKeyName,
   customRef,
   customRefId,
   isCustomRef,
@@ -13,8 +14,12 @@ import { Button } from "./controls/Button";
 import { Select } from "./controls/Select";
 import { ProviderCredentials } from "./ProviderCredentials";
 import { CustomEndpointDialog } from "./CustomEndpointSettings";
-import { ProviderIcon } from "./provider-icons";
+import { BrandMark, ProviderIcon } from "./provider-icons";
 import { ChevronDown, Plus } from "./nucleo-icons";
+import { Input } from "./controls/Input";
+import { ErrorBanner } from "./ui";
+import { errorMessage, request } from "../api";
+import { PROVIDER_PRESETS, normalizeUrl, presetForUrl, type ProviderPreset } from "../provider-presets";
 
 export type ModelLists = Partial<Record<ProviderRef, { models?: ProviderModel[]; error?: string }>>;
 
@@ -62,12 +67,37 @@ export function ProviderSettings({
   onModel: (ref: ProviderRef, model: string) => void;
   onMetadata: (settings: SettingsView) => void;
 }) {
-  const [expanded, setExpanded] = useState<ProviderRef | "new" | null>(null);
-  const refs: ProviderRef[] = [...BASE_ORDER, ...(settings.customEndpoints ?? []).map((endpoint) => customRef(endpoint.id))];
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const endpoints = settings.customEndpoints ?? [];
+  // Built-in providers, then the hosted presets (a preset with a saved endpoint
+  // shows as that endpoint, with its brand mark), then other custom endpoints.
+  const entries: ({ kind: "ref"; ref: ProviderRef; brand?: string } | { kind: "preset"; preset: ProviderPreset })[] = [
+    ...BASE_ORDER.map((ref) => ({ kind: "ref" as const, ref })),
+    ...PROVIDER_PRESETS.map((preset) => {
+      const saved = endpoints.find((endpoint) => normalizeUrl(endpoint.baseUrl) === normalizeUrl(preset.baseUrl));
+      return saved ? { kind: "ref" as const, ref: customRef(saved.id), brand: preset.brand } : { kind: "preset" as const, preset };
+    }),
+    ...endpoints.filter((endpoint) => !presetForUrl(endpoint.baseUrl)).map((endpoint) => ({ kind: "ref" as const, ref: customRef(endpoint.id) })),
+  ];
 
   return (
     <ul className="provider-list" aria-label="Providers">
-      {refs.map((ref) => {
+      {entries.map((entry) => {
+        if (entry.kind === "preset") {
+          const key = `preset:${entry.preset.key}`;
+          return (
+            <PresetRow
+              key={key}
+              preset={entry.preset}
+              settings={settings}
+              open={expanded === key}
+              disabled={disabled}
+              onToggle={() => setExpanded(expanded === key ? null : key)}
+              onConnected={(next) => { onMetadata(next); }}
+            />
+          );
+        }
+        const { ref, brand } = entry;
         const status = settings.providers.find((item) => item.id === ref);
         const ready = !!status?.ready;
         const isDefault = settings.provider === ref && ready;
@@ -83,7 +113,7 @@ export function ProviderSettings({
               onClick={() => setExpanded(open ? null : ref)}
             >
               <span className="provider-tile">
-                <ProviderIcon provider={ref} size={16} aria-hidden="true" />
+                {brand ? <BrandMark brand={brand} size={16} aria-hidden="true" /> : <ProviderIcon provider={ref} size={16} aria-hidden="true" />}
               </span>
               <span className="provider-text">
                 <span className="provider-name">
@@ -144,6 +174,78 @@ export function ProviderSettings({
         )}
       </li>
     </ul>
+  );
+}
+
+/**
+ * A hosted provider that isn't set up yet (OpenRouter, Groq, ...): add its API
+ * key and it is saved as a custom endpoint at the provider's URL, the same way
+ * first-run setup does. The key is checked with the provider before it's kept.
+ */
+function PresetRow({ preset, settings, open, disabled, onToggle, onConnected }: {
+  preset: ProviderPreset;
+  settings: SettingsView;
+  open: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  onConnected: (settings: SettingsView) => void;
+}) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function connect(event: FormEvent) {
+    event.preventDefault();
+    if (!key.trim()) { setError(`Enter your ${preset.label} API key.`); return; }
+    setBusy(true);
+    setError(null);
+    const id = crypto.randomUUID();
+    const endpoint = { id, name: preset.label, baseUrl: preset.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+    try {
+      const added = await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify({ customEndpoints: [...(settings.customEndpoints ?? []), endpoint] }) });
+      try {
+        const saved = await request<SettingsResponse>(`/providers/${customKeyName(id)}/credentials`, { method: "POST", body: JSON.stringify({ key: key.trim() }) });
+        setKey("");
+        onConnected(saved.settings);
+      } catch (failure) {
+        // The provider refused the key: don't leave an endpoint without one behind.
+        const removed = await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify({ customEndpoints: (added.settings.customEndpoints ?? []).filter((item) => item.id !== id) }) }).catch(() => undefined);
+        if (removed) onConnected(removed.settings);
+        throw failure;
+      }
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <li className="provider-row" data-ready="false" data-open={open ? "true" : "false"}>
+      <button type="button" className="provider-row-head" aria-expanded={open} onClick={onToggle}>
+        <span className="provider-tile">
+          <BrandMark brand={preset.brand} size={16} aria-hidden="true" />
+        </span>
+        <span className="provider-text">
+          <span className="provider-name">{preset.label}</span>
+        </span>
+        <span className="provider-row-status">Not configured</span>
+        <ChevronDown size={15} className="provider-row-chevron" />
+      </button>
+      {open && (
+        <form className="provider-row-body" onSubmit={(event) => void connect(event)}>
+          <p className="provider-status">Add your {preset.label} API key to use its models. It is checked with {preset.label} before it is saved.</p>
+          <label className="provider-field">
+            <span className="provider-field-label">API key</span>
+            <Input type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} maxLength={8192} placeholder={`${preset.label} API key`} disabled={busy || disabled} />
+          </label>
+          <ErrorBanner message={error} />
+          <div className="provider-row-actions">
+            <Button type="submit" className="button primary" disabled={busy || disabled || !key.trim()}>
+              {busy ? "Connecting…" : "Connect"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </li>
   );
 }
 
