@@ -6,6 +6,9 @@ import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
+/** The provider refused the API key (HTTP 401, or 403 for custom endpoints). The message never echoes the response. */
+export class KeyRejectedError extends Error {}
+
 export interface ModelListOptions {
   /** API keys for the two API providers (effective credentials, never logged). */
   key?: string;
@@ -36,7 +39,7 @@ export async function listProviderModels(provider: ProviderRef, options: ModelLi
 async function openAIModels(key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
   if (!key) throw new Error("Connect an OpenAI API key to list its models.");
   const response = await request("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal });
-  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 ? "OpenAI rejected the API key. Check it and try again." : `OpenAI could not list models (HTTP ${response.status}).`); }
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("OpenAI rejected the API key. Check it and try again.") : new Error(`OpenAI could not list models (HTTP ${response.status}).`)); }
   const body = z.object({ data: z.array(z.object({ id: z.string(), created: z.number().optional() }).passthrough()) }).parse(await response.json());
   const chat = /^(gpt-|o\d|chatgpt-)/;
   const excluded = /(audio|realtime|tts|transcribe|image|embedding|search|moderation|instruct|dall-e|whisper|computer-use)/;
@@ -49,7 +52,7 @@ async function openAIModels(key: string | undefined, request: NonNullable<ModelL
 async function anthropicModels(key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
   if (!key) throw new Error("Connect an Anthropic API key to list its models.");
   const response = await request("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" }, redirect: "error", signal });
-  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 ? "Anthropic rejected the API key. Check it and try again." : `Anthropic could not list models (HTTP ${response.status}).`); }
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Anthropic rejected the API key. Check it and try again.") : new Error(`Anthropic could not list models (HTTP ${response.status}).`)); }
   const body = z.object({ data: z.array(z.object({ id: z.string(), display_name: z.string().optional() }).passthrough()) }).parse(await response.json());
   return body.data.map(model => ({ id: model.id, label: model.display_name || model.id }));
 }
@@ -89,17 +92,48 @@ export async function morphCatalog(request: NonNullable<ModelListOptions["reques
   });
 }
 
-/** Morph models that take tools (scans and pentests need them), limited to what the key can use. */
+/** Morph models that are not chat models: code apply, compaction, search and speech. */
+const MORPH_NON_CHAT = /^morph-v\d|compactor|warp-grep|transcribe|embed|rerank/;
+
+/**
+ * Morph models from the key's own GET /v1/models, in Morph's order. That list
+ * includes models the public catalog leaves out (abliterated and faster
+ * variants, aliases), so it is the source of truth. The catalog only adds
+ * display names and drops models it says take no tools (scans and pentests
+ * need them). A model the catalog does not know is named after its catalog
+ * base ("morph-ergo-abliterated" → "Amazon Ergo Abliterated"). If the catalog
+ * cannot be read, the key's list is used as is.
+ */
 async function morphModels(key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
   if (!key) throw new Error("Connect a Morph API key to list its models.");
-  const [catalog, available] = await Promise.all([
-    morphCatalog(request, signal),
+  const [available, catalog] = await Promise.all([
     request(`${MORPH_BASE_URL}/models`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal }).then(async response => {
-      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 ? "Morph rejected the API key. Check it and try again." : `Morph could not list models (HTTP ${response.status}).`); }
-      return new Set(z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).parse(await response.json()).data.map(model => model.id));
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Morph rejected the API key. Check it and try again.") : new Error(`Morph could not list models (HTTP ${response.status}).`)); }
+      return z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).parse(await response.json()).data.map(model => model.id);
     }),
+    morphCatalog(request, signal).catch(() => [] as MorphModelInfo[]),
   ]);
-  return catalog.filter(model => model.tools && available.has(model.id)).map(model => ({ id: model.id, label: model.label }));
+  const known = new Map(catalog.map(model => [model.id, model]));
+  const titleCase = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+  /** The longest catalog model this ID extends, and the suffix words after it. */
+  function base(id: string): { model: MorphModelInfo; suffix: string } | undefined {
+    const parts = id.split("-");
+    for (let end = parts.length - 1; end > 0; end--) {
+      const model = known.get(parts.slice(0, end).join("-"));
+      if (model) return { model, suffix: parts.slice(end).map(titleCase).join(" ") };
+    }
+    return undefined;
+  }
+  const seen = new Set<string>();
+  return available.flatMap(id => {
+    if (seen.has(id) || MORPH_NON_CHAT.test(id)) return [];
+    seen.add(id);
+    const entry = known.get(id);
+    if (entry) return entry.tools ? [{ id, label: entry.label }] : [];
+    const parent = base(id);
+    if (parent && !parent.model.tools) return [];
+    return [{ id, label: parent ? `${parent.model.label} ${parent.suffix}` : id }];
+  });
 }
 
 /** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */
@@ -109,7 +143,7 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   const send = endpointRequest(endpoint, request);
   const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
-  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(response.status === 401 || response.status === 403 ? `${endpoint.name} rejected the API key.` : `${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`); }
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 || response.status === 403 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
   const body = z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).safeParse(await response.json().catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
   return body.data.data.map(model => ({ id: model.id, label: model.id })).sort((a, b) => a.id.localeCompare(b.id));

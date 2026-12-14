@@ -21,6 +21,39 @@ test("OpenAI lists chat models newest first and leaves out non-chat models", asy
   expect(models.map(model => model.id)).toEqual(["gpt-new", "o4-mini", "gpt-old"]);
 });
 
+test("Morph lists the key's own models, named from the catalog, including ones the catalog leaves out", async () => {
+  const text = (tools: boolean) => [{ type: "text", supported_parameters: tools ? { tools: {} } : { temperature: {} } }];
+  const seen: string[] = [];
+  const models = await listProviderModels("morph", { key: "mk-test", request: async (url, init) => {
+    seen.push(url);
+    if (url === "https://morphllm.com/api/models/json") return Response.json({ data: [
+      { id: "morph-ergo", name: "Morph: Amazon Ergo", output_modalities: text(true) },
+      { id: "morph-kimik3", name: "Morph: Kimi K3", output_modalities: text(true) },
+      { id: "morph-v3-fast", name: "Morph: v3 Fast Apply", output_modalities: text(false) },
+      { id: "morph-speech", name: "Morph: Speech", output_modalities: text(false) },
+    ] });
+    expect(url).toBe("https://api.morphllm.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer mk-test");
+    return Response.json({ data: [
+      { id: "morph-v3-fast" }, { id: "morph-ergo" }, { id: "morph-ergo-abliterated" }, { id: "morph-compactor" },
+      { id: "morph-kimik3-fast" }, { id: "morph-speech-live" }, { id: "kimi-latest" }, { id: "morph-ergo" },
+    ] });
+  } });
+  expect(seen).toContain("https://api.morphllm.com/v1/models");
+  expect(models).toEqual([
+    { id: "morph-ergo", label: "Amazon Ergo" },
+    { id: "morph-ergo-abliterated", label: "Amazon Ergo Abliterated" },
+    { id: "morph-kimik3-fast", label: "Kimi K3 Fast" },
+    { id: "kimi-latest", label: "kimi-latest" },
+  ]);
+});
+
+test("Morph still lists the key's models when the public catalog is unavailable", async () => {
+  const models = await listProviderModels("morph", { key: "mk-test", request: async (url) =>
+    url.startsWith("https://morphllm.com") ? new Response("down", { status: 503 }) : Response.json({ data: [{ id: "morph-ergo-abliterated" }, { id: "morph-v3-large" }] }) });
+  expect(models).toEqual([{ id: "morph-ergo-abliterated", label: "morph-ergo-abliterated" }]);
+});
+
 test("Anthropic lists models in its own order with display names; errors never echo the body", async () => {
   const models = await listProviderModels("anthropic", { key: "key", request: async () => Response.json({ data: [{ id: "claude-new", display_name: "Claude New" }, { id: "claude-old" }] }) });
   expect(models).toEqual([{ id: "claude-new", label: "Claude New" }, { id: "claude-old", label: "claude-old" }]);

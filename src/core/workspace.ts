@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
-import { listProviderModels, morphCatalog } from "../providers/models";
+import { KeyRejectedError, listProviderModels, morphCatalog } from "../providers/models";
 import { MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl } from "../harnesses/code-scanning/scanner";
@@ -19,6 +19,8 @@ import { atomicJson, dataHome, isMissing, privateDirectory, processLock, readReg
 export interface WorkspaceOptions {
   home?: string;
   clientFactory?: (settings: Settings, credentials: ApiCredentials) => AgentClient;
+  /** Lists a provider's models; tests pass a fake so they never reach a provider. */
+  listModels?: typeof listProviderModels;
   /** Overrides for the pentest harness (tests use a fake harness). */
   pentests?: Partial<Omit<PentestsOptions, "home">>;
 }
@@ -30,6 +32,7 @@ export class LocalWorkspace {
   private active = new Map<string, ActiveScan>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
+  private readonly modelLister: typeof listProviderModels;
   private operations: Promise<unknown> = Promise.resolve();
   private closing = false;
 
@@ -43,6 +46,7 @@ export class LocalWorkspace {
     this.home = dataHome(options.home);
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
+    this.modelLister = options.listModels ?? listProviderModels;
     this.chats = new LocalChats({
       home: this.home,
       client: provider => this.chatClient(provider),
@@ -93,7 +97,7 @@ export class LocalWorkspace {
     const credentials = effectiveCredentials(await readCredentials(this.home));
     const key = this.keyForRef(provider, credentials);
     const endpoint = this.endpointForRef(provider, settings ?? await this.getConfiguration());
-    const pending = listProviderModels(provider, {key, endpoint});
+    const pending = this.modelLister(provider, {key, endpoint});
     this.modelCache.set(provider, {expires: Date.now() + 5 * 60_000, pending});
     pending.catch(() => { if (this.modelCache.get(provider)?.pending === pending) this.modelCache.delete(provider); });
     return pending;
@@ -192,6 +196,17 @@ export class LocalWorkspace {
     const effective = effectiveCredentials(credentials);
     const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
     return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
+  }
+  /**
+   * Checks a key before it is saved by listing the provider's models with it.
+   * Only a key the provider refuses fails (KeyRejectedError); a provider that
+   * cannot be reached or cannot list models is not proof the key is bad.
+   */
+  async verifyCredential(provider: CredentialProvider, key: string): Promise<void> {
+    const endpoint = this.endpointForRef(provider as ProviderRef, await this.getConfiguration());
+    if (isCustomRef(provider) && (!endpoint || endpoint.auth === "none")) return;
+    try { await this.modelLister(provider as ProviderRef, {key, endpoint}); }
+    catch (failure) { if (failure instanceof KeyRejectedError) throw failure; }
   }
   async configureCredential(provider: CredentialProvider, key: string): Promise<SettingsView> {
     await saveCredential(this.home, provider, key);

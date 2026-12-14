@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { LocalWorkspace } from "../core/workspace";
 import type { LocalPentests } from "../harnesses/pentest/pentests";
 import type { CredentialProvider } from "../core/credentials";
+import { KeyRejectedError } from "../providers/models";
 import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementPatch } from "../shared/pentest";
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
@@ -22,7 +23,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "stopChat" | "deleteChat"
-> & { pentests?: DashboardPentests };
+> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"] };
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
@@ -317,6 +318,9 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           }
           const parsed = credentialSchema.safeParse(input);
           if (!parsed.success) throw new HttpError(400, "Provide a nonempty API key of at most 8192 characters, without whitespace or control characters.");
+          // A key the provider refuses is not saved. The message is OpenHack's own, never the provider's response.
+          try { await workspace.verifyCredential?.(provider, parsed.data.key); }
+          catch (failure) { throw new HttpError(400, failure instanceof KeyRejectedError ? failure.message : "Could not check the API key. Try again."); }
           try { return json({ settings: await workspace.configureCredential(provider, parsed.data.key) }); }
           catch { throw new HttpError(500, "Could not finish saving the API key. Check the OpenHack data directory and retry."); }
         }
