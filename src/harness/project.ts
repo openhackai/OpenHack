@@ -8,6 +8,12 @@ const excludedDirs = new Set([".git", ".openhack", ".codex", ".claude", ".ssh", 
 const extensions = new Set(".ts .tsx .js .jsx .mjs .cjs .py .go .rs .rb .php .java .kt .kts .cs .c .h .cpp .hpp .swift .scala .ex .exs .erl .sh .bash .zsh .sql .prisma .graphql .gql .vue .svelte .html .json .yaml .yml .toml .xml .tf .md .conf .config .ini .gradle .r .dart .lua .pl".split(" "));
 const secretName = /^(\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials(?:\..*)?|id_(rsa|ed25519|ecdsa)(?:\..*)?)$/i;
 const secretExt = /\.(pem|key|p12|pfx|keystore)$/i;
+// Paths are interpolated into agent prompts (SOURCE headers, review keys, navigation
+// lists) where source lines are framed with line-number prefixes. A line break in a
+// name would add unprefixed coordinator text; bidi and other invisible format
+// characters would make a path display as something else. Git permits all of these.
+const unsafeNameCharacter = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
+const escapeUnsafe = (path: string) => path.replace(unsafeNameCharacter, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const lockName = /^(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|uv\.lock|poetry\.lock|cargo\.lock)$/i;
 type Rule = { dir: string; matcher: Ignore };
 export interface Project {
@@ -71,6 +77,11 @@ export async function inventory(path: string, signal?: AbortSignal): Promise<Pro
       }
       if (entry.isSymbolicLink() || excludedDirs.has(entry.name) || secretName.test(entry.name) || secretExt.test(entry.name) || lockName.test(entry.name) || /\.min\.[cm]?js$/i.test(entry.name) || ignored) {
         project.skipped++; continue;
+      }
+      if (escapeUnsafe(entry.name) !== entry.name) {
+        // Report it (escaped) so the scan shows incomplete coverage instead of silently hiding the entry.
+        project.skipped++; project.limited = true; project.omissions.push({path: escapeUnsafe(name), reason: "Unsafe file name"});
+        continue;
       }
       if (entry.isDirectory()) { await walk(full, rules, depth + 1); continue; }
       if (!entry.isFile() || (!extensions.has(extname(entry.name).toLowerCase()) && !["Dockerfile", "Makefile", "Gemfile", "Procfile"].includes(basename(full)))) { project.skipped++; continue; }
