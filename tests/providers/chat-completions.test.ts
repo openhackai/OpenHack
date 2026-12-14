@@ -36,6 +36,30 @@ test("tool calls run and the final JSON is parsed, with usage reported", async (
   expect(bodies[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
 });
 
+const toolCall = (id: string) => reply({ content: null, tool_calls: [{ id, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: "a.ts", start: 1 }) } }] });
+
+test("an answer on the final no-tools step is a completed review, not a tool-limit stop", async () => {
+  const bodies: any[] = [];
+  // steps: 3 → three tool rounds, then the final step with tools off.
+  const replies = [toolCall("c1"), toolCall("c2"), toolCall("c3"), reply({ content: "{\"verdict\": \"validated\"}" })];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async (_url, init) => { bodies.push(JSON.parse(String(init.body))); return replies.shift()!; });
+  const run = agent();
+  const reasons: string[] = [];
+  expect(await client.run({ ...run.options, onFinish: (reason: string) => reasons.push(reason) })).toEqual({ verdict: "validated" });
+  expect(bodies.at(-1).tool_choice).toBe("none");
+  expect(reasons).toEqual(["completed"]);
+});
+
+test("asking for tools on the final step is a tool-limit stop", async () => {
+  const replies = [toolCall("c1"), toolCall("c2"), toolCall("c3"), toolCall("c4")];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async () => replies.shift()!);
+  const run = agent();
+  const reasons: string[] = [];
+  await expect(client.run({ ...run.options, onFinish: (reason: string) => reasons.push(reason) })).rejects.toThrow("tool budget");
+  expect(reasons).toEqual(["tool_limit"]);
+  expect(run.tools).toHaveLength(3);
+});
+
 test("an endpoint without structured output gets the schema in the prompt instead", async () => {
   const bodies: any[] = [];
   const replies = [new Response("{}", { status: 400 }), reply({ content: "{\"verdict\": \"fixed\"}" })];

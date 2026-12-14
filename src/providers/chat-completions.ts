@@ -165,7 +165,10 @@ export class ChatCompletionsClient implements AgentClient {
       if (message.refusal) throw new Error("The model declined this pass; no complete scan was produced.");
       try {
         const result = options.schema.parse(jsonFromText(message.content ?? ""));
-        options.onFinish?.(finishing ? "tool_limit" : "completed");
+        // A valid answer is a finished review, even on the final no-tools step
+        // (as in the OpenAI Responses client). Only asking for more tools then is
+        // a tool-limit stop (above).
+        options.onFinish?.("completed");
         return result;
       } catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
     }
