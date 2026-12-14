@@ -51,9 +51,130 @@
   line-height: 20px;
   color: var(--fg-3);
 }
-.home-empty {
-  display: flex;
+/* First-run welcome: the mark assembles, then the copy rises in. */
+.home-welcome-page {
   justify-content: center;
+  padding-top: 48px;
+}
+.home-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 520px;
+  margin: auto;
+  text-align: center;
+}
+.welcome-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 148px;
+  margin-bottom: 28px;
+  color: var(--fg);
+}
+/* A soft halo that breathes once the mark is built. */
+.welcome-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--fg) 14%, transparent), transparent 68%);
+  opacity: 0;
+  animation: welcome-halo 1.2s ease-out 0.8s forwards, welcome-breathe 4.8s ease-in-out 2s infinite;
+}
+.welcome-mark svg {
+  position: relative;
+  overflow: visible;
+}
+.welcome-mark rect {
+  transform-box: fill-box;
+}
+.welcome-stem {
+  transform-origin: top;
+  transform: scaleY(0);
+  animation: welcome-stem 420ms cubic-bezier(0.3, 0.7, 0.2, 1) 120ms forwards;
+}
+.welcome-bar {
+  transform-origin: center;
+  transform: scaleX(0);
+  animation: welcome-bar 440ms cubic-bezier(0.2, 0.9, 0.25, 1.15) forwards;
+}
+.welcome-bar-1 {
+  animation-delay: 460ms;
+}
+.welcome-bar-2 {
+  animation-delay: 580ms;
+}
+.welcome-bar-3 {
+  animation-delay: 700ms;
+}
+.home-welcome h1 {
+  margin: 0 0 12px;
+  font-size: 34px;
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+}
+.home-welcome p {
+  margin: 0 0 32px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--fg-3);
+}
+.welcome-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 18px;
+}
+.welcome-rise {
+  opacity: 0;
+  transform: translateY(10px);
+  animation: welcome-rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+@keyframes welcome-stem {
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes welcome-bar {
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes welcome-rise {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes welcome-halo {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes welcome-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.7;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-mark::before,
+  .welcome-stem,
+  .welcome-bar,
+  .welcome-rise {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
 }
 .home-suggestions {
   display: flex;

@@ -1,6 +1,7 @@
 import { useId, type SVGProps } from "react";
 import { isCustomRef, type ProviderRef } from "../../../src/shared/providers";
 import { Plug } from "./nucleo-icons";
+import { brandMarks } from "./provider-brand-marks";
 
 /**
  * Official provider marks. Claude and Codex match company/app
@@ -94,4 +95,17 @@ export function ProviderIcon({
         />
       );
   }
+}
+
+/** A brand mark for an OpenAI-compatible provider preset (see provider-brand-marks.ts). */
+export function BrandMark({ brand, size = 16, ...props }: Props & { brand: string }) {
+  const mark = brandMarks[brand];
+  if (!mark) return <Plug size={size} aria-hidden="true" />;
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" role="img" aria-label={mark.title} {...props} style={{ flexShrink: 0, ...props.style }}>
+      {mark.paths.map((path, index) => (
+        <path key={index} d={path.d} fill={path.fill} clipRule="evenodd" />
+      ))}
+    </svg>
+  );
 }

@@ -1,5 +1,5 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Report, SettingsResponse } from "../../../src/shared/contracts";
 import type { Chat, ChatResponse, ChatSummary, ChatsResponse } from "../../../src/shared/chat";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
@@ -181,6 +181,8 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
     );
   }
 
+  if (!loading && !scans.length) return <Welcome history={history} />;
+
   return (
     <section className="page home-page">
       <div className="home-brand" aria-label="OpenHack">
@@ -189,16 +191,13 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
       </div>
       <div className="home-history">{history}</div>
       <div className="home-center">
-        <div className="home-heading">
-          <h1>What should we secure today?</h1>
-          <p>
-            {loading || scans.length
-              ? "Ask about scans and findings across your local projects."
-              : "Run your first scan, then ask OpenHack about what it found."}
-          </p>
-        </div>
-        {loading ? null : scans.length ? (
+        {/* Nothing until scans load: a first run shows the welcome instead. */}
+        {loading ? null : (
           <>
+            <div className="home-heading">
+              <h1>What should we secure today?</h1>
+              <p>Ask about scans and findings across your local projects.</p>
+            </div>
             {composer("home")}
             {error && <p className="home-error" role="alert">{error}</p>}
             {settings && !ready.length && (
@@ -214,11 +213,40 @@ export function HomePage({ scans, chatId, loading }: { scans: Report[]; chatId?:
               ))}
             </div>
           </>
-        ) : (
-          <div className="home-empty">
-            <a className="button primary" href={routeHash("dashboard")}>Run your first scan</a>
-          </div>
         )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * First run, before any scan: a welcome with the OpenHack mark assembling
+ * itself, leading into provider, model and project setup on the dashboard.
+ */
+function Welcome({ history }: { history: ReactNode }) {
+  const start = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { start.current?.focus({ preventScroll: true }); }, []);
+  return (
+    <section className="page home-page home-welcome-page">
+      <div className="home-history">{history}</div>
+      <div className="home-welcome">
+        <div className="welcome-mark" aria-hidden="true">
+          <svg viewBox="-14 -6.5 193 193" width={88} height={88} fill="currentColor">
+            <rect className="welcome-stem" x="73.75" y="1" width="17.75" height="89.25" />
+            <rect className="welcome-bar welcome-bar-1" x="1" y="90.25" width="163.25" height="17.75" />
+            <rect className="welcome-bar welcome-bar-2" x="23.5" y="125.75" width="118.25" height="17.75" />
+            <rect className="welcome-bar welcome-bar-3" x="46" y="161.5" width="73.25" height="17.75" />
+          </svg>
+        </div>
+        <h1 className="welcome-rise" style={{ animationDelay: "900ms" }}>Welcome to OpenHack</h1>
+        <p className="welcome-rise" style={{ animationDelay: "1020ms" }}>
+          Scan your code and pentest your running apps for security issues, right on this machine.
+          Connect an AI provider and run your first scan in minutes.
+        </p>
+        <a ref={start} className="button primary welcome-start welcome-rise" style={{ animationDelay: "1140ms" }} href={routeHash("dashboard")}>
+          Get started
+          <ChevronRight size={12} />
+        </a>
       </div>
     </section>
   );

@@ -151,6 +151,11 @@ export function ProviderCredentials({
                     id="provider-api-key"
                     ref={input}
                     type="password"
+                    // An API key, not a login: keep password managers from offering to fill or save it.
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-bwignore
+                    data-form-type="other"
                     value={key}
                     onChange={(event) => setKey(event.target.value)}
                     autoComplete="new-password"
