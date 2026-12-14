@@ -6,7 +6,10 @@ import { readSnapshotBytes } from "./source-reader";
 
 const excludedDirs = new Set([".git", ".openhack", ".codex", ".claude", ".ssh", ".aws", ".azure", ".gnupg", "node_modules", "vendor", ".next", "dist", "build", "out", "coverage", ".venv", "venv", "__pycache__", ".cache", ".terraform"]);
 const extensions = new Set(".ts .tsx .js .jsx .mjs .cjs .py .go .rs .rb .php .java .kt .kts .cs .c .h .cpp .hpp .swift .scala .ex .exs .erl .sh .bash .zsh .sql .prisma .graphql .gql .vue .svelte .html .json .yaml .yml .toml .xml .tf .md .conf .config .ini .gradle .r .dart .lua .pl".split(" "));
-const secretName = /^(\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials(?:\..*)?|id_(rsa|ed25519|ecdsa)(?:\..*)?)$/i;
+const secretName = /^(\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.yarnrc\.yml|secrets\.toml|application_default_credentials\.json|credentials(?:\..*)?|id_(rsa|ed25519|ecdsa)(?:\..*)?)$/i;
+// Credential stores recognized by location: their file names (config.json, hosts.yml,
+// settings.xml) are too generic to exclude everywhere, but these paths hold tokens.
+const secretPath = /(?:^|\/)(?:\.docker\/config\.json|\.kube\/config(?:\.[^/]*)?|\.m2\/settings(?:-security)?\.xml|\.config\/(?:gh|hub)\/hosts\.yml|\.config\/gcloud(?:\/.*)?)$/i;
 const secretExt = /\.(pem|key|p12|pfx|keystore)$/i;
 const lockName = /^(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|uv\.lock|poetry\.lock|cargo\.lock)$/i;
 type Rule = { dir: string; matcher: Ignore };
@@ -69,7 +72,7 @@ export async function inventory(path: string, signal?: AbortSignal): Promise<Pro
         if (match.ignored) ignored = true;
         else if (match.unignored) ignored = false;
       }
-      if (entry.isSymbolicLink() || excludedDirs.has(entry.name) || secretName.test(entry.name) || secretExt.test(entry.name) || lockName.test(entry.name) || /\.min\.[cm]?js$/i.test(entry.name) || ignored) {
+      if (entry.isSymbolicLink() || excludedDirs.has(entry.name) || secretName.test(entry.name) || secretExt.test(entry.name) || secretPath.test(name) || lockName.test(entry.name) || /\.min\.[cm]?js$/i.test(entry.name) || ignored) {
         project.skipped++; continue;
       }
       if (entry.isDirectory()) { await walk(full, rules, depth + 1); continue; }
