@@ -267,13 +267,19 @@ function LimitRow({ title, desc, value, min, max, step = 1, digits = 0, suffix, 
  */
 function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (next: SettingsView) => void; onSave: (patch: Record<string, unknown>) => Promise<void> }) {
   const pentest = { ...PENTEST_FALLBACK, ...settings.pentestDefaults };
+  // Saves fire after a delay from rows rendered earlier: always build on the latest settings,
+  // so changing two limits quickly never saves an old value of the other.
+  const latest = useRef(settings);
+  latest.current = settings;
   const scan = (patch: Partial<Pick<SettingsView, "workers" | "maxScanUsd">>) => {
-    onChange({ ...settings, ...patch });
+    latest.current = { ...latest.current, ...patch };
+    onChange(latest.current);
     void onSave(patch);
   };
   const setPentest = (patch: PentestDefaults) => {
-    const pentestDefaults = { ...settings.pentestDefaults, ...patch };
-    onChange({ ...settings, pentestDefaults });
+    const pentestDefaults = { ...latest.current.pentestDefaults, ...patch };
+    latest.current = { ...latest.current, pentestDefaults };
+    onChange(latest.current);
     void onSave({ pentestDefaults });
   };
   return (

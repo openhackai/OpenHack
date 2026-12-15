@@ -27,7 +27,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare" | "runActivity" | "reportMarkdown"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings"
 >;
 
 /** Pentest forms show the first validation message, which names the field to fix. */
@@ -274,11 +274,12 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             if (method !== "PATCH") throw new HttpError(405, "Method not allowed.");
             return json({ finding: await pentests.updateFinding(key, pentestInput(pentestTriagePatchSchema, await body(request))) });
           }
-          const runFileMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs\/([a-f0-9-]{36})\/(activity|report)$/);
+          const runFileMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs\/([a-f0-9-]{36})\/(activity|report|findings)$/);
           if (runFileMatch) {
             const [, id = "", runId = "", what] = runFileMatch;
             if (method !== "GET") throw new HttpError(405, "Method not allowed.");
             if (what === "activity") return json({ activity: await pentests.runActivity(id, runId) });
+            if (what === "findings") return json({ findings: await pentests.runFindings(id, runId) });
             return new Response(await pentests.reportMarkdown(id, runId), {
               headers: {
                 "Content-Type": "text/markdown; charset=utf-8",
