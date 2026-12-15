@@ -292,7 +292,7 @@ export function DashboardPage({
                               {duration(scan.startedAt, scan.finishedAt)}
                             </small>
                           </span>
-                          <Status value={scan.state} />
+                          <Status value={scan.paused ? "paused" : scan.state} />
                           <span className="dash-item-count">
                             {pending
                               ? "Pending"

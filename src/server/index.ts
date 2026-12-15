@@ -27,7 +27,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings" | "resumeRun"
 >;
 
 /** Pentest forms show the first validation message, which names the field to fix. */
@@ -288,7 +288,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
               },
             });
           }
-          const runMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs(?:\/([a-f0-9-]{36})(?:\/(cancel))?)?$/);
+          const runMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs(?:\/([a-f0-9-]{36})(?:\/(cancel|resume))?)?$/);
           if (runMatch) {
             const id = runMatch[1]!, runId = runMatch[2], action = runMatch[3];
             if (!runId && method === "GET") return json({ runs: await pentests.runs(id) });
@@ -297,6 +297,10 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
               return json({ run: await pentests.startRun(id) }, 202);
             }
             if (runId && !action && method === "GET") return json({ run: await pentests.getRun(id, runId) });
+            if (runId && action === "resume" && method === "POST") {
+              if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Resuming a pentest expects an empty JSON object.");
+              return json({ run: await pentests.resumeRun(id, runId) }, 202);
+            }
             if (runId && action === "cancel" && method === "POST") {
               if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Stopping a pentest expects an empty JSON object.");
               return json({ run: await pentests.cancelRun(id, runId) });

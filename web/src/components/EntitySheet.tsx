@@ -218,7 +218,7 @@ function PentestView({ pentestId, findings, onOpen }: { pentestId: string; findi
         <h3>Runs <span className="muted">{runs.length}</span></h3>
         {runs.length === 0 ? <p className="muted">No runs yet.</p> : runs.map((run) => (
           <button key={run.id} type="button" className="sheet-row" onClick={() => onOpen({ kind: "run", pentestId: pentest.id, runId: run.id })}>
-            <RunStatus state={run.state} />
+            <RunStatus state={run.state} paused={run.paused} />
             <span className="sheet-row-title">{dateTime(run.startedAt)}</span>
             <span className="sheet-row-meta">{run.findings} finding{run.findings === 1 ? "" : "s"} · {runDuration(run.startedAt, run.finishedAt)}</span>
           </button>
@@ -239,7 +239,7 @@ function RunView({ pentestId, runId, findings, onOpen }: { pentestId: string; ru
     <div className="sheet-view">
       <div className="sheet-view-head"><h2 className="sheet-view-title">Run of {dateTime(run.startedAt)}</h2></div>
       <Facts items={[
-        ["Status", <RunStatus key="s" state={run.state} />],
+        ["Status", <RunStatus key="s" state={run.state} paused={run.paused} />],
         ["Phase", run.phase],
         ["Model", `${run.provider ? `${run.provider} · ` : ""}${run.model}`],
         ["Duration", runDuration(run.startedAt, run.finishedAt)],

@@ -45,6 +45,7 @@ export function Status({ value }: { value: string }) {
         complete: "Completed",
         running: "Scanning",
         partial: "Partial",
+        paused: "Paused",
         open: "Open",
         cancelled: "Cancelled",
         failed: "Failed",

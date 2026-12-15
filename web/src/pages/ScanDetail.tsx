@@ -316,7 +316,9 @@ function Overview({ scan }: { scan: Report }) {
   return (
     <div className="detail-scroll scan-body">
       {scan.error &&
-        (scan.state === "cancelled" ? (
+        (scan.paused ? (
+          <p className="scan-note" role="status">{scan.error}</p>
+        ) : scan.state === "cancelled" ? (
           <p className="scan-note" role="status">
             {scan.error} Resume to finish validating and judging.
           </p>
@@ -331,7 +333,7 @@ function Overview({ scan }: { scan: Report }) {
             </Tooltip>
           </Fact>
           <Fact label="Status">
-            <Status value={scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state} />
           </Fact>
           <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
           <Fact label="Duration">
@@ -413,7 +415,7 @@ export function ScanDetail({
             </h1>
           </Tooltip>
           <span className="scan-bar-meta">
-            <Status value={scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state} />
             <span className="fact-provider">
               <ProviderIcon provider={provider} size={12} />
               <code>{scan.model}</code>
@@ -509,6 +511,19 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
+      {scan.paused && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            Paused at this scan's ${scan.paused.limitUsd} spend limit. Resume continues from where it stopped, with a fresh ${scan.paused.limitUsd}; nothing is
+            lost or repeated.
+          </span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
       {view === "findings" && scan.state === "running" && listed.length > 0 && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />

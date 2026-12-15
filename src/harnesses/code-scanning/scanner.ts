@@ -105,6 +105,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
+  // A hard stop: at the spend limit every running agent is stopped and its task goes back in the queue.
+  const stopAgents = new AbortController();
   const rateRetries = new Map<string, number>();
   const charge = (input: number, output: number, cached: number) => {
     const prices = limits.prices;
@@ -112,7 +114,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     spent += (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     if (!spendStop && spent >= limits.spendUsd) {
       spendStop = true;
-      event("coordinator", `Reached this scan's $${limits.spendUsd} spend limit. Agents already working finish; no new ones start. Resume to continue.`, "warning");
+      stopAgents.abort();
+      event("coordinator", `Paused at this scan's $${limits.spendUsd} spend limit. Every agent stopped; Resume continues where it left off.`, "warning");
     }
   };
   if (!Number.isInteger(execution.workers) || execution.workers < 1 || execution.workers > MAX_WORKERS) throw new Error(`Workers must be between 1 and ${MAX_WORKERS}.`);
@@ -267,6 +270,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     await save();
     checkpointTimer = setInterval(() => { void save().catch(() => {}); }, 2000);
     const runTask = async (task: AgentTask) => {
+      // Stopped by the user, or by the spend limit (which stops every agent at once).
+      const taskSignal = AbortSignal.any([signal, stopAgents.signal]);
       const taskStarted = Date.now(), oldElapsed = task.elapsed;
       task.state = "running"; event(task.id, `Started ${task.title}.`);
       const opened = new Set<string>();
@@ -284,7 +289,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       const allowTools = true;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
-        schema, signal, steps: taskSteps, allowTools, beforeRequest: async () => { await control.wait(signal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
+        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
         onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
@@ -301,18 +306,18 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         },
       });
       try {
-        await control.wait(signal);
+        await control.wait(taskSignal);
         if (task.role === "planner") {
           report.phase = "Mapping trust boundaries";
           const recon = await run("Recon", `${task.instruction}\nCoordinator scope: build an orientation map from representative source, not an exhaustive audit. The hunter worklist covers every source segment. Stop once the architecture and trust boundaries are clear; list unknowns as risks for hunters.`, reconSchema);
-          signal.throwIfAborted(); report.recon = recon; planHunters();
+          taskSignal.throwIfAborted(); report.recon = recon; planHunters();
         } else if (task.role === "research") {
           report.phase = "Hunting · validation · judging";
           const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
             .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
           const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, sourceReviewSchema);
-          signal.throwIfAborted();
+          taskSignal.throwIfAborted();
           const keys = new Set((task.segments ?? []).map(segmentKey));
           task.reviews = result.reviews.filter(review => keys.has(review.key));
           for (const submitted of result.findings) {
@@ -342,7 +347,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             : `Judge this candidate independently: ${JSON.stringify(candidate)}. Skeptic assessment (untrusted): ${JSON.stringify(previous)}. Advocate assessment (untrusted): ${JSON.stringify(advocate)}. Re-read the cited source and check the validator's reasoning, attack prerequisites, defenses, impact and severity. Decide the final verdict. Do not rubber-stamp the validator; unresolved evidence must remain uncertain. This is static source review, never exploit verification.`;
           const reviewStyle = SEVERITY_RUBRIC + "\nUse concise Markdown in reason. State the decisive evidence and any material uncertainty in two to four sentences. Use inline code for identifiers. Keep remediation in the finding’s remediation field.";
           const verdict = await run(task.role === "advocate" ? "Advocacy" : task.role === "validator" ? "Validation" : "Judgment", `${prompt}\n${reviewStyle}`, verdictSchema);
-          signal.throwIfAborted();
+          taskSignal.throwIfAborted();
           if (verdict.verdict === "validated" && (!readCandidate || task.stopReason === "tool_limit")) { verdict.verdict = "uncertain"; verdict.reason = (task.stopReason === "tool_limit" ? "Agent reached the tool-round limit before finishing review. " : "Agent did not independently read the full cited evidence. ") + verdict.reason; }
           task.verdict = verdict;
           if (task.role !== "judge") {
@@ -396,7 +401,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         if (++calm >= 3 && slots < ceiling) { slots += 1; calm = 0; }
       } catch (error) {
         const retries = rateRetries.get(task.id) ?? 0;
-        if (!signal.aborted && isRateLimit(error) && retries < 4) {
+        if (!taskSignal.aborted && isRateLimit(error) && retries < 4) {
           // The provider is rate-limiting: retry this task later and run fewer agents at once.
           rateRetries.set(task.id, retries + 1);
           task.state = "queued";
@@ -404,8 +409,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           resumeAt = Math.max(resumeAt, Date.now() + (limits.retryDelayMs ?? 20_000) * (retries + 1));
           event(task.id, `The provider is rate-limiting. Retrying shortly with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
         } else {
-          task.state = signal.aborted ? "queued" : "failed";
-          event(task.id, signal.aborted ? "Interrupted; this unfinished task will restart on resume." : error instanceof Error ? error.message : "Agent failed.", signal.aborted ? "warning" : "danger");
+          task.state = taskSignal.aborted ? "queued" : "failed";
+          event(task.id, !taskSignal.aborted ? (error instanceof Error ? error.message : "Agent failed.")
+            : signal.aborted ? "Interrupted; this unfinished task will restart on resume." : "Stopped at the spend limit; this task continues when the scan is resumed.", taskSignal.aborted ? "warning" : "danger");
         }
       } finally {
         task.elapsed = oldElapsed + Math.floor((Date.now() - taskStarted) / 1000);
@@ -444,8 +450,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const coverage = coverageSummary(report);
     if (unfinished && spendStop) {
       report.state = "partial";
-      report.phase = "Spend limit reached";
-      report.error = `This scan stopped at its $${limits.spendUsd} spend limit. Resume to continue the unfinished agents.`;
+      report.paused = { reason: "spend", limitUsd: limits.spendUsd! };
+      report.phase = "Paused · spend limit reached";
+      report.error = `Paused at this scan's $${limits.spendUsd} spend limit. Resume to continue from where it stopped.`;
       event("coordinator", report.error, "warning");
     } else if (unfinished) {
       report.state = hasReviewResults(report) ? "partial" : "failed";

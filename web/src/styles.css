@@ -976,7 +976,8 @@ kbd,
 .status-failed {
   color: var(--danger);
 }
-.status-partial {
+.status-partial,
+.status-paused {
   color: var(--amber);
 }
 .status-resolved {

@@ -49,19 +49,32 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
 
-test("a scan stops starting agents at its spend limit and can be resumed", async () => {
+test("the spend limit stops every agent at once, pauses the scan, and Resume continues it", async () => {
   const root = await project(400);
   try {
+    let calls = 0;
     const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      calls++;
       o.onUsage?.(1_000_000, 0, 0); // $10 a call at $10 per million input tokens
+      // A slow agent: still working when the limit is reached, unless it is stopped.
+      for (let i = 0; i < 20; i++) { o.signal?.throwIfAborted(); await Bun.sleep(10); }
       return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
     } };
     const report = newReport(root, "test");
-    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 1, limits: { spendUsd: 25, prices: { input: 10, cachedInput: 1, output: 30 } }, signal: AbortSignal.timeout(15000), onChange() {} });
+    const store = new Store(root, join(root, ".openhack"));
+    const started = Date.now();
+    await scan({ report, store, client, steps: 8, workers: 6, limits: { spendUsd: 25, prices: { input: 10, cachedInput: 1, output: 30 } }, signal: AbortSignal.timeout(15000), onChange() {} });
     expect(report.state).toBe("partial");
-    expect(report.phase).toBe("Spend limit reached");
-    expect(report.error).toContain("$25 spend limit");
+    expect(report.paused).toEqual({ reason: "spend", limitUsd: 25 });
+    expect(report.phase).toBe("Paused · spend limit reached");
+    expect(report.execution!.tasks.some(t => t.state === "running")).toBe(false);
     expect(report.execution!.tasks.some(t => t.state === "queued")).toBe(true);
-    expect(report.usage.requests).toBeLessThanOrEqual(4);
+    // Hard stop: the agents already working were stopped, not left to finish.
+    expect(Date.now() - started).toBeLessThan(3000);
+    const before = calls;
+    report.paused = undefined; (report as { state: string }).state = "running";
+    await scan({ report, store, client, steps: 8, workers: 6, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(calls).toBeGreaterThan(before);
   } finally { await rm(root, { recursive: true, force: true }); }
-}, 20000);
+}, 30000);

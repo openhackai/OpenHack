@@ -31,7 +31,7 @@ export interface ChatActions {
   updateSettings(patch: z.infer<typeof settingsPatchSchema>): Promise<SettingsView>;
   refreshProviders(): Promise<ProviderStatus[]>;
   listModels(provider: ProviderRef): Promise<ProviderModel[]>;
-  pentests: Pick<LocalPentests, "list" | "get" | "getRun" | "create" | "update" | "remove" | "startRun" | "cancelRun" | "setup" | "startDocker" | "installDocker" | "prepare" | "findings" | "updateFinding">;
+  pentests: Pick<LocalPentests, "list" | "get" | "getRun" | "create" | "update" | "remove" | "startRun" | "resumeRun" | "cancelRun" | "setup" | "startDocker" | "installDocker" | "prepare" | "findings" | "updateFinding">;
 }
 
 const id = z.string().trim().min(1).max(200);
@@ -88,12 +88,13 @@ const specs = [
   }) },
   { name: "delete_pentest", description: "Delete a pentest and its runs. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
   { name: "start_pentest_run", description: "Start a pentest run against a saved pentest. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
+  { name: "resume_pentest_run", description: "Continue a pentest run that was stopped or paused at a limit, as the same run (keeps its findings, re-checks unfinished ones, fresh time and spend). Shown as a Run / Cancel card.", args: z.object({ pentest_id: id, run_id: id }) },
   { name: "install_docker", description: "Download and install Docker Desktop on this Mac so pentests can run (asks for the Mac password). Only when Docker is missing. Shown as a Run / Cancel card.", args: z.object({}) },
 ] as const;
 
 export type ChatToolName = typeof specs[number]["name"];
 /** Tools that wait for the person's Run / Cancel decision. */
-export const confirmedTools = new Set<string>(["create_pentest", "update_pentest", "delete_pentest", "start_pentest_run", "install_docker"]);
+export const confirmedTools = new Set<string>(["create_pentest", "update_pentest", "delete_pentest", "start_pentest_run", "resume_pentest_run", "install_docker"]);
 const sourceToolNames = new Set(Object.keys(scanToolArgumentSchemas));
 export const isSourceTool = (name: string) => sourceToolNames.has(name);
 
@@ -426,6 +427,16 @@ export async function prepareAction(actions: ChatActions, name: string, args: Re
       payload: { id: pentest.id, revision: pentest.updatedAt },
     };
   }
+  if (name === "resume_pentest_run") {
+    const { pentest } = await actions.pentests.get(String(a.pentest_id));
+    const run = await actions.pentests.getRun(pentest.id, String(a.run_id));
+    if (run.state !== "cancelled" && !run.paused) throw new Error("Only a run that was stopped, or paused at a limit, can be resumed. Start a new run instead.");
+    return {
+      tool: name, title: `Resume the pentest run against ${pentest.targetUrl}`,
+      detail: [`Pentest: ${pentest.name}`, run.paused ? `Paused at its ${run.paused} limit.` : "Stopped by hand.", `Continues the same run with a fresh ${pentest.budget.minutes} min and $${pentest.budget.usd}.`],
+      payload: { id: pentest.id, runId: run.id, revision: pentest.updatedAt },
+    };
+  }
   throw new Error(`${name} does not need confirmation.`);
 }
 
@@ -462,6 +473,12 @@ export async function performAction(actions: ChatActions, action: { tool: string
     if (p.revision !== undefined && pentest.updatedAt !== p.revision) throw changedSinceCard(pentest.name);
     const run = await actions.pentests.startRun(String(p.id));
     return { result: "Started the pentest run.", link: pentestLink(String(p.id), "runs", run.id) };
+  }
+  if (action.tool === "resume_pentest_run") {
+    const { pentest } = await actions.pentests.get(String(p.id));
+    if (p.revision !== undefined && pentest.updatedAt !== p.revision) throw changedSinceCard(pentest.name);
+    const run = await actions.pentests.resumeRun(String(p.id), String(p.runId));
+    return { result: "Resumed the pentest run.", link: pentestLink(String(p.id), "runs", run.id) };
   }
   if (action.tool === "install_docker") {
     await actions.pentests.installDocker();

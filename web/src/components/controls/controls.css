@@ -68,9 +68,15 @@ input[type="search"]::-webkit-search-decoration {
   font-size: 12px;
 }
 .select-value {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.select-trigger > svg:first-child {
+  flex-shrink: 0;
 }
 .select-icon {
   display: inline-flex;

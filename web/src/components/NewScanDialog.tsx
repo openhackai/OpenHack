@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { BrandMark, ProviderIcon } from "./provider-icons";
+import { presetForUrl } from "../provider-presets";
 import { Folder, Play, X } from "./nucleo-icons";
 import type {
   DirectoryPickResponse,
   ScanResponse,
   SettingsResponse,
 } from "../../../src/shared/contracts";
-import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
+import { customRefId, isCustomRef, providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { ErrorBanner } from "./ui";
 import { FolderPicker } from "./FolderPicker";
@@ -18,6 +20,13 @@ import {
   Input,
   Select,
 } from "./controls";
+
+/** A provider's logo: a hosted preset's brand for its saved endpoint, else the provider's own mark. */
+function ProviderMark({ refId, endpoints }: { refId: ProviderRef; endpoints: { id: string; baseUrl: string }[] }) {
+  const endpoint = isCustomRef(refId) ? endpoints.find((item) => item.id === customRefId(refId)) : undefined;
+  const brand = endpoint ? presetForUrl(endpoint.baseUrl)?.brand : undefined;
+  return brand ? <BrandMark brand={brand} size={14} aria-hidden="true" /> : <ProviderIcon provider={refId} size={14} aria-hidden="true" />;
+}
 
 export function NewScanDialog({
   onClose,
@@ -214,7 +223,7 @@ export function NewScanDialog({
                   value={chosen ?? ""}
                   disabled={busy}
                   onValueChange={(value) => { setProvider(value as ProviderRef); setModel(""); }}
-                  options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints) }))}
+                  options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark refId={ref} endpoints={settings.customEndpoints ?? []} /> }))}
                 />
               </label>
               <label className="field">
