@@ -49,14 +49,16 @@ function decode(value?: string) {
 }
 /** "#/" is Home, "#/chat/<id>" an open Home chat; filters ride in the hash query (url-state.ts). */
 function readRoute() {
-  const [page, id, sub, extra] = hashParts().path.split("/");
-  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined, extra: undefined, notFound: false };
+  const [page, id, sub, extra, ...rest] = hashParts().path.split("/");
+  if (page === "chat") return { page: "home" as Page, id: decode(id), sub: undefined, extra: undefined, more: [] as string[], notFound: false };
   const known = !page || (PAGES as readonly string[]).includes(page);
   return {
     page: known ? ((page || "home") as Page) : "home",
     id: decode(id),
     sub: decode(sub),
     extra: decode(extra),
+    // Deeper segments, such as a run's tab and finding.
+    more: rest.map((segment) => decode(segment) ?? ""),
     // A non-empty first segment that is neither "chat" nor a known page is a 404.
     notFound: !known,
   };
@@ -185,9 +187,10 @@ export function App() {
         request<PentestFindingsResponse>("/pentests/findings", { signal }).catch(() => ({ findings: [] })),
       ]);
       if (!refreshGate.owns(signal)) return;
-      const scanSig = scanResult.scans.map((s) => `${s.id}:${s.state}:${s.startedAt}:${s.findings.length}`).join("|");
-      const findingSig = findingResult.findings.map((f) => `${f.key}:${f.status}:${f.validation}`).join("|");
-      const pentestSig = pentestResult.findings.map((f) => `${f.key}:${f.status}:${f.validation}`).join("|");
+      // The whole record: progress, phases, usage and notes change without the state changing.
+      const scanSig = JSON.stringify(scanResult.scans);
+      const findingSig = JSON.stringify(findingResult.findings);
+      const pentestSig = JSON.stringify(pentestResult.findings);
       if (scanSig !== sigs.current.scans) { sigs.current.scans = scanSig; setScans(scanResult.scans); }
       if (findingSig !== sigs.current.findings) { sigs.current.findings = findingSig; setFindings(findingResult.findings); }
       if (pentestSig !== sigs.current.pentest) { sigs.current.pentest = pentestSig; setPentestFindings(pentestResult.findings); }
@@ -385,7 +388,7 @@ export function App() {
             />
           )}
           {route.page === "pentests" && (
-            <PentestsPage id={route.id} sub={route.sub} extra={route.extra} refreshFindings={refresh} projects={pentestProjects} />
+            <PentestsPage id={route.id} sub={route.sub} extra={route.extra} more={route.more} refreshFindings={refresh} projects={pentestProjects} />
           )}
           {route.page === "projects" && (
             <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />

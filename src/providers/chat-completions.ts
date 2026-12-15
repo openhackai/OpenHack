@@ -3,6 +3,7 @@ import { agentFraming, type AgentClient, type AgentOptions } from "../harnesses/
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import type { CustomEndpoint } from "../shared/providers";
+import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
 
 export type Request = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -85,7 +86,7 @@ export class ChatCompletionsClient implements AgentClient {
           method: "POST", headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json" },
           body: JSON.stringify(body), redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
         });
-        if (response.ok) return completionSchema.parse(await response.json());
+        if (response.ok) return completionSchema.parse(await readJsonLimited(response, MAX_COMPLETION_BYTES, this.label ?? "The endpoint"));
       } catch (error: any) {
         if (signal.aborted) throw signal.reason;
         const transient = error instanceof TypeError || ["TimeoutError", "AbortError"].includes(error?.name) || ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EPIPE"].includes(error?.code);
@@ -139,9 +140,17 @@ export class ChatCompletionsClient implements AgentClient {
         tools: definitions, tool_choice: finishing ? "none" : "auto", parallel_tool_calls: false, max_tokens: 10000,
       };
       if (!this.schemaInPrompt && !options.textResult) body.response_format = { type: "json_schema", json_schema: { name: options.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "Agent", strict: true, schema } };
-      const response = await this.post(body, options.signal, options.beforeRequest, options.onEvent);
+      let response = await this.post(body, options.signal, options.beforeRequest, options.onEvent);
       options.onUsage(response.usage?.prompt_tokens ?? 0, response.usage?.completion_tokens ?? 0, response.usage?.prompt_tokens_details?.cached_tokens ?? 0);
       options.signal.throwIfAborted();
+      // Reasoning models can spend the whole output allowance thinking. Ask once more with a larger
+      // allowance before giving up on the pass.
+      if (response.choices[0]?.finish_reason === "length") {
+        options.onEvent(`${options.name} · answer was cut off; retrying with a larger output allowance`);
+        response = await this.post({ ...body, max_tokens: 32000 }, options.signal, options.beforeRequest, options.onEvent);
+        options.onUsage(response.usage?.prompt_tokens ?? 0, response.usage?.completion_tokens ?? 0, response.usage?.prompt_tokens_details?.cached_tokens ?? 0);
+        options.signal.throwIfAborted();
+      }
       const choice = response.choices[0]!;
       if (choice.finish_reason === "length") throw new Error(`${this.label} stopped before completing this pass; scan results are incomplete.`);
       const message = choice.message;

@@ -2637,3 +2637,80 @@ kbd,
   font-size: 13px;
   color: var(--fg-2);
 }
+/* Scan detail: findings shown while the scan still runs are not final. */
+.scan-running-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 32px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-2);
+}
+.scan-running-notice > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--amber, var(--fg-3));
+}
+/* Run a scan: provider and model side by side under the folder. */
+.new-scan-model {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.new-scan-model > .field {
+  flex: 1;
+  min-width: 180px;
+}
+/* Scans table: the row's "…" menu takes the place of the start time on hover (company/app Scans). */
+.date-cell-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 28px;
+}
+.row-menu-trigger {
+  position: absolute;
+  right: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  opacity: 0;
+}
+.row-link:hover .row-menu-trigger,
+.row-menu-trigger:focus-visible,
+.row-menu-trigger[data-popup-open] {
+  opacity: 1;
+}
+.row-link:hover .date-cell-text,
+.row-link:has(.row-menu-trigger[data-popup-open]) .date-cell-text,
+.row-link:has(.row-menu-trigger:focus-visible) .date-cell-text {
+  visibility: hidden;
+}
+.row-menu-trigger:hover,
+.row-menu-trigger[data-popup-open] {
+  background: var(--hover);
+  color: var(--fg);
+}
+.row-menu {
+  width: 220px;
+}
+.sidebar-menu-item[data-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (hover: none) {
+  .row-menu-trigger { opacity: 1; }
+  .date-cell-text { visibility: hidden; }
+}

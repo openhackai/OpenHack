@@ -80,9 +80,41 @@ export function initializeExecution(report: Report, options: { workers?: number;
     paused: false, elapsed: 0, cached: 0, tasks: [], events: [], planVersion: 2 };
   return report.execution;
 }
-export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl }): Promise<Report> {
+/** Ceilings the harness works under; it decides how much of them a scan needs. */
+export interface ScanLimits {
+  /** Agents at once for this provider (CLI providers run a program per agent). */
+  maxConcurrent?: number;
+  /** Stop starting agents once this run's model spend reaches it; Resume continues with a fresh allowance. */
+  spendUsd?: number;
+  /** USD per million tokens; without prices the spend limit cannot be measured. */
+  prices?: { input: number; cachedInput: number; output: number };
+  /** First wait after a rate limit, doubling with each retry of the same task (20 seconds). */
+  retryDelayMs?: number;
+}
+
+const isRateLimit = (error: unknown) => /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
+  const timer = setTimeout(resolve, ms);
+  signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+
+export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
+  const limits = options.limits ?? {};
+  // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
+  const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
+  let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
+  const rateRetries = new Map<string, number>();
+  const charge = (input: number, output: number, cached: number) => {
+    const prices = limits.prices;
+    if (!prices || !limits.spendUsd) return;
+    spent += (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
+    if (!spendStop && spent >= limits.spendUsd) {
+      spendStop = true;
+      event("coordinator", `Reached this scan's $${limits.spendUsd} spend limit. Agents already working finish; no new ones start. Resume to continue.`, "warning");
+    }
+  };
   if (!Number.isInteger(execution.workers) || execution.workers < 1 || execution.workers > MAX_WORKERS) throw new Error(`Workers must be between 1 and ${MAX_WORKERS}.`);
   const release = await store.lock(report.id);
   let checkpointTimer: ReturnType<typeof setInterval> | undefined;
@@ -255,7 +287,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         schema, signal, steps: taskSteps, allowTools, beforeRequest: async () => { await control.wait(signal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
-        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; changed(); },
+        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
           if (name === "read_file" && typeof result.source === "string") {
@@ -361,9 +393,20 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             event("coordinator", `Recovered all unfinished source objectives from ${parent.id}.`, "success");
           }
         }
+        if (++calm >= 3 && slots < ceiling) { slots += 1; calm = 0; }
       } catch (error) {
-        task.state = signal.aborted ? "queued" : "failed";
-        event(task.id, signal.aborted ? "Interrupted; this unfinished task will restart on resume." : error instanceof Error ? error.message : "Agent failed.", signal.aborted ? "warning" : "danger");
+        const retries = rateRetries.get(task.id) ?? 0;
+        if (!signal.aborted && isRateLimit(error) && retries < 4) {
+          // The provider is rate-limiting: retry this task later and run fewer agents at once.
+          rateRetries.set(task.id, retries + 1);
+          task.state = "queued";
+          slots = Math.max(1, Math.floor(slots / 2)); calm = 0;
+          resumeAt = Math.max(resumeAt, Date.now() + (limits.retryDelayMs ?? 20_000) * (retries + 1));
+          event(task.id, `The provider is rate-limiting. Retrying shortly with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
+        } else {
+          task.state = signal.aborted ? "queued" : "failed";
+          event(task.id, signal.aborted ? "Interrupted; this unfinished task will restart on resume." : error instanceof Error ? error.message : "Agent failed.", signal.aborted ? "warning" : "danger");
+        }
       } finally {
         task.elapsed = oldElapsed + Math.floor((Date.now() - taskStarted) / 1000);
         report.findings.sort((a, b) => rank(a.severity) - rank(b.severity));
@@ -378,18 +421,20 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         await control.wait(signal);
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
-        while (queue.length && active.size < execution.workers && !signal.aborted && !control.paused) {
+        while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
           // Keep discovery moving instead of letting review work consume every freed slot.
           const hunters = execution.tasks.filter(t => t.role === "research" && t.state === "running").length;
-          const reserve = execution.workers > 1 ? Math.min(Math.max(2, Math.floor(execution.workers / 2)), execution.workers - 1) : 1;
+          const reserve = slots > 1 ? Math.min(Math.max(2, Math.floor(slots / 2)), slots - 1) : 1;
           const hunterIndex = hunters < reserve ? queue.findIndex(t => t.role === "research") : -1;
           const [task] = queue.splice(hunterIndex >= 0 ? hunterIndex : 0, 1);
           let promise: Promise<void>;
           promise = runTask(task!).catch(error => { fatal = error; }).finally(() => active.delete(promise));
           active.add(promise);
         }
-        if (!active.size) break;
-        await Promise.race(active);
+        const waiting = !spendStop && queue.length > 0 && Date.now() < resumeAt;
+        if (!active.size && !waiting) break;
+        // A rate-limit pause ends on its own even while agents are still working.
+        await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), signal)] : [])]);
       }
     } finally { await Promise.all(active); }
     signal.throwIfAborted();
@@ -397,7 +442,12 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const failed = execution.tasks.find(t => t.state === "failed");
     const unfinished = execution.tasks.some(t => !["complete", "limited"].includes(t.state));
     const coverage = coverageSummary(report);
-    if (unfinished) {
+    if (unfinished && spendStop) {
+      report.state = "partial";
+      report.phase = "Spend limit reached";
+      report.error = `This scan stopped at its $${limits.spendUsd} spend limit. Resume to continue the unfinished agents.`;
+      event("coordinator", report.error, "warning");
+    } else if (unfinished) {
       report.state = hasReviewResults(report) ? "partial" : "failed";
       report.phase = report.state === "partial" ? "Review finished · some agents failed" : "Scan needs attention";
       report.error = `${failed?.trace.findLast(e => e.tone === "danger")?.text ?? "One or more agents failed."} ${unfinishedAgentsMessage}`;
@@ -411,7 +461,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         signal, beforeRequest: () => control.wait(signal),
         onEvent: message => event("coordinator", message),
         onUsage: (input, output, cached = 0) => {
-          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached;
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
         },
       }).catch(() => {
         signal.throwIfAborted();

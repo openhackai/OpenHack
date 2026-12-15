@@ -20,6 +20,7 @@ import {
   Status,
 } from "../components/ui";
 import { NewScanDialog } from "../components/NewScanDialog";
+import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
 import { ProviderIcon } from "../components/provider-icons";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
@@ -43,6 +44,7 @@ export function ScansPage({
   const [status, setStatus] = useUrlState("status", "all");
   const [project, setProject] = useUrlState("project", "all");
   const [newScan, setNewScan] = useState(false);
+  const [rerun, setRerun] = useState<Report | null>(null);
   const [createdScan, setCreatedScan] = useState<Report>();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -278,9 +280,12 @@ export function ScansPage({
                         )}
                       </td>
                       <td className="date-cell">
-                        <Tooltip content={dateTime(scan.startedAt)}>
-                          <span tabIndex={0}>{relative(scan.startedAt)}</span>
-                        </Tooltip>
+                        <span className="date-cell-inner">
+                          <Tooltip content={dateTime(scan.startedAt)}>
+                            <span tabIndex={0} className="date-cell-text">{relative(scan.startedAt)}</span>
+                          </Tooltip>
+                          <ScanRowMenu scan={scan} onRerun={setRerun} />
+                        </span>
                       </td>
                     </tr>
                   );
@@ -321,6 +326,21 @@ export function ScansPage({
             <span>Across all local projects</span>
           </footer>
         </>
+      )}
+      {rerun && (
+        <NewScanDialog
+          title="Run this scan again"
+          initialPath={rerun.root}
+          initialProvider={(rerun.provider ?? undefined) as ProviderRef | undefined}
+          initialModel={rerun.model}
+          onClose={() => setRerun(null)}
+          onStarted={(scan) => {
+            setCreatedScan(scan);
+            setRerun(null);
+            navigate("scans", scan.id);
+            void refresh();
+          }}
+        />
       )}
       {newScan && (
         <NewScanDialog

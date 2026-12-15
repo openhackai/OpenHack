@@ -5,7 +5,7 @@ import type {
   ScanResponse,
   SettingsResponse,
 } from "../../../src/shared/contracts";
-import { providerLabel } from "../../../src/shared/providers";
+import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { ErrorBanner } from "./ui";
 import { FolderPicker } from "./FolderPicker";
@@ -16,17 +16,25 @@ import {
   DialogTitle,
   DialogDescription,
   Input,
+  Select,
 } from "./controls";
 
 export function NewScanDialog({
   onClose,
   onStarted,
   initialPath = "",
+  initialProvider,
+  initialModel,
+  title,
 }: {
   onClose: () => void;
   onStarted: (scan: ScanResponse["scan"]) => void;
   /** Prefills the folder (scanning a known project again). */
   initialPath?: string;
+  /** Prefills the provider and model (running a scan again); ignored when that provider is not connected. */
+  initialProvider?: ProviderRef;
+  initialModel?: string;
+  title?: string;
 }) {
   const action = useRequestGate();
   const input = useRef<HTMLInputElement>(null);
@@ -37,10 +45,32 @@ export function NewScanDialog({
   const [choosing, setChoosing] = useState(false);
   const chooser = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const providerName = settings ? providerLabel(settings.provider, settings.customEndpoints) : "";
-  const providerStatus = settings?.providers.find(
-    (provider) => provider.id === settings.provider,
-  );
+  // Provider and model for this scan: the defaults from Settings, changeable here.
+  const [provider, setProvider] = useState<ProviderRef>();
+  const [model, setModel] = useState("");
+  const [models, setModels] = useState<Partial<Record<ProviderRef, ProviderModel[]>>>({});
+  const readyProviders = (settings?.providers ?? []).filter((item) => item.ready).map((item) => item.id as ProviderRef);
+  const initialReady = !!initialProvider && readyProviders.includes(initialProvider);
+  const chosen = provider ?? (settings ? (initialReady ? initialProvider : readyProviders.includes(settings.provider as ProviderRef) ? (settings.provider as ProviderRef) : readyProviders[0] ?? (settings.provider as ProviderRef)) : undefined);
+  const savedModel = (ref: ProviderRef) => settings?.models?.[ref] ?? (ref === settings?.provider ? settings?.model : undefined);
+  const chosenModel = model || (chosen ? (initialReady && chosen === initialProvider && initialModel ? initialModel : savedModel(chosen) ?? models[chosen]?.[0]?.id ?? "") : "");
+  const providerName = settings && chosen ? providerLabel(chosen, settings.customEndpoints) : "";
+  const providerStatus = settings?.providers.find((item) => item.id === chosen);
+  useEffect(() => {
+    if (!chosen || models[chosen] || !providerStatus?.ready) return;
+    const controller = new AbortController();
+    void request<ProviderModelsResponse>(`/providers/${encodeURIComponent(chosen)}/models`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [chosen]: result.models })); })
+      .catch(() => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [chosen]: [] })); });
+    return () => controller.abort();
+  }, [chosen, providerStatus?.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const modelOptions = (() => {
+    const listed = (chosen && models[chosen]) || [];
+    const options = listed.map((item) => ({ value: item.id, label: item.label }));
+    // The saved model stays choosable even when the live list leaves it out or could not load.
+    if (chosenModel && !options.some((option) => option.value === chosenModel)) options.unshift({ value: chosenModel, label: chosenModel });
+    return options;
+  })();
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
@@ -105,7 +135,7 @@ export function NewScanDialog({
       const result = await request<ScanResponse>("/scans", {
         method: "POST",
         signal,
-        body: JSON.stringify({ path: path.trim() }),
+        body: JSON.stringify({ path: path.trim(), ...(chosen ? { provider: chosen } : {}), ...(chosenModel ? { model: chosenModel } : {}) }),
       });
       if (action.owns(signal)) onStarted(result.scan);
     } catch (failure) {
@@ -126,7 +156,7 @@ export function NewScanDialog({
     >
       <form onSubmit={submit} noValidate>
         <div className="dialog-header">
-          <DialogTitle>Run a scan</DialogTitle>
+          <DialogTitle>{title ?? "Run a scan"}</DialogTitle>
           <Button
             type="button"
             className="icon-button"
@@ -139,7 +169,7 @@ export function NewScanDialog({
         </div>
         <div className="dialog-body">
           <DialogDescription>
-            Pick a project folder. It's scanned on this machine.
+            Pick a project folder and the model to scan it with. It's scanned on this machine.
           </DialogDescription>
           <div className="field">
             <label className="field-label sr-only" htmlFor="new-scan-path">
@@ -175,6 +205,30 @@ export function NewScanDialog({
               </Button>
             </div>
           </div>
+          {settings && readyProviders.length > 0 && (
+            <div className="new-scan-model">
+              <label className="field">
+                <span className="field-label">Provider</span>
+                <Select
+                  aria-label="Provider"
+                  value={chosen ?? ""}
+                  disabled={busy}
+                  onValueChange={(value) => { setProvider(value as ProviderRef); setModel(""); }}
+                  options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints) }))}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Model</span>
+                <Select
+                  aria-label="Model"
+                  value={chosenModel}
+                  disabled={busy || !modelOptions.length}
+                  onValueChange={setModel}
+                  options={modelOptions.length ? modelOptions : [{ value: "", label: "Loading models…" }]}
+                />
+              </label>
+            </div>
+          )}
           {providerStatus && !providerStatus.ready && (
             <p className="helper new-scan-warning" role="status">
               {providerName} isn't ready: {providerStatus.detail}{" "}

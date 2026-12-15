@@ -130,7 +130,7 @@ test("a scoped chat cannot read, triage or scan another project, or touch pentes
     { name: "update_finding", args: { key: otherKey, status: "dismissed", note: "", set_note: false } },
     { name: "get_scan", args: { scan_id: medivault.id } },
     { name: "start_scan", args: { path: app.projects.medivault, provider: "", model: "" } },
-    { name: "create_pentest", args: { name: "x", target_url: "http://localhost:1", scope: "", description: "", authorized_by: "me", reference: "", destructive: false, max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0, recon_minutes: -1, start_run: false } },
+    { name: "create_pentest", args: { name: "x", target_url: "http://localhost:1", scope: "", description: "", authorized_by: "me", reference: "", destructive: false, max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0, start_run: false } },
   ]];
   const scoped = await fixture(scripts, runs);
   const other = (await scoped.workspace.listScans()).find(scan => scan.project === "medivault")!;
@@ -184,7 +184,7 @@ test("a failed answer is reported and the next message still works", async () =>
 
 test("an action card can be run after a follow-up in another scope, and only once", async () => {
   const runs: { settings: Settings; prompt: string; calls: Call[] }[] = [];
-  const card: Call = { name: "create_pentest", args: { name: "Shop", target_url: "http://localhost:18766", scope: "", description: "", authorized_by: "Kartik", reference: "", destructive: false, max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0, recon_minutes: -1, start_run: false } };
+  const card: Call = { name: "create_pentest", args: { name: "Shop", target_url: "http://localhost:18766", scope: "", description: "", authorized_by: "Kartik", reference: "", destructive: false, max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0, start_run: false } };
   const app = await fixture([[card], [allFindings]], runs);
   const { chat } = await (await send(app.url, { message: "Pentest my shop, I own it", provider: "codex", root: null })).json() as { chat: Chat };
   const first = await settled(app.workspace, chat.id);
@@ -227,4 +227,101 @@ test("a card can't be decided while an answer is still coming in", async () => {
   release();
   await settled(app.workspace, chat.id);
   expect((await app.workspace.pentests.list()).map(item => item.name)).toEqual(["Keep"]);
+});
+
+test("a scoped chat cannot browse folders outside its project", async () => {
+  const runs: { settings: Settings; prompt: string; calls: Call[] }[] = [];
+  const app = await fixture([[{ name: "list_folders", args: { path: "/etc" } }, { name: "list_folders", args: { path: "" } }]], runs);
+  const { chat } = await (await send(app.url, { message: "What folders are on this machine?", provider: "codex", root: app.projects.app })).json() as { chat: Chat };
+  await settled(app.workspace, chat.id);
+  for (const call of runs[0]!.calls) expect((call.result as { error?: string }).error).toMatch(/limited to app/);
+});
+
+test("a start-run card refuses to launch a pentest that changed after it was shown", async () => {
+  const runs: { settings: Settings; prompt: string; calls: Call[] }[] = [];
+  const app = await fixture([], runs);
+  const pentest = await app.workspace.pentests.create({ name: "Shop", targetUrl: "http://localhost:18766", authorization: { authorizedBy: "Kartik", confirmed: true } });
+  const card: Call = { name: "start_pentest_run", args: { pentest_id: pentest.id } };
+  (app.workspace as unknown as { clientFactory: unknown }).clientFactory = () => ({
+    async run<T>(options: AgentOptions<T>) {
+      await options.onTool(card.name, options.tools!.parse(card.name, card.args));
+      return options.schema.parse({ answer: "Card ready." });
+    },
+  });
+  const { chat } = await (await send(app.url, { message: "Run the Shop pentest", provider: "codex", root: null })).json() as { chat: Chat };
+  const ready = await settled(app.workspace, chat.id);
+  const action = ready.messages[1]!.actions![0]!;
+  // Someone points the pentest elsewhere before Run is clicked.
+  await Bun.sleep(5);
+  await app.workspace.pentests.update(pentest.id, { targetUrl: "http://localhost:18767", scope: [], authorization: { authorizedBy: "Kartik", reference: "", confirmed: true } });
+  await fetch(`${app.url}/api/chats/${chat.id}/actions/${action.id}`, { method: "POST", headers, body: JSON.stringify({ decision: "run" }) });
+  const after = (await app.workspace.getChat(chat.id)).messages[1]!.actions![0]!;
+  expect(after.state).toBe("failed");
+  expect(String(after.result)).toContain("was changed after this card was shown");
+  expect((await app.workspace.pentests.runs(pentest.id)).length).toBe(0);
+});
+
+test("no new message is accepted while a card's action is running", async () => {
+  const runs: { settings: Settings; prompt: string; calls: Call[] }[] = [];
+  const card: Call = { name: "delete_pentest", args: { pentest_id: "missing" } };
+  const app = await fixture([[card]], runs);
+  const pentest = await app.workspace.pentests.create({ name: "Keep", targetUrl: "http://localhost:18766", authorization: { authorizedBy: "Kartik", confirmed: true } });
+  card.args.pentest_id = pentest.id;
+  const { chat } = await (await send(app.url, { message: "Delete Keep", provider: "codex", root: null })).json() as { chat: Chat };
+  const ready = await settled(app.workspace, chat.id);
+  const action = ready.messages[1]!.actions![0]!;
+  // Make the action slow, start it, and try to send meanwhile.
+  let release: () => void = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const remove = app.workspace.pentests.remove.bind(app.workspace.pentests);
+  app.workspace.pentests.remove = async (id: string) => { await gate; return remove(id); };
+  const deciding = fetch(`${app.url}/api/chats/${chat.id}/actions/${action.id}`, { method: "POST", headers, body: JSON.stringify({ decision: "run" }) });
+  await Bun.sleep(30);
+  const blocked = await send(app.url, { message: "Also check app", provider: "codex", root: null }, chat.id);
+  expect(blocked.status).toBe(409);
+  release();
+  expect((await deciding).status).toBe(200);
+  const done = await app.workspace.getChat(chat.id);
+  expect(done.messages).toHaveLength(2);
+  expect(done.messages[1]!.actions![0]!.state).toBe("done");
+});
+
+test("a scoped chat cannot change settings or Docker; edit and delete cards refuse a changed pentest", async () => {
+  const runs: { settings: Settings; prompt: string; calls: Call[] }[] = [];
+  const app = await fixture([[
+    { name: "update_settings", args: { provider: "", model: "", workers: 3, max_scan_usd: 0, pentest_max_minutes: 0, pentest_max_usd: 0, pentest_max_requests_per_second: 0, reasoning: "unchanged", port: 0, instructions: "", set_instructions: false } },
+    { name: "start_docker", args: {} },
+    { name: "prepare_pentest_sandbox", args: {} },
+  ]], runs);
+  const { chat } = await (await send(app.url, { message: "Use 3 workers and start Docker", provider: "codex", root: app.projects.app })).json() as { chat: Chat };
+  await settled(app.workspace, chat.id);
+  const [settingsCall, docker, sandbox] = runs[0]!.calls.map(call => call.result as { error?: string });
+  expect(settingsCall!.error).toContain("does not change settings that apply to every project");
+  expect(docker!.error).toContain("pentests are not included");
+  expect(sandbox!.error).toContain("pentests are not included");
+  expect((await app.workspace.getConfiguration()).workers).not.toBe(3);
+
+  const pentest = await app.workspace.pentests.create({ name: "Shop", targetUrl: "http://localhost:18766", authorization: { authorizedBy: "Kartik", confirmed: true } });
+  const cards: Call[] = [
+    { name: "update_pentest", args: { pentest_id: pentest.id, name: "Renamed", target_url: "", scope: "", description: "", authorized_by: "", destructive: "unchanged", max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0 } },
+    { name: "delete_pentest", args: { pentest_id: pentest.id } },
+  ];
+  (app.workspace as unknown as { clientFactory: unknown }).clientFactory = () => ({
+    async run<T>(options: AgentOptions<T>) {
+      for (const card of cards) await options.onTool(card.name, options.tools!.parse(card.name, card.args));
+      return options.schema.parse({ answer: "Cards ready." });
+    },
+  });
+  const second = await (await send(app.url, { message: "Rename Shop, then delete it", provider: "codex", root: null })).json() as { chat: Chat };
+  const ready = await settled(app.workspace, second.chat.id);
+  const [edit, remove] = ready.messages[1]!.actions!;
+  await Bun.sleep(5);
+  await app.workspace.pentests.update(pentest.id, { description: "changed elsewhere" });
+  for (const action of [edit!, remove!]) await fetch(`${app.url}/api/chats/${second.chat.id}/actions/${action.id}`, { method: "POST", headers, body: JSON.stringify({ decision: "run" }) });
+  const after = (await app.workspace.getChat(second.chat.id)).messages[1]!.actions!;
+  for (const action of after) {
+    expect(action.state).toBe("failed");
+    expect(String(action.result)).toContain("was changed after this card was shown");
+  }
+  expect((await app.workspace.pentests.list()).map(item => item.name)).toEqual(["Shop"]);
 });

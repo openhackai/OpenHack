@@ -6,7 +6,7 @@ import type { LocalPentests } from "../harnesses/pentest/pentests";
 import type { CredentialProvider } from "../core/credentials";
 import { KeyRejectedError } from "../providers/models";
 import type { ProviderId, ProviderRef } from "../shared/providers";
-import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementPatch } from "../shared/pentest";
+import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementInput, type EngagementPatch } from "../shared/pentest";
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
 import { dashboardFile } from "./static";
@@ -27,7 +27,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare" | "runActivity" | "reportMarkdown"
 >;
 
 /** Pentest forms show the first validation message, which names the field to fix. */
@@ -236,7 +236,12 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (!pentests) throw new HttpError(404, "Pentesting is not available in this install.");
           if (path === "/api/pentests") {
             if (method === "GET") return json({ pentests: await pentests.list() });
-            if (method === "POST") return json({ pentest: await pentests.create(pentestInput(engagementInputSchema, await body(request))) }, 201);
+            if (method === "POST") {
+              // Checked here for a readable error; created from what was sent, so limits left out take the Settings defaults.
+              const raw = await body(request);
+              pentestInput(engagementInputSchema, raw);
+              return json({ pentest: await pentests.create(raw as EngagementInput) }, 201);
+            }
             throw new HttpError(405, "Method not allowed.");
           }
           if (path === "/api/pentests/setup") {
@@ -268,6 +273,19 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             if (!/^[a-f0-9-]{36}:[a-f0-9-]{36}:[A-Za-z0-9_-]{1,40}$/.test(key)) throw new HttpError(400, "Invalid finding key.");
             if (method !== "PATCH") throw new HttpError(405, "Method not allowed.");
             return json({ finding: await pentests.updateFinding(key, pentestInput(pentestTriagePatchSchema, await body(request))) });
+          }
+          const runFileMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs\/([a-f0-9-]{36})\/(activity|report)$/);
+          if (runFileMatch) {
+            const [, id = "", runId = "", what] = runFileMatch;
+            if (method !== "GET") throw new HttpError(405, "Method not allowed.");
+            if (what === "activity") return json({ activity: await pentests.runActivity(id, runId) });
+            return new Response(await pentests.reportMarkdown(id, runId), {
+              headers: {
+                "Content-Type": "text/markdown; charset=utf-8",
+                "Content-Disposition": `attachment; filename="pentest-report-${runId.slice(0, 8)}.md"`,
+                "Cache-Control": "no-store",
+              },
+            });
           }
           const runMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs(?:\/([a-f0-9-]{36})(?:\/(cancel))?)?$/);
           if (runMatch) {

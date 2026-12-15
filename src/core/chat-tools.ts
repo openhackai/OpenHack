@@ -5,7 +5,7 @@ import { createToolSet, scanToolArgumentSchemas, scanTools, type ToolSet } from 
 import type { Report } from "../harnesses/code-scanning/types";
 import type { LocalPentests } from "../harnesses/pentest/pentests";
 import { listDirectories } from "../server/directories";
-import type { FindingRecord, SettingsView, StartScanInput, TriagePatch, settingsPatchSchema } from "../shared/contracts";
+import type { FindingRecord, Settings, SettingsView, StartScanInput, TriagePatch, settingsPatchSchema } from "../shared/contracts";
 import { engagementInputSchema, scopeError, type EngagementInput, type EngagementPatch, type PentestFindingRecord } from "../shared/pentest";
 import { isCustomRef, providerIds, providerLabel, type ProviderModel, type ProviderRef, type ProviderStatus } from "../shared/providers";
 
@@ -64,8 +64,9 @@ const specs = [
   { name: "update_finding", description: "Triage a finding: set its status and/or replace its note.", args: z.object({
     key: id.max(400), status: z.enum(["unchanged", "open", "resolved", "dismissed"]), note: text(10000), set_note: z.boolean().describe("true to replace the note with `note`"),
   }) },
-  { name: "update_settings", description: "Change settings. Empty strings and 0 leave a field unchanged. The port takes effect after a restart.", args: z.object({
-    provider: text(80), model: text(200), workers: z.number().int().min(0).max(32), steps: z.number().int().min(0).max(30),
+  { name: "update_settings", description: "Change settings. Empty strings and 0 leave a field unchanged. The port takes effect after a restart. workers is the most agents a scan runs at once; max_scan_usd the most one scan run may spend; the pentest_ values are the limits new pentests start with (time is the whole run).", args: z.object({
+    provider: text(80), model: text(200), workers: z.number().int().min(0).max(100), max_scan_usd: z.number().min(0).max(1000),
+    pentest_max_minutes: z.number().min(0).max(480), pentest_max_usd: z.number().min(0).max(1000), pentest_max_requests_per_second: z.number().min(0).max(100),
     reasoning: z.enum(["unchanged", "default", "none", "minimal", "low", "medium", "high", "xhigh"]),
     port: z.number().int().min(0).max(65535), instructions: text(12000), set_instructions: z.boolean().describe("true to replace the custom instructions"),
   }) },
@@ -74,16 +75,16 @@ const specs = [
   { name: "prepare_pentest_sandbox", description: "Download or build the pentest sandbox images in the background.", args: z.object({}) },
   { name: "cancel_pentest_run", description: "Stop a running pentest run.", args: z.object({ pentest_id: id, run_id: id }) },
   // Confirmed by the person on a card
-  { name: "create_pentest", description: "Set up a pentest of a running web app the user is authorized to test; optionally start a run. Shown to the user as a Run / Cancel card. 0 or -1 means the default.", args: z.object({
+  { name: "create_pentest", description: "Set up a pentest of a running web app the user is authorized to test; optionally start a run. Shown to the user as a Run / Cancel card. 0 means the default from Settings. budget_minutes is the whole run (mapping, testing and checking).", args: z.object({
     name: text(120).min(1), target_url: text(2048).min(1), scope: text(4000).describe("Comma-separated hosts the test may reach; empty for the target's host"),
     description: text(2000), authorized_by: text(200).min(1).describe("Who authorized this test, as the user said"), reference: text(200),
-    destructive: z.boolean(), max_requests_per_second: z.number().min(0).max(50), budget_minutes: z.number().min(0).max(500), budget_usd: z.number().min(0).max(500),
-    recon_minutes: z.number().min(-1).max(60), start_run: z.boolean(),
+    destructive: z.boolean(), max_requests_per_second: z.number().min(0).max(100), budget_minutes: z.number().min(0).max(480), budget_usd: z.number().min(0).max(1000),
+    start_run: z.boolean(),
   }) },
-  { name: "update_pentest", description: "Edit a pentest. Empty strings, 0 or -1 and \"unchanged\" leave a field as is. Shown as a Run / Cancel card.", args: z.object({
+  { name: "update_pentest", description: "Edit a pentest. Empty strings, 0 and \"unchanged\" leave a field as is. budget_minutes is the whole run. Shown as a Run / Cancel card.", args: z.object({
     pentest_id: id, name: text(120), target_url: text(2048), scope: text(4000), description: text(2000), authorized_by: text(200),
-    destructive: z.enum(["unchanged", "yes", "no"]), max_requests_per_second: z.number().min(0).max(50), budget_minutes: z.number().min(0).max(500),
-    budget_usd: z.number().min(0).max(500), recon_minutes: z.number().min(-1).max(60),
+    destructive: z.enum(["unchanged", "yes", "no"]), max_requests_per_second: z.number().min(0).max(100), budget_minutes: z.number().min(0).max(480),
+    budget_usd: z.number().min(0).max(1000),
   }) },
   { name: "delete_pentest", description: "Delete a pentest and its runs. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
   { name: "start_pentest_run", description: "Start a pentest run against a saved pentest. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
@@ -189,8 +190,10 @@ export interface ChatToolResult { result: unknown; step: string }
 /** Runs a tool that does not need confirmation. Throws with a readable message on failure. */
 export async function runChatTool(actions: ChatActions, name: string, args: Record<string, unknown>, scope?: ChatScope): Promise<ChatToolResult> {
   const a = args as Record<string, never>;
-  const pentestTools = new Set(["list_pentests", "get_pentest", "get_pentest_run", "cancel_pentest_run"]);
+  const pentestTools = new Set(["list_pentests", "get_pentest", "get_pentest_run", "cancel_pentest_run", "start_docker", "prepare_pentest_sandbox"]);
   if (scope && pentestTools.has(name)) throw pentestsOutside(scope);
+  // Settings apply to every project, so a chat limited to one project does not change them.
+  if (scope && name === "update_settings") throw new Error(`This chat is limited to ${scope.project}, so it does not change settings that apply to every project. Choose All projects in the composer to change settings.`);
   switch (name as ChatToolName) {
     case "get_overview": return { result: await chatOverview(actions, scope), step: "Checked the overview" };
     case "list_projects": return { result: (await chatOverview(actions, scope)).projects, step: "Listed projects" };
@@ -268,12 +271,23 @@ export async function runChatTool(actions: ChatActions, name: string, args: Reco
       return { result: await actions.listModels(provider), step: `Listed models for ${providerLabel(provider)}` };
     }
     case "list_folders": {
+      // Browsing for other folders is outside a project-limited chat.
+      if (scope) throw outsideScope(scope);
       const listing = await listDirectories({ path: String(a.path) || undefined });
       return { result: { ...listing, directories: listing.directories.slice(0, 300) }, step: `Looked in ${listing.path}` };
     }
     case "start_scan": {
       if (scope && await realpath(resolve(String(a.path))).catch(() => String(a.path)) !== scope.root) throw outsideScope(scope);
-      const input: StartScanInput = { path: String(a.path), ...(a.provider ? { provider: asProvider(String(a.provider)) } : {}), ...(a.model ? { model: String(a.model) } : {}) };
+      // No provider named: the default when it is connected, else the first connected one (the saved default stays).
+      let provider = a.provider ? asProvider(String(a.provider)) : undefined;
+      if (!provider) {
+        const { providers, provider: preferred } = await actions.getSettings();
+        if (!providers.find(item => item.id === preferred)?.ready) {
+          const fallback = providers.find(item => item.ready)?.id;
+          if (fallback) provider = asProvider(fallback);
+        }
+      }
+      const input: StartScanInput = { path: String(a.path), ...(provider ? { provider } : {}), ...(a.model ? { model: String(a.model) } : {}) };
       const scan = await actions.startScan(input);
       return { result: { started: true, ...scanView(scan, scanNumbers(await actions.listScans())) }, step: `Started a scan of ${scan.project}` };
     }
@@ -299,14 +313,20 @@ export async function runChatTool(actions: ChatActions, name: string, args: Reco
     case "update_settings": {
       const patch: z.infer<typeof settingsPatchSchema> = {
         ...(a.provider ? { provider: asProvider(String(a.provider)) } : {}), ...(a.model ? { model: String(a.model) } : {}),
-        ...(Number(a.workers) ? { workers: Number(a.workers) } : {}), ...(Number(a.steps) ? { steps: Number(a.steps) } : {}),
+        ...(Number(a.workers) ? { workers: Number(a.workers) } : {}), ...(Number(a.max_scan_usd) ? { maxScanUsd: Number(a.max_scan_usd) } : {}),
         ...(a.reasoning === "unchanged" ? {} : { reasoning: a.reasoning === "default" ? null : a.reasoning as never }),
         ...(Number(a.port) ? { port: Number(a.port) } : {}), ...(a.set_instructions ? { context: String(a.instructions) } : {}),
       };
+      const pentestDefaults = {
+        ...(Number(a.pentest_max_minutes) ? { minutes: Math.max(10, Number(a.pentest_max_minutes)) } : {}),
+        ...(Number(a.pentest_max_usd) ? { usd: Number(a.pentest_max_usd) } : {}),
+        ...(Number(a.pentest_max_requests_per_second) ? { maxRequestsPerSecond: Number(a.pentest_max_requests_per_second) } : {}),
+      };
+      if (Object.keys(pentestDefaults).length) patch.pentestDefaults = { ...(await actions.getSettings()).pentestDefaults, ...pentestDefaults };
       if (!Object.keys(patch).length) throw new Error("Nothing to change.");
       if (patch.provider && patch.model) patch.models = { ...(await actions.getSettings()).models, [patch.provider]: patch.model };
       const settings = await actions.updateSettings(patch);
-      return { result: { updated: Object.keys(patch), provider: settings.provider, model: settings.model, workers: settings.workers, steps: settings.steps, port: settings.port, link: "#/settings" }, step: "Updated settings" };
+      return { result: { updated: Object.keys(patch), provider: settings.provider, model: settings.model, workers: settings.workers, maxScanUsd: settings.maxScanUsd, pentestDefaults: settings.pentestDefaults, port: settings.port, link: "#/settings/limits" }, step: "Updated settings" };
     }
     case "refresh_providers": {
       const statuses = await actions.refreshProviders();
@@ -330,14 +350,15 @@ export async function runChatTool(actions: ChatActions, name: string, args: Reco
 /** A validated risky action, shown on a Run / Cancel card until the person decides. */
 export interface PreparedAction { tool: string; title: string; detail: string[]; payload: Record<string, unknown> }
 
-function engagementFromArgs(a: Record<string, unknown>): EngagementInput {
+/** Limits the model left at 0 come from the Settings defaults for new pentests, then the engine's. */
+function engagementFromArgs(a: Record<string, unknown>, d: Settings["pentestDefaults"] = {}): EngagementInput {
   const scope = splitScope(String(a.scope));
   const input: EngagementInput = {
     name: String(a.name), description: String(a.description), targetUrl: String(a.target_url), scope,
     authorization: { authorizedBy: String(a.authorized_by), reference: String(a.reference), confirmed: true },
-    rules: { destructive: Boolean(a.destructive), scanners: true, acceptInvalidTls: false, maxRequestsPerSecond: Number(a.max_requests_per_second) || 20, notes: "" },
-    budget: { minutes: Number(a.budget_minutes) || 25, usd: Number(a.budget_usd) || 10 },
-    reconMinutes: Number(a.recon_minutes) < 0 ? 5 : Number(a.recon_minutes),
+    rules: { destructive: Boolean(a.destructive), scanners: true, acceptInvalidTls: false, maxRequestsPerSecond: Number(a.max_requests_per_second) || d.maxRequestsPerSecond || 20, notes: "" },
+    budget: { minutes: Number(a.budget_minutes) || d.minutes || 120, usd: Number(a.budget_usd) || d.usd || 200 },
+    ...(d.poc ? { poc: d.poc } : {}),
   };
   const parsed = engagementInputSchema.safeParse(input);
   if (!parsed.success) throw new Error(parsed.error.issues.slice(0, 3).map(issue => issue.message).join(" "));
@@ -349,6 +370,7 @@ function engagementFromArgs(a: Record<string, unknown>): EngagementInput {
 /** Validates a risky tool call into a card. Throws with a readable message when it can't run. */
 export async function prepareAction(actions: ChatActions, name: string, args: Record<string, unknown>, scope?: ChatScope): Promise<PreparedAction> {
   const a = args;
+  if (scope) throw pentestsOutside(scope);
   if (name === "install_docker") {
     const { docker } = await actions.pentests.setup();
     if (docker.state !== "missing") throw new Error(docker.state === "ready" ? "Docker is already installed and running." : "Docker is already installed. Use start_docker to start it.");
@@ -363,9 +385,8 @@ export async function prepareAction(actions: ChatActions, name: string, args: Re
       payload: {},
     };
   }
-  if (scope) throw pentestsOutside(scope);
   if (name === "create_pentest") {
-    const input = engagementFromArgs(a);
+    const input = engagementFromArgs(a, (await actions.getSettings().catch(() => undefined))?.pentestDefaults);
     return {
       tool: name, title: a.start_run ? `Create and start a pentest of ${input.targetUrl}` : `Create a pentest of ${input.targetUrl}`,
       detail: [
@@ -384,17 +405,16 @@ export async function prepareAction(actions: ChatActions, name: string, args: Re
       ...(a.authorized_by ? { authorization: { ...pentest.authorization, authorizedBy: String(a.authorized_by), confirmed: true as const } } : {}),
       ...(a.destructive !== "unchanged" || Number(a.max_requests_per_second) ? { rules: { ...pentest.rules, ...(a.destructive !== "unchanged" ? { destructive: a.destructive === "yes" } : {}), ...(Number(a.max_requests_per_second) ? { maxRequestsPerSecond: Number(a.max_requests_per_second) } : {}) } } : {}),
       ...(Number(a.budget_minutes) || Number(a.budget_usd) ? { budget: { minutes: Number(a.budget_minutes) || pentest.budget.minutes, usd: Number(a.budget_usd) || pentest.budget.usd } } : {}),
-      ...(Number(a.recon_minutes) >= 0 ? { reconMinutes: Number(a.recon_minutes) } : {}),
     };
     if (!Object.keys(patch).length) throw new Error("Nothing to change.");
     const outside = scopeError(patch.targetUrl ?? pentest.targetUrl, patch.scope ?? pentest.scope);
     if (outside) throw new Error(outside);
     const changes = Object.entries(patch).map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value) : String(value)}`);
-    return { tool: name, title: `Edit pentest ${pentest.name}`, detail: changes, payload: { id: pentest.id, patch } };
+    return { tool: name, title: `Edit pentest ${pentest.name}`, detail: changes, payload: { id: pentest.id, patch, revision: pentest.updatedAt } };
   }
   if (name === "delete_pentest") {
     const { pentest, runs } = await actions.pentests.get(String(a.pentest_id));
-    return { tool: name, title: `Delete pentest ${pentest.name}`, detail: [`Target: ${pentest.targetUrl}`, `Deletes ${runs.length} run${runs.length === 1 ? "" : "s"} and their findings. This can't be undone.`], payload: { id: pentest.id } };
+    return { tool: name, title: `Delete pentest ${pentest.name}`, detail: [`Target: ${pentest.targetUrl}`, `Deletes ${runs.length} run${runs.length === 1 ? "" : "s"} and their findings. This can't be undone.`], payload: { id: pentest.id, revision: pentest.updatedAt, runs: runs.length } };
   }
   if (name === "start_pentest_run") {
     const { pentest } = await actions.pentests.get(String(a.pentest_id));
@@ -402,11 +422,14 @@ export async function prepareAction(actions: ChatActions, name: string, args: Re
     return {
       tool: name, title: `Start a pentest run against ${pentest.targetUrl}`,
       detail: [`Pentest: ${pentest.name}`, `Scope: ${pentest.scope.length ? pentest.scope.join(", ") : "the target's host"}`, `Budget: ${pentest.budget.minutes} min, $${pentest.budget.usd}`, ...(setup.ready ? [] : [`Setup isn't ready yet: ${[setup.docker, setup.sandbox, setup.model].map(part => part.detail).filter(Boolean).join(" ")}`])],
-      payload: { id: pentest.id },
+      // The card approves this exact version of the pentest (target, scope, rules, limits).
+      payload: { id: pentest.id, revision: pentest.updatedAt },
     };
   }
   throw new Error(`${name} does not need confirmation.`);
 }
+
+const changedSinceCard = (name: string) => new Error(`${name} was changed after this card was shown. Ask again for a new card with its current target and scope.`);
 
 /** Runs a confirmed action. Returns the outcome text and where to see it. */
 export async function performAction(actions: ChatActions, action: { tool: string; payload: Record<string, unknown> }): Promise<{ result: string; link?: string }> {
@@ -422,14 +445,21 @@ export async function performAction(actions: ChatActions, action: { tool: string
     }
   }
   if (action.tool === "update_pentest") {
+    const { pentest: current } = await actions.pentests.get(String(p.id));
+    if (p.revision !== undefined && current.updatedAt !== p.revision) throw changedSinceCard(current.name);
     const pentest = await actions.pentests.update(String(p.id), p.patch as EngagementPatch);
     return { result: `Saved changes to ${pentest.name}.`, link: pentestLink(pentest.id, "settings") };
   }
   if (action.tool === "delete_pentest") {
+    const { pentest: current, runs } = await actions.pentests.get(String(p.id));
+    // A delete approves what the card listed: a pentest edited or run since then is asked about again.
+    if ((p.revision !== undefined && current.updatedAt !== p.revision) || (p.runs !== undefined && runs.length !== p.runs)) throw changedSinceCard(current.name);
     await actions.pentests.remove(String(p.id));
     return { result: "Deleted the pentest.", link: pentestLink() };
   }
   if (action.tool === "start_pentest_run") {
+    const { pentest } = await actions.pentests.get(String(p.id));
+    if (p.revision !== undefined && pentest.updatedAt !== p.revision) throw changedSinceCard(pentest.name);
     const run = await actions.pentests.startRun(String(p.id));
     return { result: "Started the pentest run.", link: pentestLink(String(p.id), "runs", run.id) };
   }

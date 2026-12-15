@@ -72,7 +72,7 @@ export function EntitySheet({ stack, findings, scans, onPush, onBack, onClose, o
               </BaseDialog.Close>
             </div>
           </div>
-          <BaseDialog.Description className="sr-only">Details of the item cited in the chat. Open its full page for everything.</BaseDialog.Description>
+          <BaseDialog.Description className="sr-only">A quick look at this item. Open its full page for everything.</BaseDialog.Description>
           <div className="sheet-entity">
             {current?.kind === "finding" && <FindingView key={current.key} findingKey={current.key} findings={findings} onSaved={onSaved} />}
             {current?.kind === "scan" && <ScanView key={current.id} scanId={current.id} scans={scans} onOpen={onPush} onChanged={onSaved} />}

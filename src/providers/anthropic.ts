@@ -3,6 +3,7 @@ import type { AgentClient, AgentOptions, ReasoningEffort } from "../harnesses/co
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanToolSet } from "../harnesses/code-scanning/tools";
 import { agentFraming } from "../harnesses/code-scanning/openai";
+import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
 
 type Request = (url: string, init: RequestInit) => Promise<Response>;
 type Block = { type: string; [key: string]: unknown };
@@ -70,7 +71,7 @@ export class AnthropicClient implements AgentClient {
           body: JSON.stringify(body), redirect: "error", signal: AbortSignal.any([options.signal, AbortSignal.timeout(300_000)]),
         });
         if (response.ok) {
-          const value: unknown = await response.json();
+          const value: unknown = await readJsonLimited(response, MAX_COMPLETION_BYTES, "Anthropic");
           const parsed = responseSchema.safeParse(value);
           if (!parsed.success) throw new Error("Anthropic returned an invalid response; this pass is incomplete.");
           return parsed.data;

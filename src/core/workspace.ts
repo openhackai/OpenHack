@@ -3,10 +3,13 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
-import { KeyRejectedError, listProviderModels, morphCatalog } from "../providers/models";
+import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog } from "../providers/models";
 import { MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
-import { initializeExecution, newReport, scan, ScanControl } from "../harnesses/code-scanning/scanner";
+import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
+
+/** A scan's spend limit when Settings has none. */
+const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { stateFor, type Report } from "../harnesses/code-scanning/types";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
@@ -21,6 +24,8 @@ export interface WorkspaceOptions {
   clientFactory?: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   /** Lists a provider's models; tests pass a fake so they never reach a provider. */
   listModels?: typeof listProviderModels;
+  /** Checks an endpoint key directly where its model list is public (OpenRouter). Off when listModels is faked. */
+  checkEndpointKey?: typeof checkEndpointKey;
   /** Overrides for the pentest harness (tests use a fake harness). */
   pentests?: Partial<Omit<PentestsOptions, "home">>;
 }
@@ -33,6 +38,7 @@ export class LocalWorkspace {
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
   private readonly modelLister: typeof listProviderModels;
+  private readonly checkEndpointKey?: typeof checkEndpointKey;
   private operations: Promise<unknown> = Promise.resolve();
   private closing = false;
 
@@ -47,9 +53,11 @@ export class LocalWorkspace {
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
     this.modelLister = options.listModels ?? listProviderModels;
+    this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
     this.pentests = new LocalPentests({
       home: this.home,
       model: choice => this.pentestModel(choice),
+      defaults: async () => (await this.getConfiguration()).pentestDefaults,
       ...options.pentests,
     });
     this.chats = new LocalChats({
@@ -188,8 +196,11 @@ export class LocalWorkspace {
     const parsed = settingsPatchSchema.safeParse(persisted);
     if (!parsed.success) throw new Error("Saved OpenHack settings are invalid. Restore a valid settings.json file in the data directory.");
     const saved = parsed.data;
+    // Settings saved before the scan limits existed carry the old default of 4 agents, written by
+    // OpenHack rather than chosen: they move to the new ceiling.
+    if (saved.maxScanUsd === undefined && saved.workers === 4) saved.workers = 32;
     const provider: ProviderRef = saved.provider ?? "openai";
-    const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 4, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
+    const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
     const merged = {...defaults, ...saved};
     // Older settings had one model; it belongs to the saved provider.
     const models = {[merged.provider]: merged.model, ...merged.models};
@@ -236,6 +247,8 @@ export class LocalWorkspace {
     if (isCustomRef(provider) && (!endpoint || endpoint.auth === "none")) return;
     try { await this.modelLister(provider as ProviderRef, {key, endpoint}); }
     catch (failure) { if (failure instanceof KeyRejectedError) throw failure; }
+    // A public model list (OpenRouter) says nothing about the key: check it where the provider can.
+    if (endpoint && this.checkEndpointKey) await this.checkEndpointKey(endpoint, key);
   }
   async configureCredential(provider: CredentialProvider, key: string): Promise<SettingsView> {
     await saveCredential(this.home, provider, key);
@@ -325,7 +338,7 @@ export class LocalWorkspace {
       report.provider = settings.provider;
       initializeExecution(report, settings);
       await new Store(root, this.home).save(report);
-      this.launch(report, settings, client);
+      this.launch(report, settings, client, await this.scanLimits(settings));
       return structuredClone(report);
     });
   }
@@ -344,16 +357,27 @@ export class LocalWorkspace {
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       report.execution.steps = settings.steps;
       report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined;
-      this.launch(report, settings, client);
+      this.launch(report, settings, client, await this.scanLimits(settings));
       return structuredClone(report);
     });
   }
-  private launch(report: Report, settings: Settings, client: AgentClient): void {
+  /**
+   * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
+   * get at most 8 at once; the spend limit applies where the model's prices are known.
+   */
+  private async scanLimits(settings: Settings): Promise<ScanLimits> {
+    const cli = settings.provider === "codex" || settings.provider === "claude-code";
+    let prices: ScanLimits["prices"];
+    if (settings.provider === "morph") prices = await morphCatalog().then(catalog => catalog.find(item => item.id === settings.model)?.prices).catch(() => undefined);
+    else if (!cli) prices = await this.pentests.priceFor(settings.model);
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
+  }
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
     this.active.set(report.id, entry);
-    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, onChange() {}})
+    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, onChange() {}})
       .catch(error => {
         // Lock acquisition can fail before the scanner's own error handler. Never overwrite another owner's report.
         report.state = "failed"; report.phase = "Scan could not start";

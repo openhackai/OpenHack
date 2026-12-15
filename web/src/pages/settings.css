@@ -398,3 +398,20 @@
     max-width: none;
   }
 }
+
+.settings-limit-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 300px;
+  flex: none;
+}
+.settings-limit-control > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.settings-limit-suffix {
+  min-width: 72px;
+  font-size: 13px;
+  color: var(--fg-3);
+}

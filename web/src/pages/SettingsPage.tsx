@@ -21,6 +21,7 @@ import { ErrorBanner, Loading, Spinner } from "../components/ui";
 export const SETTINGS_TABS = [
   ["provider", "Provider"],
   ["instructions", "System instructions"],
+  ["limits", "Limits"],
   ["workspace", "Workspace"],
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
@@ -47,7 +48,16 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
     setError(null);
     try {
       const result = await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
-      setSettings(result.settings);
+      // Adopt the saved settings, but keep anything the user changed again while this save was in flight.
+      setSettings((current) => {
+        if (!current) return result.settings;
+        const next: Record<string, unknown> = { ...result.settings };
+        for (const key of Object.keys(patch)) {
+          const local = (current as unknown as Record<string, unknown>)[key];
+          if (JSON.stringify(local) !== JSON.stringify(patch[key])) next[key] = local;
+        }
+        return next as unknown as SettingsView;
+      });
     } catch (failure) {
       setError(errorMessage(failure));
     }
@@ -147,6 +157,10 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
                     disabled={refreshing}
                     onDefault={setDefault}
                     onModel={setModel}
+                    onReasoning={(effort) => {
+                      setSettings({ ...settings, reasoning: (effort || undefined) as SettingsView["reasoning"] });
+                      void save({ reasoning: effort || null });
+                    }}
                     onMetadata={mergeProviderMetadata}
                   />
                 </section>
@@ -154,6 +168,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 
               {tab === "instructions" && <InstructionsTab settings={settings} onChange={(context) => setSettings({ ...settings, context })} onSave={(context) => void save({ context })} />}
 
+              {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
             </div>
           </div>
@@ -166,7 +181,14 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 /** System instructions: one textarea, saved shortly after typing stops. */
 function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (value: string) => void; onSave: (value: string) => void }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const pending = useRef<string | undefined>(undefined);
+  const save = useRef(onSave);
+  save.current = onSave;
+  // Leaving the tab with a save still waiting sends it now instead of dropping it.
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    if (pending.current !== undefined) save.current(pending.current);
+  }, []);
   return (
     <section className="settings-card">
       <div className="settings-block">
@@ -178,7 +200,11 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
             const value = event.target.value;
             onChange(value);
             clearTimeout(timer.current);
-            timer.current = setTimeout(() => onSave(value), 700);
+            pending.current = value;
+            timer.current = setTimeout(() => {
+              pending.current = undefined;
+              onSave(value);
+            }, 700);
           }}
           maxLength={12000}
           placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
@@ -194,6 +220,93 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
  * applies only after a restart, so it has an explicit Save, and once changed
  * from the running port a restart notice stays until the dashboard restarts.
  */
+type PentestDefaults = NonNullable<SettingsView["pentestDefaults"]>;
+/** What a new pentest and a scan get when Settings leaves a limit unset. */
+const PENTEST_FALLBACK = { minutes: 120, usd: 200, maxRequestsPerSecond: 20 };
+const SCAN_SPEND_FALLBACK = 50;
+
+/** One limit: a whole or decimal number, saved a moment after it stops changing and only when it is in range. */
+function LimitRow({ title, desc, value, min, max, step = 1, digits = 0, suffix, onSave }: {
+  title: string; desc: string; value: number; min: number; max: number; step?: number; digits?: number; suffix?: string; onSave: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const valid = Number.isFinite(draft) && draft >= min && draft <= max;
+  return (
+    <div className="settings-row">
+      <div className="settings-row-text">
+        <span className="settings-row-title">{title}</span>
+        <span className="settings-row-desc">{desc}</span>
+        {!valid && <span className="error-text">Enter a value from {min} to {max}.</span>}
+      </div>
+      <div className="settings-row-control settings-limit-control">
+        <NumberInput
+          aria-label={title}
+          min={min}
+          max={max}
+          step={step}
+          fractionDigits={digits}
+          value={draft}
+          onValueChange={(next) => {
+            setDraft(next);
+            clearTimeout(timer.current);
+            if (Number.isFinite(next) && next >= min && next <= max && next !== value) timer.current = setTimeout(() => onSave(next), 500);
+          }}
+        />
+        <span className="settings-limit-suffix">{suffix ?? ""}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Limits: ceilings, never targets. Scans and pentests use what they need and
+ * stop at these. Saved as they change.
+ */
+function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (next: SettingsView) => void; onSave: (patch: Record<string, unknown>) => Promise<void> }) {
+  const pentest = { ...PENTEST_FALLBACK, ...settings.pentestDefaults };
+  const scan = (patch: Partial<Pick<SettingsView, "workers" | "maxScanUsd">>) => {
+    onChange({ ...settings, ...patch });
+    void onSave(patch);
+  };
+  const setPentest = (patch: PentestDefaults) => {
+    const pentestDefaults = { ...settings.pentestDefaults, ...patch };
+    onChange({ ...settings, pentestDefaults });
+    void onSave({ pentestDefaults });
+  };
+  return (
+    <>
+      <section className="settings-card">
+        <div className="settings-card-header">
+          <div>
+            <h2>Code scans</h2>
+            <p>Ceilings, not targets: a scan starts only the agents it has work for and slows down on its own when the provider rate-limits.</p>
+          </div>
+        </div>
+        <div className="settings-rows">
+          <LimitRow title="Max agents at once" desc="From 1 to 100. Codex and Claude Code run at most 8, since each agent is a program on this machine." value={settings.workers} min={1} max={100} onSave={(workers) => scan({ workers })} />
+          <LimitRow title="Max spend per scan" desc="From $1 to $1,000. The scan stops starting agents at this amount; Resume continues it. Applies where the model's prices are known (Morph, and listed OpenAI models); Codex and Claude Code use your plan." value={settings.maxScanUsd ?? SCAN_SPEND_FALLBACK} min={1} max={1000} step={5} digits={2} suffix="USD" onSave={(maxScanUsd) => scan({ maxScanUsd })} />
+        </div>
+      </section>
+      <section className="settings-card">
+        <div className="settings-card-header">
+          <div>
+            <h2>New pentests</h2>
+            <p>The limits a new pentest starts with. Each pentest can change its own in its Settings tab.</p>
+          </div>
+        </div>
+        <div className="settings-rows">
+          <LimitRow title="Max time" desc="The whole run: mapping, testing, and checking and proving findings. From 10 minutes to 8 hours." value={pentest.minutes} min={10} max={480} step={10} suffix="min" onSave={(minutes) => setPentest({ minutes })} />
+          <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $1,000." value={pentest.usd} min={0.1} max={1000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
+          <LimitRow title="Max requests per second" desc="The most traffic sent to the target. From 0.1 to 100." value={pentest.maxRequestsPerSecond} min={0.1} max={100} step={1} digits={1} suffix="per second" onSave={(maxRequestsPerSecond) => setPentest({ maxRequestsPerSecond })} />
+        </div>
+      </section>
+    </>
+  );
+}
+
 function WorkspaceTab({ settings }: { settings: SettingsView }) {
   const [port, setPort] = useState(settings.port);
   const [saving, setSaving] = useState(false);

@@ -97,7 +97,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (before.state === "ready") return show(before);
     if (before.state === "stopped") {
       if (!before.canStart) return show(before);
-      console.log("Docker is installed. Starting it…");
+      if (!values.json) console.log("Docker is installed. Starting it…");
       return show(await docker.start());
     }
     let shown = "", step = -1;

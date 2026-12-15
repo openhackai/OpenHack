@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { providerIds, isCustomRef } from "../../shared/providers";
 
-export const MAX_WORKERS = 32;
+export const MAX_WORKERS = 100;
 export const severities = ["critical", "high", "medium", "low"] as const;
 export const statuses = ["open", "resolved", "dismissed"] as const;
 /** Shared by every agent that assigns severity, so ratings are comparable. */

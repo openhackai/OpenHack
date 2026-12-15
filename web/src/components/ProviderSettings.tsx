@@ -52,12 +52,19 @@ function describe(ref: ProviderRef): string {
  * / edit / remove). Custom OpenAI-compatible endpoints get a row each, plus an
  * "Add custom endpoint" row.
  */
+/** Reasoning levels for the default model; models that do not take one ignore it. */
+const REASONING_OPTIONS = [
+  { value: "", label: "Model default" }, { value: "none", label: "None" }, { value: "minimal", label: "Minimal" },
+  { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }, { value: "xhigh", label: "Extra high" },
+];
+
 export function ProviderSettings({
   settings,
   lists,
   disabled,
   onDefault,
   onModel,
+  onReasoning,
   onMetadata,
 }: {
   settings: SettingsView;
@@ -65,6 +72,8 @@ export function ProviderSettings({
   disabled: boolean;
   onDefault: (ref: ProviderRef) => void;
   onModel: (ref: ProviderRef, model: string) => void;
+  /** Reasoning effort for the default model; "" is the model's own default. */
+  onReasoning?: (effort: string) => void;
   onMetadata: (settings: SettingsView) => void;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -137,6 +146,18 @@ export function ProviderSettings({
                   <label className="provider-field">
                     <span className="provider-field-label">Model</span>
                     <ProviderModelControl refId={ref} ready={ready} model={model} lists={lists} disabled={disabled} onModel={onModel} settings={settings} />
+                  </label>
+                )}
+                {isDefault && onReasoning && (
+                  <label className="provider-field">
+                    <span className="provider-field-label">Reasoning effort</span>
+                    <Select
+                      aria-label="Reasoning effort"
+                      value={settings.reasoning ?? ""}
+                      disabled={disabled}
+                      onValueChange={onReasoning}
+                      options={REASONING_OPTIONS}
+                    />
                   </label>
                 )}
                 <div className="provider-row-actions">

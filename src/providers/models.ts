@@ -5,8 +5,9 @@ import { z } from "zod";
 import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
 
-/** The provider refused the API key (HTTP 401, or 403 for custom endpoints). The message never echoes the response. */
+/** The provider refused the API key (HTTP 401). The message never echoes the response. */
 export class KeyRejectedError extends Error {}
 
 export interface ModelListOptions {
@@ -40,7 +41,7 @@ async function openAIModels(key: string | undefined, request: NonNullable<ModelL
   if (!key) throw new Error("Connect an OpenAI API key to list its models.");
   const response = await request("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("OpenAI rejected the API key. Check it and try again.") : new Error(`OpenAI could not list models (HTTP ${response.status}).`)); }
-  const body = z.object({ data: z.array(z.object({ id: z.string(), created: z.number().optional() }).passthrough()) }).parse(await response.json());
+  const body = z.object({ data: z.array(z.object({ id: z.string(), created: z.number().optional() }).passthrough()) }).parse(await readJsonLimited(response, MAX_LIST_BYTES));
   const chat = /^(gpt-|o\d|chatgpt-)/;
   const excluded = /(audio|realtime|tts|transcribe|image|embedding|search|moderation|instruct|dall-e|whisper|computer-use)/;
   return body.data.filter(model => chat.test(model.id) && !excluded.test(model.id))
@@ -53,7 +54,7 @@ async function anthropicModels(key: string | undefined, request: NonNullable<Mod
   if (!key) throw new Error("Connect an Anthropic API key to list its models.");
   const response = await request("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" }, redirect: "error", signal });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Anthropic rejected the API key. Check it and try again.") : new Error(`Anthropic could not list models (HTTP ${response.status}).`)); }
-  const body = z.object({ data: z.array(z.object({ id: z.string(), display_name: z.string().optional() }).passthrough()) }).parse(await response.json());
+  const body = z.object({ data: z.array(z.object({ id: z.string(), display_name: z.string().optional() }).passthrough()) }).parse(await readJsonLimited(response, MAX_LIST_BYTES));
   return body.data.map(model => ({ id: model.id, label: model.display_name || model.id }));
 }
 
@@ -73,7 +74,7 @@ export interface MorphModelInfo { id: string; label: string; tools: boolean; pri
 export async function morphCatalog(request: NonNullable<ModelListOptions["request"]> = fetch, signal?: AbortSignal): Promise<MorphModelInfo[]> {
   const response = await request("https://morphllm.com/api/models/json", { redirect: "follow", signal: signal ?? AbortSignal.timeout(20_000) });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Morph could not list models (HTTP ${response.status}).`); }
-  const catalog = morphCatalogSchema.parse(await response.json());
+  const catalog = morphCatalogSchema.parse(await readJsonLimited(response, MAX_LIST_BYTES));
   const seen = new Set<string>();
   const perMillion = (value: string | undefined) => value === undefined ? undefined : Number(value) * 1_000_000;
   return catalog.data.flatMap(model => {
@@ -109,7 +110,7 @@ async function morphModels(key: string | undefined, request: NonNullable<ModelLi
   const [available, catalog] = await Promise.all([
     request(`${MORPH_BASE_URL}/models`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal }).then(async response => {
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Morph rejected the API key. Check it and try again.") : new Error(`Morph could not list models (HTTP ${response.status}).`)); }
-      return z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).parse(await response.json()).data.map(model => model.id);
+      return z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).parse(await readJsonLimited(response, MAX_LIST_BYTES)).data.map(model => model.id);
     }),
     morphCatalog(request, signal).catch(() => [] as MorphModelInfo[]),
   ]);
@@ -137,14 +138,31 @@ async function morphModels(key: string | undefined, request: NonNullable<ModelLi
 }
 
 /** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */
+/**
+ * Some providers list their models to anyone, so a working model list does not prove the key.
+ * Those that have a key-check endpoint are asked directly (OpenRouter: GET /key, 401 for a bad key).
+ */
+export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, request: NonNullable<ModelListOptions["request"]> = fetch): Promise<void> {
+  let host = "";
+  try { host = new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return; }
+  if (host !== "openrouter.ai" && !host.endsWith(".openrouter.ai")) return;
+  const response = await request(`${endpoint.baseUrl.replace(/\/$/, "")}/key`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(20_000) })
+    .catch(() => undefined);
+  if (!response) return; // unreachable now: the model list already reached it, so don't block on this
+  await response.body?.cancel().catch(() => {});
+  if (response.status === 401 || response.status === 403) throw new KeyRejectedError(`${endpoint.name} rejected the API key.`);
+}
+
 async function customModels(endpoint: CustomEndpoint | undefined, key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
   if (!endpoint) throw new Error("Set up the custom endpoint to list its models.");
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
   const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
-  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 || response.status === 403 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
-  const body = z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).safeParse(await response.json().catch(() => null));
+  // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
+  if (!response.ok) { await response.body?.cancel().catch(() => {});
+    throw (response.status === 401 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
+  const body = z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
   return body.data.data.map(model => ({ id: model.id, label: model.id })).sort((a, b) => a.id.localeCompare(b.id));
 }

@@ -110,3 +110,31 @@ test("each provider keeps its own model; the default provider's model follows th
   expect(back.model).toBe("gpt-codex");
   await workspace.shutdown();
 });
+
+test("a custom endpoint that denies listing models (403) does not count as a rejected key; 401 does", async () => {
+  const { KeyRejectedError } = await import("../../src/providers/models");
+  const endpoint = { id: "e1", name: "Gateway", baseUrl: "https://gateway.example.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const denied = listProviderModels("custom:e1", { endpoint, key: "k", request: async () => new Response("no", { status: 403 }) });
+  await expect(denied).rejects.toThrow("could not list models (HTTP 403)");
+  await denied.catch(error => expect(error).not.toBeInstanceOf(KeyRejectedError));
+  const refused = listProviderModels("custom:e1", { endpoint, key: "k", request: async () => new Response("no", { status: 401 }) });
+  await refused.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+});
+
+test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
+  const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
+  const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const seen: string[] = [];
+  const bad = checkEndpointKey(openrouter, "sk-or-bad", async (url, init) => {
+    seen.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
+    return new Response("{}", { status: 401 });
+  });
+  await bad.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(bad).rejects.toThrow("OpenRouter rejected the API key.");
+  expect(seen).toEqual(["https://openrouter.ai/api/v1/key Bearer sk-or-bad"]);
+  await checkEndpointKey(openrouter, "sk-or-good", async () => Response.json({ data: { label: "k" } }));
+  // Other endpoints are not asked.
+  let asked = false;
+  await checkEndpointKey({ ...openrouter, baseUrl: "https://api.groq.com/openai/v1" }, "k", async () => { asked = true; return new Response("", { status: 401 }); });
+  expect(asked).toBe(false);
+});

@@ -105,3 +105,16 @@ test("a chat agent gets its own tools, its own system prompt and a plain Markdow
   expect(bodies[0].messages[1].content).toContain("then write your answer");
   expect(bodies[0].messages[1].content).not.toContain("source objectives");
 });
+
+test("a cut-off answer is asked for again with a larger allowance before the pass fails", async () => {
+  const cut = () => new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "" } }], usage: { prompt_tokens: 10, completion_tokens: 10000 } }), { headers: { "Content-Type": "application/json" } });
+  const bodies: any[] = [];
+  const replies = [cut(), reply({ content: "{\"verdict\": \"safe\"}" })];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async (_url, init) => { bodies.push(JSON.parse(String(init.body))); return replies.shift()!; });
+  expect(await client.run(agent().options)).toEqual({ verdict: "safe" });
+  expect(bodies.map(body => body.max_tokens)).toEqual([10000, 32000]);
+  // Cut off twice: the pass fails as before.
+  const twice = [cut(), cut()];
+  const stubborn = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async () => twice.shift()!);
+  await expect(stubborn.run(agent().options)).rejects.toThrow("stopped before completing this pass");
+});

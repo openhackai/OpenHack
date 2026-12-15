@@ -180,6 +180,8 @@ export class LocalChats {
     // the same idle chat can't both pass the running.has check and overwrite
     // each other. Any failure during setup releases the reservation.
     if (this.running.has(chat.id)) throw new Error("This chat is already answering. Stop it or wait for the answer.");
+    // An action from a card saves the chat when it finishes; a message sent meanwhile would be lost.
+    if (this.deciding.has(chat.id)) throw new Error("An action in this chat is currently running. Send your message when it finishes.");
     const controller = new AbortController();
     const entry = { controller, done: Promise.resolve() };
     this.running.set(chat.id, entry);

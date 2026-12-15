@@ -9,9 +9,11 @@ import {
   RefreshCw,
   ShieldCheck,
   Square,
+  CircleAlert,
 } from "../components/nucleo-icons";
 import { ProviderIcon } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
+import { NewScanDialog } from "../components/NewScanDialog";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
@@ -393,6 +395,7 @@ export function ScanDetail({
     ["complete", "limited", "failed"].includes(task.state),
   ).length;
   const provider = (scan.provider ?? "openai") as ProviderRef;
+  const [rerun, setRerun] = useState(false);
   return (
     <>
       <header className="pagebar scan-bar">
@@ -443,6 +446,12 @@ export function ScanDetail({
               </Button>
             )
           )}
+          {scan.state !== "running" && (
+            <Button className="button" disabled={busy} onClick={() => setRerun(true)}>
+              <RefreshCw size={12} />
+              Run again
+            </Button>
+          )}
           {open.length > 0 && (
             <CopyForAgent
               label={
@@ -470,6 +479,19 @@ export function ScanDetail({
           </Button>
         </div>
       </header>
+      {rerun && (
+        <NewScanDialog
+          title="Run this scan again"
+          initialPath={scan.root}
+          initialProvider={provider}
+          initialModel={scan.model}
+          onClose={() => setRerun(false)}
+          onStarted={(started) => {
+            setRerun(false);
+            window.location.hash = `/scans/${encodeURIComponent(started.id)}`;
+          }}
+        />
+      )}
       <nav className="view-tabs" aria-label="Scan views">
         <button
           type="button"
@@ -487,6 +509,15 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
+      {view === "findings" && scan.state === "running" && listed.length > 0 && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            This scan is still running, so these findings are not final. More can appear, duplicates are merged and some can
+            change or drop out before it finishes.
+          </span>
+        </div>
+      )}
       {view === "overview" ? (
         <Overview scan={scan} />
       ) : findingsError ? (

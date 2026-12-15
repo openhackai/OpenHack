@@ -10,11 +10,17 @@ export interface NumberInputProps {
   required?: boolean;
   disabled?: boolean;
   "aria-label"?: string;
+  /** Step for the buttons and arrow keys; 1 by default. */
+  step?: number;
+  /** Decimal places shown and accepted; 0 (whole numbers) by default. */
+  fractionDigits?: number;
 }
 export function NumberInput({
   value,
   onValueChange,
   "aria-label": label,
+  step = 1,
+  fractionDigits = 0,
   ...props
 }: NumberInputProps) {
   return (
@@ -22,9 +28,9 @@ export function NumberInput({
       {...props}
       value={Number.isFinite(value) ? value : null}
       onValueChange={(next) => onValueChange(next ?? Number.NaN)}
-      step={1}
-      smallStep={1}
-      format={{ useGrouping: false, maximumFractionDigits: 0 }}
+      step={step}
+      smallStep={step}
+      format={{ useGrouping: false, maximumFractionDigits: fractionDigits }}
       className="number-field"
     >
       <NumberField.Group className="control-field number-group">

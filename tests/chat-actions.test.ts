@@ -88,7 +88,7 @@ test("the chat works with zero scans, can act, and uses the chosen model", async
 });
 
 test("a risky action becomes a card that only runs on Run, and Cancel does nothing", async () => {
-  const pentest = { name: "Local shop", target_url: "http://localhost:18766", scope: "", description: "", authorized_by: "Kartik", reference: "", destructive: false, max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0, recon_minutes: -1, start_run: false };
+  const pentest = { name: "Local shop", target_url: "http://localhost:18766", scope: "", description: "", authorized_by: "Kartik", reference: "", destructive: false, max_requests_per_second: 0, budget_minutes: 0, budget_usd: 0, start_run: false };
   const seen = { results: [] as unknown[] };
   const app = await fixture(scripted([["create_pentest", pentest], ["create_pentest", { ...pentest, name: "Second" }]], seen));
   const { chat } = await (await fetch(`${app.url}/api/chats`, { method: "POST", headers, body: JSON.stringify({ message: "Pentest my local shop, I own it", provider: "codex", root: null }) })).json() as { chat: Chat };

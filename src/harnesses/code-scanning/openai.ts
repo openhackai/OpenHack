@@ -2,6 +2,7 @@ import { z } from "zod";
 import { systemPrompt } from "./prompts";
 
 import { scanTools, scanToolSet, type ToolSet } from "./tools";
+import { MAX_COMPLETION_BYTES, readJsonLimited } from "../../providers/bounded-json";
 const tools = scanTools.map(tool => ({type: "function", strict: true, ...tool}));
 export interface AgentOptions<T> {
   name: string; prompt: string; schema: z.ZodType<T>; signal: AbortSignal; steps: number;
@@ -69,7 +70,7 @@ export class OpenAIClient implements AgentClient {
           method: "POST", headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json" },
           body: JSON.stringify(body), redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
         });
-        if (response.ok) return responseSchema.parse(await response.json());
+        if (response.ok) return responseSchema.parse(await readJsonLimited(response, MAX_COMPLETION_BYTES, "OpenAI"));
       } catch (error: any) {
         if (signal.aborted) throw signal.reason;
         const transient = error instanceof TypeError || ["TimeoutError", "AbortError"].includes(error?.name) || ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EPIPE"].includes(error?.code);
@@ -88,7 +89,7 @@ export class OpenAIClient implements AgentClient {
       // Do not echo response bodies: provider errors may contain source or credentials.
       let detail = "";
       if (response.status === 400) {
-        const value: unknown = await response.json().catch(() => null);
+        const value: unknown = await readJsonLimited(response, 1024 * 1024).catch(() => null);
         const body = value && typeof value === "object" ? value as {error?: {param?: unknown}} : {};
         const param = body.error?.param;
         // Only known API field names; never reflect the provider message or arbitrary values.
