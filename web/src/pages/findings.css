@@ -408,6 +408,14 @@
 .fd-meta-value.truncate {
   display: inline-block;
 }
+.fd-badges { gap: 6px; }
+.fd-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px;
+  font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap;
+}
+.fd-badge-good { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.fd-badge-warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.fd-badge-muted { color: var(--fg-3); background: color-mix(in srgb, var(--fg-3) 14%, transparent); }
 .fd-meta .validation {
   color: var(--fg);
 }
@@ -669,6 +677,10 @@
 .fd-snippet-head strong { font-weight: 500; font-size: 13px; color: var(--fg); }
 .fd-snippet-head > span, .fd-snippet-head > code { font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
 .fd-snippet-head .button { margin-inline-start: auto; }
+.fd-snippet.is-bare { position: relative; }
+.fd-snippet.is-bare .fd-snippet-head { position: absolute; top: 8px; right: 8px; z-index: 1; margin: 0; }
+.fd-evidence-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.fd-evidence-head h3 { margin-bottom: 0; }
 .fd-code-scroll { border: 1px solid #292929; border-radius: 12px; background: #000; color: #d4d4d4; overflow-x: auto; scrollbar-width: thin; }
 .fd-code-scroll pre {
   display: flex; width: max-content; min-width: 100%; gap: 16px;
@@ -689,9 +701,21 @@
 .fd-inline-code .fd-inline-copy { display: inline-flex; height: 18px; min-height: 0; padding: 0 2px; vertical-align: middle; color: var(--fg-3); background: transparent; border: 0; }
 .fd-inline-copy > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 
+/* With a pointer the copy button takes no room in the sentence: it sits over the
+   end of its code chip and shows on hover. Touch keeps it in the text flow. */
 @media (hover: hover) {
-  .fd-inline-code .fd-inline-copy { opacity: 0; }
-  .fd-inline-code:hover .fd-inline-copy, .fd-inline-code:focus-within .fd-inline-copy { opacity: 1; }
+  .fd-inline-code { position: relative; }
+  .fd-inline-code .fd-inline-copy {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    padding: 0 3px;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(var(--chip), var(--chip)), var(--bg);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .fd-inline-code:hover .fd-inline-copy, .fd-inline-code:focus-within .fd-inline-copy { opacity: 1; pointer-events: auto; }
 }
 
 /* Source editor: open a finding's file:line in the user's local editor. */

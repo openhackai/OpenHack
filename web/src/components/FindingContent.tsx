@@ -21,7 +21,8 @@ export function CodeSnippet({ source, language, location, startLine, title }: {
 }) {
   const text = typeof source === "string" ? source : asText(source);
   const lines = text.replace(/\n$/, "").split("\n");
-  return <div className="fd-snippet">
+  // With nothing else in its header, Copy sits in the code box's corner rather than on a row of its own.
+  return <div className={title || location ? "fd-snippet" : "fd-snippet is-bare"}>
     <div className="fd-snippet-head">
       {title && <strong>{title}</strong>}
       {location && <><span>Location</span><code>{location}</code></>}
@@ -34,6 +35,49 @@ export function CodeSnippet({ source, language, location, startLine, title }: {
       </pre>
     </div>
   </div>;
+}
+
+/**
+ * A request or response section: the heading and Copy on one row. Engines often describe the
+ * exchange in a sentence rather than quoting it, so a sentence reads as prose (its JSON as inline
+ * code) and only a raw HTTP message gets the code view.
+ */
+export function Evidence({ heading, source }: { heading: string; source: unknown }) {
+  const text = (typeof source === "string" ? source : asText(source)).replace(/\n$/, "");
+  const raw = looksLikeHttp(text);
+  return <section className="fd-section fd-evidence">
+    <div className="fd-evidence-head">
+      <h3>{heading}</h3>
+      <CopyForAgent markdown={() => text} label="Copy" />
+    </div>
+    {raw
+      ? <div className="fd-code-scroll" tabIndex={0} aria-label={heading}>
+          <pre>
+            <span className="fd-line-numbers" aria-hidden="true">{text.split("\n").map((_, i) => i + 1).join("\n")}</span>
+            <SourceCode language="http">{text}</SourceCode>
+          </pre>
+        </div>
+      : <FindingMarkdown>{inlineJson(text.trim().replace(/`/g, "'"))}</FindingMarkdown>}
+  </section>;
+}
+
+/** Wrap each outermost {...} in a sentence (nested braces included) as inline code. */
+function inlineJson(text: string): string {
+  let out = "", depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "{") { if (depth++ === 0) { out += text.slice(start, i); start = i; } }
+    else if (text[i] === "}" && depth > 0 && --depth === 0) { out += "`" + text.slice(start, i + 1) + "`"; start = i + 1; }
+  }
+  return out + text.slice(start);
+}
+
+/** A raw HTTP message: a request line, a status line, or header lines. */
+function looksLikeHttp(text: string): boolean {
+  const first = text.trimStart().split("\n", 1)[0] ?? "";
+  return /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE) \S+/.test(first)
+    || /^HTTP\/\d/.test(first)
+    || /^curl\s/.test(first)
+    || /^[A-Za-z-]+: .+\n[A-Za-z-]+: /m.test(text);
 }
 
 /** Coerce any value to plain text for a code block, never throwing. */

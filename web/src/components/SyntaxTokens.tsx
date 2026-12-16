@@ -20,6 +20,13 @@ const AUTO_SUBSET = ["javascript", "typescript", "python", "go", "java", "ruby",
 /** Cheap, exact sniffs for the shapes pentest evidence usually has. */
 function sniff(text: string): string {
   const start = text.trimStart().slice(0, 200);
+  // A script names its interpreter on its first line; that holds however long the script is.
+  const shebang = /^#!(?:\S*\/)?(?:env\s+(?:-\S+\s+)*)?(\S+)/.exec(start)?.[1] ?? "";
+  if (/^python/.test(shebang)) return "python";
+  if (/^(ba|z|da)?sh$/.test(shebang)) return "bash";
+  if (/^(node|deno|bun)$/.test(shebang)) return "javascript";
+  if (/^ruby$/.test(shebang)) return "ruby";
+  if (/^php$/.test(shebang)) return "php";
   if (/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+ HTTP\/\d|^HTTP\/\d(\.\d)? \d{3}/.test(start)) return "http";
   if (/^[[{]/.test(start)) {
     try { JSON.parse(text); return "json"; } catch { /* not JSON */ }
