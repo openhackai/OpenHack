@@ -6,8 +6,8 @@ import { request } from "../api";
 import { routeHash, type Page } from "../App";
 import { projectOptions } from "../project-options";
 import type { ThemeChoice } from "./SidebarMenu";
-import { Clock, File, GitHub, IconNavHome, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Monitor, Moon, Search, Sun } from "./nucleo-icons";
-import { GroundMark, Severity, relative } from "./ui";
+import { Clock, File, GitHub, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Monitor, Moon, Search, Sun } from "./nucleo-icons";
+import { GoldGroundMark, GroundMark, Severity, relative } from "./ui";
 
 interface Result {
   key: string;
@@ -21,7 +21,7 @@ interface Result {
 }
 
 const PAGES: { page: Page; label: string; icon: ReactNode }[] = [
-  { page: "home", label: "Home", icon: <IconNavHome size={16} /> },
+  { page: "home", label: "OpenHack Assistant", icon: <GoldGroundMark size={16} /> },
   { page: "dashboard", label: "Dashboard", icon: <IconNavOverview size={16} /> },
   { page: "scans", label: "Scans", icon: <IconNavScans size={16} /> },
   { page: "findings", label: "Findings", icon: <IconNavShield size={16} /> },

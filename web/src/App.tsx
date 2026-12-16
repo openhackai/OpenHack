@@ -15,9 +15,8 @@ import type {
 } from "../../src/shared/contracts";
 import type { PentestFindingRecord, PentestFindingsResponse } from "../../src/shared/pentest";
 import { request, errorMessage } from "./api";
-import { GroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
+import { GroundMark, GoldGroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
 import {
-  IconNavHome,
   IconNavOverview,
   IconNavPentests,
   IconNavProjects,
@@ -73,7 +72,7 @@ export function navigate(page: Page, id?: string, sub?: string) {
 export { replaceRoute };
 
 const NAV_ITEMS = [
-  { page: "home", label: "Home", Icon: IconNavHome },
+  { page: "home", label: "OpenHack Assistant", Icon: GoldGroundMark },
   { page: "dashboard", label: "Dashboard", Icon: IconNavOverview },
   { page: "scans", label: "Scans", Icon: IconNavScans },
   { page: "findings", label: "Findings", Icon: IconNavShield },

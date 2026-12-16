@@ -1,6 +1,6 @@
 import { Input } from "./controls/Input";
 import { Search, ShieldCheck } from "./nucleo-icons";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 /** Official OpenHack mark (company/app components/v2/icons.tsx#IconOpenHackMark). */
 export function GroundMark({ size = 14 }: { size?: number }) {
@@ -14,6 +14,23 @@ export function GroundMark({ size = 14 }: { size?: number }) {
       className="ground-mark"
     >
       <path d="M1 108V90.25H73.75V0.999988H91.5V90.25H164.25V108H1ZM46 179.25V161.5H119.25V179.25H46ZM23.5 143.5V125.75H141.75V143.5H23.5Z" />
+    </svg>
+  );
+}
+
+/** The OpenHack mark in gold, for OpenHack Assistant. */
+export function GoldGroundMark({ size = 14 }: { size?: number }) {
+  const gradient = useId();
+  return (
+    <svg viewBox="-14 -6.5 193 193" width={size} height={size} aria-hidden="true" className="ground-mark">
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#ffe29a" />
+          <stop offset="50%" stopColor="#e8b04a" />
+          <stop offset="100%" stopColor="#b9801f" />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${gradient})`} d="M1 108V90.25H73.75V0.999988H91.5V90.25H164.25V108H1ZM46 179.25V161.5H119.25V179.25H46ZM23.5 143.5V125.75H141.75V143.5H23.5Z" />
     </svg>
   );
 }

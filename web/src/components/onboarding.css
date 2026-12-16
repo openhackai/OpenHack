@@ -36,7 +36,20 @@
   color: var(--fg-3);
 }
 .setup-skip {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  color: var(--fg-2);
+}
+.setup-skip:hover:not(:disabled) {
+  color: var(--fg);
+}
+.setup-skip svg {
+  transition: transform 160ms ease;
+}
+.setup-skip:hover:not(:disabled) svg {
+  transform: translateX(2px);
 }
 /* Progress: one dot per step; the current one stretches into a pill. */
 .setup-dots {

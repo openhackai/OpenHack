@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { Button, Input } from "./controls";
-import { ArrowLeft, Check, ChevronRight, Copy, Folder, Play, Plus, RefreshCw, Search } from "./nucleo-icons";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, Play, Plus, RefreshCw, Search } from "./nucleo-icons";
 import { BrandMark, ProviderIcon } from "./provider-icons";
 import { ErrorBanner, GroundMark, Loading } from "./ui";
 import {
@@ -230,6 +230,9 @@ export function Onboarding({
   const status = statusOf(selectedRef);
   const connected = setupOptions.filter((option) => statusOf(refFor(option, settings))?.ready);
   const defaultReady = !!statusOf(settings?.provider)?.ready;
+  // Continuing from the list uses the default provider when it is connected,
+  // otherwise the first connected one, so any connection lets setup proceed.
+  const continueRef = defaultReady ? settings?.provider : connected.length ? refFor(connected[0]!, settings) : undefined;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -499,14 +502,14 @@ export function Onboarding({
     await perform(async (signal) => {
       if (step === 0) {
         if (!selected) {
-          // From the list, continue with the connected default provider.
-          if (!defaultReady) throw new Error("Choose a provider.");
-          if (provider !== settings.provider) {
+          // From the list, continue with a connected provider (the default if it is).
+          if (!continueRef) throw new Error("Choose a provider.");
+          if (provider !== continueRef) {
             setModelChoice("");
             setModelId("");
           }
-          setProvider(settings.provider);
-          return go(1, { provider: settings.provider });
+          setProvider(continueRef);
+          return go(1, { provider: continueRef });
         }
         const result = await connect(selected, settings, signal);
         if (!result || !action.owns(signal)) return;
@@ -573,7 +576,7 @@ export function Onboarding({
   const canContinue = (() => {
     if (busy || !settings) return false;
     if (step === 0) {
-      if (!selected) return defaultReady;
+      if (!selected) return !!continueRef;
       if (status?.ready) return true;
       if (selected.kind === "subscription") return false;
       if (selected.kind === "custom") return !!baseUrl.trim();
@@ -598,12 +601,12 @@ export function Onboarding({
   const footerNote =
     step === 0
       ? connected.length
-        ? `${connected.length} connected${defaultReady && settings ? ` · ${providerLabel(settings.provider, settings.customEndpoints)} is the default` : ""}`
+        ? `${connected.length} connected${continueRef && settings ? ` · Continue uses ${providerLabel(continueRef, settings.customEndpoints)}` : ""}`
         : "You can change this later in Settings."
       : step === 1
         ? provider && settings ? `Using ${providerLabel(provider, settings.customEndpoints)}` : ""
         : step === 2
-          ? settings ? `Read-only. Relevant excerpts are sent to ${providerLabel(settings.provider, settings.customEndpoints)}.` : ""
+          ? "Read-only."
           : "Usage counts against your provider’s plan or billing.";
   const statusLabel = status?.ready ? "Connected" : selected?.kind === "subscription" ? "Not signed in" : "Not connected";
 
@@ -613,16 +616,6 @@ export function Onboarding({
   return (
     <SetupFrame aside={
       <div className="setup-aside">
-        {/* A provider and model are saved by now, so the rest can wait. */}
-        {step >= 2 && (
-          <Button
-            className="text-button setup-skip"
-            disabled={busy}
-            onClick={() => void remember({ done: true }).then(onSkip)}
-          >
-            Skip for now
-          </Button>
-        )}
         <ol className="setup-dots" aria-label={`Step ${step + 1} of ${steps.length}`}>
           {steps.map((label, index) => (
             <li key={label} data-state={index === step ? "current" : index < step ? "done" : "todo"} aria-current={index === step ? "step" : undefined} />
@@ -1036,6 +1029,13 @@ export function Onboarding({
         <div className="setup-footer">
           <span>{footerNote}</span>
           <div>
+            {/* A provider and model are saved by now, so choosing a project can wait. */}
+            {step === 2 && (
+              <Button className="text-button setup-skip" disabled={busy} onClick={() => void remember({ done: true }).then(onSkip)}>
+                Skip for now
+                <ArrowRight size={13} />
+              </Button>
+            )}
             <Button className="button" disabled={busy} onClick={back}>
               Back
             </Button>
