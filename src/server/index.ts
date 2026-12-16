@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { LocalWorkspace } from "../core/workspace";
 import type { LocalPentests } from "../harnesses/pentest/pentests";
 import type { CredentialProvider } from "../core/credentials";
+import { AccountError, type OpenHackAccount } from "../core/account";
 import { KeyRejectedError } from "../providers/models";
 import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementInput, type EngagementPatch } from "../shared/pentest";
@@ -23,7 +24,9 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
-> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"] };
+> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
+
+export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "signOut">;
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
@@ -74,6 +77,7 @@ function errorStatus(error: Error): number {
   if (error instanceof HttpError) return error.status;
   if (error instanceof DirectoryListingError) return error.status;
   if (error instanceof FolderPickerError) return error.status;
+  if (error instanceof AccountError) return error.status;
   if (error instanceof z.ZodError) return 400;
   if (/not found|no saved scan/i.test(error.message)) return 404;
   if (/already answering|not answering/i.test(error.message)) return 409;
@@ -326,6 +330,17 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           }
           throw new HttpError(404, "API route not found.");
         }
+        if (path === "/api/account" || path.startsWith("/api/account/")) {
+          const account = workspace.account;
+          if (!account) throw new HttpError(404, "OpenHack sign-in is not available in this install.");
+          if (path === "/api/account" && method === "GET") return json({ account: await account.view() });
+          if ((path === "/api/account/sign-in" || path === "/api/account/sign-out") && method === "POST") {
+            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "This action expects an empty JSON object.");
+            return json({ account: path.endsWith("/sign-in") ? await account.startSignIn() : await account.signOut() });
+          }
+          if (!["/api/account", "/api/account/sign-in", "/api/account/sign-out"].includes(path)) throw new HttpError(404, "API route not found.");
+          throw new HttpError(405, "Method not allowed.");
+        }
         if (path === "/api/settings") {
           if (method === "GET") return json({ settings: await workspace.getSettings() });
           if (method === "PATCH") return json({ settings: await workspace.updateSettings(settingsPatchSchema.parse(await body(request))) });
@@ -396,7 +411,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         const message = error instanceof z.ZodError
           ? "Invalid request data. Check the supplied fields and values."
           : error instanceof URIError ? "The URL is malformed."
-          : status >= 500 && !(error instanceof HttpError) && !(error instanceof FolderPickerError) ? "The local request could not be completed. Check the OpenHack data directory and try again."
+          : status >= 500 && !(error instanceof HttpError) && !(error instanceof FolderPickerError) && !(error instanceof AccountError) ? "The local request could not be completed. Check the OpenHack data directory and try again."
           : error.message;
         return json({ error: message }, error instanceof URIError ? 400 : status);
       }

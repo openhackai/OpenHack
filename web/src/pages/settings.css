@@ -15,9 +15,13 @@
   max-width: 1536px;
   margin: 0 auto;
 }
+/* The same centred 1600px column as the page title above, so wide windows stay aligned. */
 .settings-cards {
   flex: 1;
   min-width: 0;
+  width: 100%;
+  max-width: 1536px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -157,6 +161,12 @@
 /* The first section sits right under the tabs, without a divider. */
 .settings-card:first-child {
   border-top: 0;
+}
+/* The rule runs edge to edge; the tabs themselves start where the title does. */
+@media (min-width: 1700px) {
+  .view-tabs.settings-tabs {
+    padding-inline: max(32px, calc((100% - 1600px) / 2 + 32px));
+  }
 }
 .settings-tabs a {
   display: flex;
@@ -414,4 +424,16 @@
   min-width: 72px;
   font-size: 13px;
   color: var(--fg-3);
+}
+
+.account-code {
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--fg);
+}
+.account-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }

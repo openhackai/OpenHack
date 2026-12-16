@@ -5,7 +5,7 @@ import { GlobalShortcuts, MOD, NAV_SHORTCUT_LETTERS, ShortcutHint, isMac } from 
 import { FindPalette } from "./components/FindPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NotFoundPage } from "./components/StatusPage";
-import { SidebarMenu, type ThemeChoice } from "./components/SidebarMenu";
+import { SidebarLinks, type ThemeChoice } from "./components/SidebarMenu";
 import type {
   FindingRecord,
   FindingsResponse,
@@ -346,8 +346,9 @@ export function App() {
             <GroundMark size={16} />
             <span>OpenHack Pro</span>
           </a>
-          <SidebarMenu
+          <SidebarLinks
             rail={rail}
+            settingsHref={routeHash("settings")}
             active={route.page === "settings"}
             theme={theme}
             onThemeChange={setTheme}

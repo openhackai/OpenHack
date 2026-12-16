@@ -16,13 +16,15 @@ import {
 import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
+import { OpenHackAccountSettings } from "../components/OpenHackAccount";
 
-/** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace. */
+/** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
   ["provider", "Provider"],
   ["instructions", "System instructions"],
   ["limits", "Limits"],
   ["workspace", "Workspace"],
+  ["account", "OpenHack account"],
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
@@ -170,6 +172,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 
               {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
+              {tab === "account" && <OpenHackAccountSettings />}
             </div>
           </div>
         </div>

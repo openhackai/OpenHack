@@ -13,7 +13,7 @@ const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
 /**
  * Projects (company/app Repositories list): every folder scanned on this
- * machine, with its open findings and latest scan. A project opens its scans.
+ * machine, with its open findings and latest scan. A project opens its latest scan.
  */
 export function ProjectsPage({
   scans,
@@ -88,7 +88,7 @@ export function ProjectsPage({
               </thead>
               <tbody>
                 {filtered.map((project) => {
-                  const href = `${routeHash("scans")}?project=${encodeURIComponent(project.root)}`;
+                  const href = routeHash("scans", project.latest.id);
                   const counts = project.open.filter((item) => item.count);
                   return (
                     <tr
@@ -134,14 +134,6 @@ export function ProjectsPage({
                       <td className="muted">{project.scans}</td>
                       <td>
                         <span className="project-actions">
-                          <Button
-                            className="button icon-button"
-                            aria-label={`Scan ${project.name} again`}
-                            title="Scan again"
-                            onClick={() => setScanPath(project.root)}
-                          >
-                            <Play size={11} />
-                          </Button>
                           <ChevronRight size={12} className="project-chevron" />
                         </span>
                       </td>

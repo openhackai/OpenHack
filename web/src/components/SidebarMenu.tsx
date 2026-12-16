@@ -1,5 +1,4 @@
-import { Menu } from "@base-ui/react/menu";
-import { ChevronRight, File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
+import { File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
 
 const LINKS = [
   { href: "https://openhack.com/docs", label: "Docs", Icon: File },
@@ -15,90 +14,70 @@ const THEMES = [
 ] as const;
 
 /**
- * Sidebar "More" menu (company/app v2 account menu): a quiet row at the bottom
- * of the sidebar (a dots button on the collapsed rail): Docs, GitHub, Settings,
- * and the theme switch.
+ * The bottom of the sidebar, shown in place: Docs, GitHub, Settings and the
+ * theme switch. On the collapsed rail the links are icons and the theme switch
+ * is one button that steps through the three themes.
  */
-export function SidebarMenu({
+export function SidebarLinks({
   rail,
+  settingsHref,
   active,
   theme,
   onThemeChange,
 }: {
   rail: boolean;
-  /** The current page lives in this menu (Settings). */
+  settingsHref: string;
+  /** Settings is the current page. */
   active: boolean;
   theme: ThemeChoice;
   onThemeChange: (theme: ThemeChoice) => void;
 }) {
+  const index = Math.max(0, THEMES.findIndex((item) => item.value === theme));
+  const current = THEMES[index]!;
+  const next = THEMES[(index + 1) % THEMES.length]!;
   return (
-    <Menu.Root>
-      <Menu.Trigger
-        className="sidebar-menu-trigger"
-        aria-label="Settings"
-        data-active={active ? "true" : undefined}
-        title={rail ? "Settings" : undefined}
-      >
-        <IconNavSettings size={16} className="sidebar-menu-gear" aria-hidden="true" />
-        <span className="sidebar-menu-label">Settings</span>
-        <span className="sidebar-menu-dots" aria-hidden="true">
-          <ChevronRight size={14} />
-        </span>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner
-          className="select-positioner"
-          side={rail ? "right" : "top"}
-          align={rail ? "end" : "start"}
-          sideOffset={rail ? 12 : 8}
-          collisionPadding={8}
+    <>
+      {LINKS.map(({ href, label, Icon }) => (
+        <a key={href} className="sidebar-link" href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={rail ? label : undefined}>
+          <Icon size={16} />
+          <span>{label}</span>
+        </a>
+      ))}
+      <a className="sidebar-link" href={settingsHref} aria-label="Settings" title={rail ? "Settings" : undefined} aria-current={active ? "page" : undefined}>
+        <IconNavSettings size={16} />
+        <span>Settings</span>
+      </a>
+      {rail ? (
+        <button
+          type="button"
+          className="sidebar-link sidebar-theme-step"
+          aria-label={`${current.label}. Switch to ${next.label.toLowerCase()}`}
+          title={`${current.label}. Click for ${next.label.toLowerCase()}`}
+          onClick={() => onThemeChange(next.value)}
         >
-          <Menu.Popup className="sidebar-menu">
-            {LINKS.map(({ href, label, Icon }) => (
-              <Menu.LinkItem
-                key={href}
-                className="sidebar-menu-item"
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                closeOnClick
+          <current.Icon size={16} />
+        </button>
+      ) : (
+        <div className="sidebar-theme">
+          <div className="theme-segments" role="radiogroup" aria-label="Theme">
+            {THEMES.map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={theme === value}
+                aria-label={label}
+                title={label}
+                className="theme-segment"
+                data-checked={theme === value ? "" : undefined}
+                onClick={() => onThemeChange(value)}
               >
-                {label}
-                <Icon size={16} />
-              </Menu.LinkItem>
+                <Icon size={12} />
+              </button>
             ))}
-            <Menu.Separator className="sidebar-menu-divider" />
-            <Menu.Item
-              className="sidebar-menu-item"
-              onClick={() => { window.location.hash = "/settings"; }}
-            >
-              Settings
-              <IconNavSettings size={16} />
-            </Menu.Item>
-            <div className="sidebar-menu-theme">
-              Theme
-              <Menu.RadioGroup
-                className="theme-segments"
-                aria-label="Theme"
-                value={theme}
-                onValueChange={(value) => onThemeChange(value as ThemeChoice)}
-              >
-                {THEMES.map(({ value, label, Icon }) => (
-                  <Menu.RadioItem
-                    key={value}
-                    value={value}
-                    aria-label={label}
-                    title={label}
-                    className="theme-segment"
-                  >
-                    <Icon size={12} />
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            </div>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
