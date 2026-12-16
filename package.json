@@ -37,6 +37,7 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@tanstack/react-virtual": "3.13.6",
+    "@xyflow/react": "^13.1.0",
     "highlight.js": "11.11.2",
     "ignore": "^7.0.16",
     "lowlight": "^3.3.0",

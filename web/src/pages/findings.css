@@ -409,6 +409,7 @@
   display: inline-block;
 }
 .fd-badges { gap: 6px; }
+.fd-severity-note { margin: 8px 0 0; color: var(--fg-3); font-size: 13px; }
 .fd-badge {
   display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px;
   font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap;
