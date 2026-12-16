@@ -71,6 +71,21 @@ const morphCatalogSchema = z.object({ data: z.array(z.object({
 export interface MorphModelInfo { id: string; label: string; tools: boolean; prices?: { input: number; cachedInput: number; output: number } }
 
 /** Morph's catalog (morphllm.com/api/models/json), one entry per model; batch variants are left out. */
+/**
+ * A Morph model's prices (USD per million tokens). Morph's API reports tokens, not
+ * cost, and its catalog leaves out some models a key can use, such as
+ * `morph-kimik3-abliterated`. Those are priced as the nearest listed model their ID
+ * extends (`morph-kimik3`), so cost estimates and spend limits still apply.
+ */
+export function morphPrices(catalog: readonly MorphModelInfo[], model: string): MorphModelInfo["prices"] {
+  const priced = new Map(catalog.flatMap(item => item.prices ? [[item.id, item.prices] as const] : []));
+  for (let id = model; id.includes("-"); id = id.slice(0, id.lastIndexOf("-"))) {
+    const prices = priced.get(id);
+    if (prices) return prices;
+  }
+  return undefined;
+}
+
 export async function morphCatalog(request: NonNullable<ModelListOptions["request"]> = fetch, signal?: AbortSignal): Promise<MorphModelInfo[]> {
   const response = await request("https://morphllm.com/api/models/json", { redirect: "follow", signal: signal ?? AbortSignal.timeout(20_000) });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Morph could not list models (HTTP ${response.status}).`); }

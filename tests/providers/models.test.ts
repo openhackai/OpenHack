@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listProviderModels } from "../../src/providers/models";
+import { listProviderModels, morphPrices } from "../../src/providers/models";
 import type { CliRequest } from "../../src/providers/cli-process";
 import { LocalWorkspace } from "../../src/core/workspace";
 
@@ -137,4 +137,20 @@ test("an OpenRouter key is checked on its key endpoint, since its model list is 
   let asked = false;
   await checkEndpointKey({ ...openrouter, baseUrl: "https://api.groq.com/openai/v1" }, "k", async () => { asked = true; return new Response("", { status: 401 }); });
   expect(asked).toBe(false);
+});
+
+test("Morph models missing from the catalog are priced as the model they extend", () => {
+  const kimi = { input: 1.324, cachedInput: 0.326, output: 9 };
+  const fast = { input: 6, cachedInput: 0.6, output: 22.5 };
+  const catalog = [
+    { id: "morph-kimik3", label: "Kimi K3", tools: true, prices: kimi },
+    { id: "morph-kimik3-fast", label: "Kimi K3 Fast", tools: true, prices: fast },
+    { id: "morph-v3-fast", label: "v3 Fast Apply", tools: false },
+  ];
+  expect(morphPrices(catalog, "morph-kimik3")).toEqual(kimi);
+  expect(morphPrices(catalog, "morph-kimik3-fast")).toEqual(fast);
+  expect(morphPrices(catalog, "morph-kimik3-abliterated")).toEqual(kimi);
+  expect(morphPrices(catalog, "morph-kimik3-fast-abliterated")).toEqual(fast);
+  expect(morphPrices(catalog, "morph-v3-fast")).toBeUndefined();
+  expect(morphPrices(catalog, "kimi-latest")).toBeUndefined();
 });

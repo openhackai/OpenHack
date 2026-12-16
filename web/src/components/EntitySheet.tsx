@@ -243,7 +243,8 @@ function RunView({ pentestId, runId, findings, onOpen }: { pentestId: string; ru
         ["Phase", run.phase],
         ["Model", `${run.provider ? `${run.provider} · ` : ""}${run.model}`],
         ["Duration", runDuration(run.startedAt, run.finishedAt)],
-        ...(run.estimatedCostUsd !== undefined ? [["Cost", money(run.estimatedCostUsd)] as [string, ReactNode]] : []),
+        ...(run.costUnknown ? [["Cost", "Unknown: no published model price"] as [string, ReactNode]]
+          : run.estimatedCostUsd !== undefined ? [["Cost", money(run.estimatedCostUsd)] as [string, ReactNode]] : []),
       ]} />
       <ErrorBanner message={run.error ?? null} />
       <section className="sheet-section">

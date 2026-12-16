@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
-import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog } from "../providers/models";
+import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
 import { MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
@@ -159,7 +159,7 @@ export class LocalWorkspace {
     if (provider === "openai") return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high"};
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
-      const prices = await morphCatalog().then(catalog => catalog.find(item => item.id === model)?.prices).catch(() => undefined);
+      const prices = await morphCatalog().then(catalog => morphPrices(catalog, model)).catch(() => undefined);
       return {ok: true, label: "Morph", ref: provider, model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
     }
     const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
@@ -368,7 +368,7 @@ export class LocalWorkspace {
   private async scanLimits(settings: Settings): Promise<ScanLimits> {
     const cli = settings.provider === "codex" || settings.provider === "claude-code";
     let prices: ScanLimits["prices"];
-    if (settings.provider === "morph") prices = await morphCatalog().then(catalog => catalog.find(item => item.id === settings.model)?.prices).catch(() => undefined);
+    if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
   }
