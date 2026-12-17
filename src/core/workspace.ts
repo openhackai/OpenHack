@@ -163,7 +163,13 @@ export class LocalWorkspace {
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
-    if (provider === "openai") return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high"};
+    if (provider === "openai") {
+      // Opt-in for organizations approved for OpenAI's Daybreak program (e.g. daybreak_blue): an explicit
+      // program fails for organizations without it, so it is never sent unless this is set.
+      const program = process.env.OPENHACK_OPENAI_CYBER_PROGRAM?.trim();
+      const accessProgram = program && /^[a-z_]{1,40}$/.test(program) ? program : undefined;
+      return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high", ...(accessProgram ? {accessProgram} : {})};
+    }
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
       const prices = await morphCatalog().then(catalog => morphPrices(catalog, model)).catch(() => undefined);
