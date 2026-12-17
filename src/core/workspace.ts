@@ -17,6 +17,11 @@ import { readCredentials, effectiveCredentials, saveCredential, removeCredential
 import { LocalChats } from "./chats";
 import { LocalPentests, type PentestModel, type PentestsOptions } from "../harnesses/pentest/pentests";
 import { OpenHackAccount, type AccountOptions } from "./account";
+
+/** Sign-in with OpenHack and its pentest mailbox stay hidden until OPENHACK_ACCOUNT=1: the hosted side is not live yet. */
+export function accountEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OPENHACK_ACCOUNT?.trim() === "1";
+}
 import type { ChatAsk } from "../shared/chat";
 import { atomicJson, dataHome, isMissing, privateDirectory, processLock, readRegular, regularDirectory } from "./files";
 
@@ -29,7 +34,7 @@ export interface WorkspaceOptions {
   checkEndpointKey?: typeof checkEndpointKey;
   /** Overrides for the pentest harness (tests use a fake harness). */
   pentests?: Partial<Omit<PentestsOptions, "home">>;
-  /** Overrides for the OpenHack account (tests use a fake app). */
+  /** Overrides for the OpenHack account (tests use a fake app). Giving them turns the account on. */
   account?: Omit<AccountOptions, "home">;
 }
 interface ActiveScan { report: Report; abort: AbortController; control: ScanControl; done: Promise<Report> }
@@ -51,7 +56,8 @@ export class LocalWorkspace {
   /** Pentests run the Python pentest harness; they use the OpenAI API key and OpenAI model from settings. */
   readonly pentests: LocalPentests;
   /** The optional OpenHack sign-in; it only unlocks hosted extras such as pentest inbox addresses. */
-  readonly account: OpenHackAccount;
+  /** The optional OpenHack account: off unless OPENHACK_ACCOUNT=1 (its hosted mailbox is not live yet). */
+  readonly account?: OpenHackAccount;
 
   constructor(options: WorkspaceOptions = {}) {
     this.home = dataHome(options.home);
@@ -59,11 +65,12 @@ export class LocalWorkspace {
     this.checkProvider = !options.clientFactory;
     this.modelLister = options.listModels ?? listProviderModels;
     this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
-    this.account = new OpenHackAccount({ home: this.home, ...options.account });
+    if (options.account || accountEnabled()) this.account = new OpenHackAccount({ home: this.home, ...options.account });
+    const account = this.account;
     this.pentests = new LocalPentests({
       home: this.home,
       model: choice => this.pentestModel(choice),
-      mailbox: (count, label) => this.account.requestMailbox(count, label),
+      ...(account ? { mailbox: (count: number, label: string) => account.requestMailbox(count, label) } : {}),
       defaults: async () => (await this.getConfiguration()).pentestDefaults,
       ...options.pentests,
     });
@@ -421,6 +428,6 @@ export class LocalWorkspace {
     const entries = [...this.active.values()];
     for (const entry of entries) entry.abort.abort(new Error("Scanner shutting down."));
     await Promise.allSettled([...entries.map(entry => entry.done), this.chats.shutdown(), this.pentests.shutdown()]);
-    this.account.shutdown();
+    this.account?.shutdown();
   }
 }

@@ -16,7 +16,7 @@ Do not add account requirements, deployment secrets, other scanning engines, or 
 
 ## OpenHack account and hosted services
 
-OpenHack must stay fully usable with no account: scanning, pentesting, findings and the dashboard never need a sign-in. The one exception to "everything is local" is the optional OpenHack account (`src/core/account.ts`, Settings → OpenHack account), which unlocks services OpenHack hosts for the local app. Today that is one service, the mailbox.
+OpenHack must stay fully usable with no account: scanning, pentesting, findings and the dashboard never need a sign-in. The one exception to "everything is local" is the optional OpenHack account (`src/core/account.ts`, Settings → OpenHack account), which unlocks services OpenHack hosts for the local app. Today that is one service, the mailbox. The account is off unless `OPENHACK_ACCOUNT=1` (`accountEnabled()` in `src/core/workspace.ts`): with it off, the account routes answer 404 and the dashboard hides the sign-in and the mailbox note, until the app's mailbox routes are live.
 
 - **Sign-in** is the OpenHack app's device-code flow (`POST /api/cli/auth`, then `/api/cli/auth/poll`). The person clicks Sign in with OpenHack, approves the code in their browser, and the token for the organization they chose is saved owner-only in `account.json` under the data folder. `OPENHACK_APP_URL` points a development build at another app; it must be https, or http on localhost.
 - **The account token goes to the OpenHack app and nowhere else.** Never return it from the dashboard API, and never put it in a report, a log, a model prompt, an engagement file or a container. A sign-in belongs to the app that issued it: under another `OPENHACK_APP_URL` the install is signed out.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AccountResponse, AccountView } from "../../../src/shared/account";
-import { errorMessage, request } from "../api";
+import { ApiError, errorMessage, request } from "../api";
 import { Button } from "./controls/Button";
 import { ErrorBanner, Loading } from "./ui";
 
@@ -8,12 +8,16 @@ import { ErrorBanner, Loading } from "./ui";
 export function useOpenHackAccount() {
   const [account, setAccount] = useState<AccountView>();
   const [error, setError] = useState<string | null>(null);
+  /** False when this install has the account turned off (the server answers 404). */
+  const [available, setAvailable] = useState(true);
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
       setAccount((await request<AccountResponse>("/account", { signal })).account);
       setError(null);
     } catch (failure) {
-      if (!signal?.aborted) setError(errorMessage(failure));
+      if (signal?.aborted) return;
+      if (failure instanceof ApiError && failure.status === 404) setAvailable(false);
+      else setError(errorMessage(failure));
     }
   }, []);
   useEffect(() => {
@@ -27,7 +31,7 @@ export function useOpenHackAccount() {
     const timer = setInterval(() => void load(), 2000);
     return () => clearInterval(timer);
   }, [waiting, load]);
-  return { account, setAccount, error, setError };
+  return { account, setAccount, error, setError, available };
 }
 
 /** Settings → OpenHack account: the optional sign-in that lets pentests receive email. */

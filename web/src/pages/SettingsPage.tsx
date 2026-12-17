@@ -16,7 +16,7 @@ import {
 import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
-import { OpenHackAccountSettings } from "../components/OpenHackAccount";
+import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -30,7 +30,9 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
 
 export function SettingsPage({ tab: requested }: { tab?: string }) {
-  const tab: SettingsTab = SETTINGS_TABS.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
+  const { available: accountAvailable } = useOpenHackAccount();
+  const tabs = SETTINGS_TABS.filter(([key]) => key !== "account" || accountAvailable);
+  const tab: SettingsTab = tabs.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
   const action = useRequestGate();
   const [settings, setSettings] = useState<SettingsView>();
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +140,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
       ) : (
         <div className="settings-layout">
           <nav className="view-tabs settings-tabs" aria-label="Settings sections">
-            {SETTINGS_TABS.map(([key, label]) => (
+            {tabs.map(([key, label]) => (
               <a key={key} href={tabHref(key)} aria-current={tab === key ? "page" : undefined}>
                 {label}
               </a>

@@ -200,3 +200,21 @@ test("the dashboard serves the account without the token and guards sign-in like
     expect(started.account.pending?.userCode).toBe("ABCD-EFGH");
   } finally { account.shutdown(); await server.stop(true); await rm(home, { recursive: true, force: true }); }
 });
+
+test("the account is off unless OPENHACK_ACCOUNT=1, so a default install neither offers sign-in nor asks for inboxes", async () => {
+  const { LocalWorkspace, accountEnabled } = await import("../src/core/workspace");
+  expect(accountEnabled({})).toBe(false);
+  expect(accountEnabled({ OPENHACK_ACCOUNT: "0" })).toBe(false);
+  expect(accountEnabled({ OPENHACK_ACCOUNT: "1" })).toBe(true);
+  const home = await mkdtemp(join(tmpdir(), "openhack-account-off-"));
+  const saved = process.env.OPENHACK_ACCOUNT;
+  delete process.env.OPENHACK_ACCOUNT;
+  try {
+    const workspace = new LocalWorkspace({ home, listModels: async () => [] });
+    expect(workspace.account).toBeUndefined();
+    await workspace.shutdown();
+  } finally {
+    if (saved !== undefined) process.env.OPENHACK_ACCOUNT = saved;
+    await rm(home, { recursive: true, force: true });
+  }
+});
