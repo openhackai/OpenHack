@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile, realpath } from "node:fs/promis
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { readSnapshotBytes, type SourceReader } from "../../src/harness/source-reader";
-import { inventory } from "../../src/harness/project";
+import { inventory, useTool } from "../../src/harness/project";
 
 function reader(source: string, chunkSize = 3): SourceReader {
   const bytes = Buffer.from(source);
@@ -53,5 +53,19 @@ describe("stable source snapshot", () => {
     expect(project.limited).toBe(true);
     expect(project.omissions.some(item => item.reason === "Directory depth limit")).toBe(true);
     expect(project.files.size).toBe(1);
+  });
+});
+
+describe("read_file", () => {
+  test("pages end on whole lines so paging from end + 1 sees every line", async () => {
+    const path = await root(), lines = Array.from({length: 300}, (_, i) => `export const line${i + 1} = "${"x".repeat(200)}";`);
+    await writeFile(join(path, "app.ts"), lines.join("\n"));
+    const project = await inventory(path), seen: string[] = [];
+    for (let start = 1; start <= lines.length;) {
+      const page = useTool(project, "read_file", {path: "app.ts", start}) as {end: number; source: string};
+      expect(page.end).toBeGreaterThanOrEqual(start); expect(page.source.length).toBeLessThanOrEqual(18000);
+      seen.push(...page.source.split("\n")); start = page.end + 1;
+    }
+    expect(seen).toEqual(lines.map((line, i) => `${i + 1}: ${line}`));
   });
 });
