@@ -376,7 +376,12 @@ export function App() {
               scans={scans}
               onCancel={() => navigate("scans")}
               // The list is refreshed first, so the new scan's page has it to show.
-              onStarted={(scan) => void refresh().catch(() => {}).then(() => replaceRoute(routeHash("scans", scan.id)))}
+              onStarted={(scan) => {
+                // Show the scan from what the server just returned: a refresh can be superseded or fail.
+                setScans(current => current.some(item => item.id === scan.id) ? current : [scan, ...current]);
+                replaceRoute(routeHash("scans", scan.id));
+                void refresh();
+              }}
             />
           )}
           {route.page === "scans" && route.id !== "new" && (

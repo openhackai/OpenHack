@@ -151,3 +151,20 @@ test("one agent reaching the spend limit does not throw away another agent's ans
     expect(started.filter(name => name === other)).toHaveLength(1);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test("resuming a scan whose earlier requests have no recorded cost keeps the cost unknown", async () => {
+  const root = await project(4);
+  try {
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      o.onUsage?.(1_000_000, 0, 0);
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    const report = newReport(root, "test");
+    // As saved before cost was recorded: requests were made, and no cost is known for them.
+    report.usage = { input: 5_000_000, output: 0, requests: 5 };
+    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 4, limits: { prices: { input: 10, cachedInput: 1, output: 30 } }, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(report.usage.requests).toBeGreaterThan(5);
+    expect(report.usage.costUsd).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 20000);

@@ -123,12 +123,15 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
+  // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
+  // stays unknown: adding only the new requests would show part of the cost as the whole.
+  const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
   const charge = (input: number, output: number, cached: number) => {
     const prices = limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     // What the whole scan has cost is kept with the report; the limit counts this run only.
-    report.usage.costUsd = (report.usage.costUsd ?? 0) + cost;
+    if (costKnown) report.usage.costUsd = (report.usage.costUsd ?? 0) + cost;
     if (!limits.spendUsd) return;
     spent += cost;
     if (!spendStop && spent >= limits.spendUsd) {
