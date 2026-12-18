@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -97,6 +97,14 @@ export class LocalWorkspace {
     });
   }
   /** Scan settings with the chosen provider and model (else that provider's saved model). */
+  /**
+   * A custom endpoint that cannot list its models has none until the person types one. Says so by
+   * name, instead of the settings check below refusing an empty model as invalid request data.
+   */
+  private requireModel(provider: ProviderRef, model: string | undefined, settings: Pick<Settings, "customEndpoints">): void {
+    if (model?.trim()) return;
+    throw new Error(`${providerLabel(provider, settings.customEndpoints ?? [])} requires a model. Enter its model ID in Settings, under Providers.`);
+  }
   private async chatClient(providerRaw: ChatAsk["provider"], model?: string) {
     const provider = providerRaw as ProviderRef;
     if (this.closing) throw new Error("The scanner is shutting down.");
@@ -105,6 +113,7 @@ export class LocalWorkspace {
     const chosen = model ?? (switched ? await this.modelFor(provider, current) : current.model);
     // Reasoning effort belongs to the configured provider's model; drop it for any other.
     const keepReasoning = !switched && chosen === current.model;
+    this.requireModel(provider, chosen, current);
     const settings = settingsSchema.parse({...current, provider, model: chosen, ...(keepReasoning ? {} : {reasoning: undefined})});
     const credentials = await readCredentials(this.home);
     if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
@@ -290,6 +299,7 @@ export class LocalWorkspace {
       // The default provider's model is `model`; each provider keeps its own in `models`.
       const customEndpoints = valid.customEndpoints ?? current.customEndpoints ?? [];
       const model = valid.model ?? models[provider] ?? (switched ? await this.defaultModelFor(provider, {...current, customEndpoints}) : current.model);
+      this.requireModel(provider, model, {customEndpoints});
       models[provider] = model;
       const merged = {...current, ...(switched ? {reasoning: undefined} : {}), ...valid, provider, model, models, customEndpoints};
       // A changed set of endpoints re-lists their models.
@@ -398,6 +408,7 @@ export class LocalWorkspace {
       const current = await this.getConfiguration();
       const switched = valid.provider !== undefined && valid.provider !== current.provider;
       const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...valid};
+      this.requireModel(merged.provider, merged.model, merged);
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);

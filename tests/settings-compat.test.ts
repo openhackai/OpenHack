@@ -104,3 +104,17 @@ test("a model saved for a provider that cannot be loaded is not handed to the de
   const plain = await new LocalWorkspace({ home: await home({ model: "gpt-team" }) }).getConfiguration();
   expect(plain.model).toBe("gpt-team");
 });
+
+test("an endpoint with no model yet says so by name instead of calling the request invalid", async () => {
+  // An OpenAI-compatible endpoint that cannot list its models has none until one is typed in Settings.
+  const id = "11111111-2222-4333-8444-555555555555";
+  const directory = await home({ provider: "openai", model: "gpt-5-mini", customEndpoints: [{ id, name: "Team gateway", baseUrl: "http://127.0.0.1:9/v1", api: "chat_completions", auth: "none", header: "" }], workers: 8, steps: 20, context: "", port: 6969 });
+  const workspace = new LocalWorkspace({ home: directory });
+  const message = "Team gateway requires a model. Enter its model ID in Settings, under Providers.";
+  await expect(workspace.startScan({ path: directory, provider: `custom:${id}` as never })).rejects.toThrow(message);
+  await expect(workspace.updateSettings({ provider: `custom:${id}` as never })).rejects.toThrow(message);
+  await expect(workspace.createChat({ message: "hi", provider: `custom:${id}`, root: null })).rejects.toThrow(message);
+  // With a model it is saved as before.
+  const saved = await workspace.updateSettings({ provider: `custom:${id}` as never, model: "team-model" });
+  expect(saved.model).toBe("team-model");
+});
