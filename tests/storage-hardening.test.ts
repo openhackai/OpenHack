@@ -86,9 +86,15 @@ test("invalid saved configuration never exposes content and configuration reads 
   const error = await app.getConfiguration().catch(error => error as Error);
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).not.toContain("SENSITIVE_CONFIGURATION_FRAGMENT");
+  // A setting this version does not have is left out without stopping OpenHack, and its name is not printed.
   await writeFile(settings, JSON.stringify({ SENSITIVE_CONFIGURATION_FRAGMENT: true }));
-  const invalid = await app.getConfiguration().catch(error => error as Error);
-  expect((invalid as Error).message).not.toContain("SENSITIVE_CONFIGURATION_FRAGMENT");
+  const printed: string[] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => { printed.push(values.join(" ")); };
+  try { expect((await app.getConfiguration()).provider).toBe("openai"); }
+  finally { console.error = original; }
+  expect(printed).toHaveLength(1);
+  expect(printed.join("\n")).not.toContain("SENSITIVE_CONFIGURATION_FRAGMENT");
   await writeFile(settings, JSON.stringify({ model: "fixture-model" }));
   await writeFile(join(root, "credentials.json"), "malformed private credentials", { mode: 0o600 });
   expect((await app.getConfiguration()).model).toBe("fixture-model");

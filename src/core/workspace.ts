@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -19,6 +19,8 @@ import { LocalPentests, type PentestModel, type PentestsOptions } from "../harne
 import { OpenHackAccount, type AccountOptions } from "./account";
 
 /** Sign-in with OpenHack and its pentest mailbox stay hidden until OPENHACK_ACCOUNT=1: the hosted side is not live yet. */
+/** Only a settings file that is not readable JSON stops OpenHack; the message says which file and both ways out. */
+const invalidSettings = (home: string) => `Saved OpenHack settings are invalid. Fix ${join(home, "settings.json")}, or delete it to start again with the default settings.`;
 export function accountEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.OPENHACK_ACCOUNT?.trim() === "1";
 }
@@ -206,28 +208,66 @@ export class LocalWorkspace {
       await regularDirectory(this.home);
       const text = await readRegular(join(this.home, "settings.json"), 64 * 1024);
       try { persisted = JSON.parse(text); }
-      catch { throw new Error("Saved OpenHack settings are invalid. Restore a valid settings.json file in the data directory."); }
+      catch { throw new Error(invalidSettings(this.home)); }
     }
     catch (error) { if (!isMissing(error)) throw error; }
     const reasoning = reasoningEfforts.find(value => value === process.env.OPENAI_REASONING_EFFORT);
-    // A pre-array single `custom` endpoint is read then stripped before the strict parse.
-    const legacyCustom = persisted && typeof persisted === "object" ? (persisted as { custom?: { name?: string; baseUrl?: string; api?: string; auth?: string; header?: string } }).custom : undefined;
-    if (persisted && typeof persisted === "object" && "custom" in persisted) { const { custom: _drop, ...rest } = persisted as Record<string, unknown>; persisted = rest; }
-    const parsed = settingsPatchSchema.safeParse(persisted);
-    if (!parsed.success) throw new Error("Saved OpenHack settings are invalid. Restore a valid settings.json file in the data directory.");
-    const saved = parsed.data;
+    if (!persisted || typeof persisted !== "object" || Array.isArray(persisted)) throw new Error(invalidSettings(this.home));
+    const raw: Record<string, unknown> = {...persisted};
+    // An early build had one custom endpoint: a `custom` block, provider `custom`, and its model under `custom`.
+    const legacyCustom = raw.custom as { name?: string; baseUrl?: string; api?: string; auth?: string; header?: string } | undefined;
+    delete raw.custom;
+    const legacyRef = `custom:${LEGACY_CUSTOM_ID}`;
+    if (raw.provider === "custom") raw.provider = legacyRef;
+    if (raw.models && typeof raw.models === "object" && !Array.isArray(raw.models) && "custom" in raw.models) {
+      const { custom, ...rest } = raw.models as Record<string, unknown>;
+      raw.models = {[legacyRef]: custom, ...rest};
+    }
+    // A settings file from another version can hold a setting this one does not know, or a value outside
+    // today's limits. Each setting is read on its own: one that does not fit is left out and its default
+    // used, so an old file never stops OpenHack from starting.
+    const saved: z.infer<typeof settingsPatchSchema> = {};
+    const ignored: string[] = [];
+    const fields = settingsPatchSchema.shape as Record<string, z.ZodType>;
+    for (const [key, value] of Object.entries(raw)) {
+      const parsed = fields[key]?.safeParse(value);
+      if (parsed?.success) (saved as Record<string, unknown>)[key] = parsed.data;
+      else ignored.push(key);
+    }
+    if (ignored.length) this.warnIgnoredSettings(ignored);
     // Settings saved before the scan limits existed carry the old default of 4 agents, written by
     // OpenHack rather than chosen: they move to the new ceiling.
     if (saved.maxScanUsd === undefined && saved.workers === 4) saved.workers = 32;
-    const provider: ProviderRef = saved.provider ?? "openai";
-    const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
-    const merged = {...defaults, ...saved};
-    // Older settings had one model; it belongs to the saved provider.
-    const models = {[merged.provider]: merged.model, ...merged.models};
-    // Migrate a pre-array single `custom` endpoint, if a file still had one.
-    const customEndpoints = merged.customEndpoints ?? (legacyCustom && legacyCustom.name && legacyCustom.baseUrl ? [{ id: crypto.randomUUID(), name: legacyCustom.name, baseUrl: legacyCustom.baseUrl, api: (legacyCustom.api === "responses" ? "responses" : "chat_completions") as "chat_completions" | "responses", auth: (["bearer", "header", "none"].includes(legacyCustom.auth ?? "") ? legacyCustom.auth : "bearer") as "bearer" | "header" | "none", header: legacyCustom.header ?? "" }] : undefined);
-    const settings = settingsSchema.parse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, customEndpoints});
-    return settings;
+    const build = (from: z.infer<typeof settingsPatchSchema>) => {
+      const provider: ProviderRef = from.provider ?? "openai";
+      const defaults: Settings = {provider, model: isCustomRef(provider) ? "" : defaultModel(provider), workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969, reasoning: provider === "openai" ? reasoning : undefined};
+      const merged = {...defaults, ...from};
+      // Older settings had one model; it belongs to the saved provider.
+      const models = {[merged.provider]: merged.model, ...merged.models};
+      // The early single `custom` endpoint becomes the first saved endpoint.
+      const customEndpoints = merged.customEndpoints ?? (legacyCustom && legacyCustom.name && legacyCustom.baseUrl ? [{ id: LEGACY_CUSTOM_ID, name: legacyCustom.name, baseUrl: legacyCustom.baseUrl, api: (legacyCustom.api === "responses" ? "responses" : "chat_completions") as "chat_completions" | "responses", auth: (["bearer", "header", "none"].includes(legacyCustom.auth ?? "") ? legacyCustom.auth : "bearer") as "bearer" | "header" | "none", header: legacyCustom.header ?? "" }] : undefined);
+      return settingsSchema.safeParse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, customEndpoints});
+    };
+    const settings = build(saved);
+    if (settings.success) return settings.data;
+    // What was saved does not fit together (a custom provider with no model, an endpoint that no longer
+    // parses): keep the plain settings and return to the default provider.
+    const { provider: _provider, model: _model, models: _models, customEndpoints: _endpoints, ...plain } = saved;
+    this.warnIgnoredSettings(["provider"]);
+    const fallback = build(plain);
+    return fallback.success ? fallback.data : build({}).data!;
+  }
+  private warnedSettings = new Set<string>();
+  /** Says once which saved settings were left out; the file itself is not changed until settings are next saved. */
+  private warnIgnoredSettings(keys: string[]): void {
+    const fresh = keys.filter(key => !this.warnedSettings.has(key));
+    if (!fresh.length) return;
+    for (const key of fresh) this.warnedSettings.add(key);
+    // Only OpenHack's own setting names are printed. A name it does not know is the file's content, so it is counted, not shown.
+    const known = fresh.filter(key => key in settingsPatchSchema.shape);
+    const unknown = fresh.length - known.length;
+    const parts = [...(known.length ? [`could not use the saved ${known.join(", ")} and used the default`] : []), ...(unknown ? [`left out ${unknown} saved setting${unknown === 1 ? "" : "s"} this version does not have`] : [])];
+    console.error(`OpenHack ${parts.join(", and ")}. Check Settings.`);
   }
   async getSettings(): Promise<SettingsView> { return this.settingsView(await this.getConfiguration()); }
   async updateSettings(patch: z.infer<typeof settingsPatchSchema>): Promise<SettingsView> {
