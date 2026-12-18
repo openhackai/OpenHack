@@ -1,4 +1,13 @@
-import type { Finding } from "../../src/shared/contracts";
+import { codeLanguage } from "./code-language";
+import type { Finding, FindingRecord } from "../../src/shared/contracts";
+import type { PentestFindingRecord } from "../../src/shared/pentest";
+
+/** A fenced block whose fence is longer than any run of backticks inside, so the text cannot close it early. */
+export function fenced(text: string, language = ""): string {
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map(run => run.length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}${language}\n${text}\n${fence}\n`;
+}
 
 const ORDER = ["critical", "high", "medium", "low"];
 
@@ -18,8 +27,7 @@ export function findingMarkdown(
   md += `**File:** \`${root ? `${root}/` : ""}${finding.file}:${range}\`\n`;
   md += `\n### Description\n\n${finding.summary}\n`;
   if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
-  if (finding.evidence)
-    md += `\n### Vulnerable Code\n\n\`\`\`\n${finding.evidence}\n\`\`\`\n`;
+  if (finding.evidence) md += `\n### Vulnerable Code\n\n${fenced(finding.evidence, codeLanguage(finding.file))}`;
   if (finding.dataFlow) md += `\n### Data Flow\n\n${finding.dataFlow}\n`;
   if (finding.remediation)
     md += `\n### Recommended Fix\n\n${finding.remediation}\n`;
@@ -51,5 +59,36 @@ export function findingsMarkdown(
       ),
     )
     .join("\n\n---\n\n");
+  return md;
+}
+
+/** A pentest finding as a task: reproduce against the running app, fix the cause, re-run the proof. */
+export function pentestFindingMarkdown(finding: PentestFindingRecord, heading = "##") {
+  let md = `${heading} ${finding.title}\n\n`;
+  md += `**Severity:** ${finding.severity.toUpperCase()}\n`;
+  md += `**Category:** ${finding.cwe}${finding.vulnerability_class ? ` (${finding.vulnerability_class})` : ""}\n`;
+  md += `**Endpoint:** \`${finding.endpoint}\`\n`;
+  md += `**Target:** ${finding.targetUrl}\n`;
+  if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
+  if (finding.steps) md += `\n### Steps to Reproduce\n\n${finding.steps}\n`;
+  if (finding.request_evidence) md += `\n### Request\n\n${fenced(finding.request_evidence, "http")}`;
+  if (finding.response_evidence) md += `\n### Response\n\n${fenced(finding.response_evidence, "http")}`;
+  if (finding.poc?.script) md += `\n### Proof of Concept\n\n${fenced(finding.poc.script)}`;
+  if (finding.remediation) md += `\n### Recommended Fix\n\n${finding.remediation}\n`;
+  return md.trim();
+}
+
+/** Code and pentest findings together, most severe first. */
+export function mixedFindingsMarkdown(findings: (FindingRecord | PentestFindingRecord)[]) {
+  const code = findings.filter((finding): finding is FindingRecord => !("source" in finding));
+  const pentest = findings.filter((finding): finding is PentestFindingRecord => "source" in finding);
+  if (!pentest.length) return findingsMarkdown(code);
+  if (!code.length && pentest.length === 1) return pentestFindingMarkdown(pentest[0]!);
+  const sorted = [...findings].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
+  let md = `# Fix ${sorted.length} security findings\n\n`;
+  md += "Work through them in order. For each one, confirm the issue, apply the recommended fix, and keep behaviour otherwise unchanged.\n\n";
+  md += sorted.map((finding, index) => "source" in finding
+    ? pentestFindingMarkdown({ ...finding, title: `${index + 1}. ${finding.title}` })
+    : findingMarkdown({ ...finding, title: `${index + 1}. ${finding.title}` }, finding.root)).join("\n\n---\n\n");
   return md;
 }

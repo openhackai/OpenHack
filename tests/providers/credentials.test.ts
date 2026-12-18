@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { effectiveCredentials, readCredentials, removeCredential, saveCredential, type ApiCredentials } from "../../src/core/credentials";
 import { LocalWorkspace } from "../../src/core/workspace";
 import { requireProvider } from "../../src/providers";
-import type { AgentClient } from "../../src/harness/openai";
-import { withReviews } from "../harness/review-fixture";
+import type { AgentClient } from "../../src/harnesses/code-scanning/openai";
+import { withReviews } from "../harnesses/code-scanning/review-fixture";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, {recursive: true, force: true}))); });

@@ -1,7 +1,9 @@
 import { z } from "zod";
-import type { AgentClient, AgentOptions, ReasoningEffort } from "../harness/openai";
-import { systemPrompt } from "../harness/prompts";
-import { scanTools, parseScanToolArguments } from "../harness/tools";
+import type { AgentClient, AgentOptions, ReasoningEffort } from "../harnesses/code-scanning/openai";
+import { systemPrompt } from "../harnesses/code-scanning/prompts";
+import { scanToolSet } from "../harnesses/code-scanning/tools";
+import { agentFraming } from "../harnesses/code-scanning/openai";
+import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
 
 type Request = (url: string, init: RequestInit) => Promise<Response>;
 type Block = { type: string; [key: string]: unknown };
@@ -69,7 +71,7 @@ export class AnthropicClient implements AgentClient {
           body: JSON.stringify(body), redirect: "error", signal: AbortSignal.any([options.signal, AbortSignal.timeout(300_000)]),
         });
         if (response.ok) {
-          const value: unknown = await response.json();
+          const value: unknown = await readJsonLimited(response, MAX_COMPLETION_BYTES, "Anthropic");
           const parsed = responseSchema.safeParse(value);
           if (!parsed.success) throw new Error("Anthropic returned an invalid response; this pass is incomplete.");
           return parsed.data;
@@ -102,21 +104,25 @@ export class AnthropicClient implements AgentClient {
 
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const allowTools = options.allowTools !== false;
-    const messages: Message[] = [{ role: "user", content: `${options.prompt}\n\n${allowTools ? `Coordinator budget: at most ${options.steps} tool rounds.` : "No source tools are available for this pass; use only the supplied snapshot evidence."} Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
+    const toolSet = options.tools ?? scanToolSet;
+    const custom = options.system ? agentFraming(options.steps, allowTools, !!options.textResult) : undefined;
+    const messages: Message[] = [{ role: "user", content: custom ? `${options.prompt}\n\n${custom.intro}` : `${options.prompt}\n\n${allowTools ? `Coordinator budget: at most ${options.steps} tool rounds.` : "No source tools are available for this pass; use only the supplied snapshot evidence."} Focus on your assigned role and source objectives. Return the requested JSON as soon as the review is finished. If evidence is missing, explicitly mark it unreviewed or uncertain rather than claiming completion.` }];
     const schema = anthropicOutputSchema(z.toJSONSchema(options.schema));
     for (let step = 0; step <= options.steps; step++) {
       options.signal.throwIfAborted();
       if (step > 0 && (step === Math.floor(options.steps * 0.75) || step === options.steps - 1)) {
-        messages.push({ role: "user", content: `Coordinator checkpoint: ${options.steps - step} tool round(s) remain. Complete decisive evidence checks, then return the requested JSON. Identify unresolved source objectives explicitly; do not expand scope.` });
+        messages.push({ role: "user", content: custom ? custom.checkpoint(options.steps - step) : `Coordinator checkpoint: ${options.steps - step} tool round(s) remain. Complete decisive evidence checks, then return the requested JSON. Identify unresolved source objectives explicitly; do not expand scope.` });
       }
       options.onEvent(`${options.name} · ${step === options.steps ? "completing" : `step ${step + 1}`}`);
       const response = await this.post({
-        model: this.model, system: systemPrompt, messages, max_tokens: 10000,
+        model: this.model, system: options.system ?? systemPrompt, messages, max_tokens: 10000,
         ...(allowTools ? {
-          tools: scanTools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, strict: true })),
+          tools: toolSet.definitions.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, strict: true })),
           tool_choice: step === options.steps ? { type: "none" } : { type: "auto", disable_parallel_tool_use: true },
         } : {}),
-        output_config: { format: { type: "json_schema", schema }, ...(this.reasoning ? { effort: this.reasoning } : {}) },
+        ...(options.textResult
+          ? (this.reasoning ? { output_config: { effort: this.reasoning } } : {})
+          : { output_config: { format: { type: "json_schema", schema }, ...(this.reasoning ? { effort: this.reasoning } : {}) } }),
       }, options);
       options.signal.throwIfAborted();
       const usage = response.usage;
@@ -139,9 +145,9 @@ export class AnthropicClient implements AgentClient {
           ids.add(call.id);
           let result: unknown, failed = false;
           try {
-            const args = parseScanToolArguments(call.name, call.input);
+            const args = toolSet.parse(call.name, call.input);
             result = await options.onTool(call.name, args);
-          } catch { result = { error: "Invalid tool arguments or unavailable source" }; failed = true; }
+          } catch (error) { result = { error: options.tools && error instanceof Error ? error.message : "Invalid tool arguments or unavailable source" }; failed = true; }
           options.signal.throwIfAborted();
           results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result ?? null), ...(failed ? { is_error: true } : {}) });
         }
@@ -151,6 +157,12 @@ export class AnthropicClient implements AgentClient {
       if (response.stop_reason !== "end_turn" || calls.length) throw new Error("Anthropic stopped before completing this pass; scan results are incomplete.");
       const text = response.content.filter(block => block.type === "text").map(block => textSchema.safeParse(block)).map(parsed => parsed.success ? parsed.data.text : "").join("");
       let result: T;
+      if (options.textResult) {
+        if (!text.trim()) throw new Error("Anthropic returned an empty answer.");
+        result = options.schema.parse(options.textResult(text));
+        options.onFinish?.("completed");
+        return result;
+      }
       try { result = options.schema.parse(JSON.parse(text)); }
       catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
       options.onFinish?.("completed");

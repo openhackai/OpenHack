@@ -4,12 +4,13 @@ import { providerDefinitions } from "../shared/providers";
 import { LocalWorkspace } from "../core/workspace";
 import { runDashboard, startDashboardBackground, getDashboardStatus, stopDashboard } from "./dashboard";
 import { readCredentials } from "../core/credentials";
-import { rank, severities, statuses } from "../harness/types";
+import { rank, severities, statuses } from "../harnesses/code-scanning/types";
 import { settingsPatchSchema } from "../shared/contracts";
 import { parseCli, scanOptions, helpFor, commandName, validateCli } from "./args";
 import { printScans, printFindings, printScan, safe } from "./display";
 
 import { startScanProgress } from "./scan-progress";
+import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
 import { version } from "../../package.json";
 
 export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace) {
@@ -88,9 +89,38 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const finding = await workspace.updateFinding(parts[0],parts[1],command === "status" ? {status:z.enum(statuses).parse(value)} : {note:value});
     return values.json ? json(finding) : console.log("Finding updated.");
   }
+  if (command === "docker") {
+    const docker = new Docker();
+    const show = (status: DockerStatus) => values.json ? json(status) : console.log(safe(status.state === "ready" ? `${status.detail}. Pentests can run.` : status.detail));
+    if (positionals[1] !== "install") return show(await docker.status());
+    const before = await docker.status();
+    if (before.state === "ready") return show(before);
+    if (before.state === "stopped") {
+      if (!before.canStart) return show(before);
+      if (!values.json) console.log("Docker is installed. Starting it…");
+      return show(await docker.start());
+    }
+    let shown = "", step = -1;
+    const after = await docker.install(install => {
+      if (values.json) return;
+      if (install.stage === "downloading") {
+        const tenth = install.progress === undefined ? 0 : Math.floor(install.progress * 10);
+        if (tenth === step) return;
+        step = tenth;
+      }
+      const line = install.stage === "downloading" && install.progress !== undefined ? `${install.detail} (${Math.round(install.progress * 100)}%)` : install.detail;
+      if (line !== shown) console.log(safe((shown = line)));
+    });
+    if (after.install?.stage === "failed") throw new Error(after.install.detail);
+    if (after.state !== "ready") {
+      if (values.json) return json(after);
+      return console.log("Docker Desktop is installed. Finish its first start in the Docker window, then pentests can run.");
+    }
+    return show(after);
+  }
   if (command === "providers") {
-    const providers = await providerStatuses(true, await readCredentials(workspace.home));
-    return values.json ? json(providers) : console.log(providers.map(provider => `${providerDefinitions[provider.id].label} (${provider.id}): ${provider.ready ? "ready" : "setup required"}\n  ${safe(provider.detail)}`).join("\n\n"));
+    const providers = await providerStatuses(true, await readCredentials(workspace.home), (await workspace.getConfiguration()).customEndpoints ?? []);
+    return values.json ? json(providers) : console.log(providers.map(provider => `${provider.id} ${provider.ready ? "ready" : "setup required"}\n  ${safe(provider.detail)}`).join("\n\n"));
   }
   if (command === "config") {
     if (positionals[1] === "set") {

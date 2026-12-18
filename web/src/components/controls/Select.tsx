@@ -1,9 +1,14 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
+import type { ReactNode } from "react";
 import { Check, ChevronDown } from "../nucleo-icons";
 
 export interface SelectOption {
   value: string;
   label: string;
+  /** Optional leading mark, shown in the list and on the trigger. */
+  icon?: ReactNode;
+  /** Muted secondary text after the label (e.g. an exact model ID). */
+  detail?: string;
 }
 export interface SelectProps {
   value: string;
@@ -51,7 +56,11 @@ export function Select({
         {...aria}
       >
         {prefix && <span className="select-prefix">{prefix}</span>}
+        {options.find((option) => option.value === value)?.icon}
         <BaseSelect.Value className="select-value" />
+        {options.find((option) => option.value === value)?.detail && (
+          <span className="select-detail">{options.find((option) => option.value === value)!.detail}</span>
+        )}
         <BaseSelect.Icon className="select-icon">
           <ChevronDown size={12} />
         </BaseSelect.Icon>
@@ -71,7 +80,9 @@ export function Select({
                   value={option.value}
                   className="select-item"
                 >
+                  {option.icon}
                   <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
+                  {option.detail && <span className="select-detail">{option.detail}</span>}
                   <BaseSelect.ItemIndicator className="select-indicator">
                     <Check size={14} />
                   </BaseSelect.ItemIndicator>

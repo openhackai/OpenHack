@@ -6,9 +6,9 @@ import { z } from "zod";
 import { CodexClient, ClaudeCodeClient, probeSubscriptionLogin } from "../../src/providers/subscription";
 import { subscriptionEnvironment, runCli, type CliRequest, type CliRunner } from "../../src/providers/cli-process";
 import { parseAnswer, inspectEvent, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection } from "../../src/providers/cli-protocol";
-import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harness/tools";
-import { reconSchema } from "../../src/harness/types";
-import type { AgentOptions } from "../../src/harness/openai";
+import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harnesses/code-scanning/tools";
+import { reconSchema } from "../../src/harnesses/code-scanning/types";
+import type { AgentOptions } from "../../src/harnesses/code-scanning/openai";
 
 const schema = z.object({summary: z.string()});
 function options(overrides: Partial<AgentOptions<z.infer<typeof schema>>> = {}): AgentOptions<z.infer<typeof schema>> {
@@ -37,6 +37,15 @@ describe("subscription CLI adapter", () => {
     const env = subscriptionEnvironment({HOME: "/home/test", PATH: "/bin", CODEX_HOME: "/private/auth", CLAUDE_CONFIG_DIR: "/private/claude", OPENAI_API_KEY: "secret", ANTHROPIC_AUTH_TOKEN: "secret", CLAUDE_CODE_OAUTH_TOKEN: "secret", ANTHROPIC_BASE_URL: "http://wrong", CLAUDE_CODE_USE_BEDROCK: "1", NODE_OPTIONS: "--require bad", BASH_ENV: "bad", CODEX_THREAD_ID: "parent"});
     expect(env.HOME).toBe("/home/test"); expect(env.CODEX_HOME).toBe("/private/auth");
     for (const key of ["OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "NODE_OPTIONS", "BASH_ENV", "CODEX_THREAD_ID"]) expect(env[key]).toBeUndefined();
+  });
+  test("finds the CLIs in common install folders that a stripped PATH leaves out", () => {
+    if (process.platform === "win32") return;
+    const env = subscriptionEnvironment({HOME: "/home/test", PATH: "/usr/bin:/bin:/opt/homebrew/bin"});
+    const path = env.PATH!.split(":");
+    expect(path.slice(0, 3)).toEqual(["/usr/bin", "/bin", "/opt/homebrew/bin"]);
+    expect(path.filter(dir => dir === "/opt/homebrew/bin")).toHaveLength(1);
+    expect(path).toContain("/usr/local/bin");
+    expect(path).toContain("/home/test/.local/bin");
   });
   test("reuses both known Codex API-key status formats without exposing credentials or forcing ChatGPT", async () => {
     for (const status of ["Logged in using an API key: secret-sensitive-fragment", "API key configured - secret-sensitive-fragment\nAuthentication is checked when you send a request."]) {

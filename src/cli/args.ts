@@ -32,7 +32,7 @@ export function scanOptions(values: CliValues): Omit<StartScanInput, "path"> {
 const aliases: Record<string, string> = { history: "scans", list: "findings", settings: "config", doctor: "providers" };
 export const commandName = (name?: string): string | undefined => name === undefined ? undefined : aliases[name] ?? name;
 const commands: Record<string, { usage: string; description: string; flags: string[]; min: number; max: number }> = {
-  scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..32 --steps 1..30\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "fail-on", "json"], min: 0, max: 1 },
+  scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "fail-on", "json"], min: 0, max: 1 },
   dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "no-open", "json"], min: 0, max: 1 },
   scans: { usage: "scans [directory] [--all] [--json]", description: "List scans for the current directory. Supply a path for another project,\nor --all for all projects. Alias: history.", flags: ["all", "json"], min: 0, max: 1 },
   findings: { usage: "findings [directory] [--all] [--severity LEVEL] [--state STATE] [--json]", description: "List current findings for the current directory, a supplied path, or --all projects.\nSeverity: critical, high, medium, low. State: open, resolved, dismissed.\nAlias: list.", flags: ["all", "severity", "state", "json"], min: 0, max: 1 },
@@ -42,6 +42,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
   config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context or port.\nUse reasoning default to clear an override. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
+  docker: { usage: "docker [status|install] [--json]", description: "Pentests run in a Docker sandbox.\nstatus: show whether Docker is installed and running (the default).\ninstall: on macOS, download Docker Desktop from docker.com, check it is signed\n         by Docker, install it (macOS asks for your password) and start it.\n         Docker asks you to accept its agreement when it first starts.", flags: ["json"], min: 0, max: 1 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
 };
 
@@ -62,6 +63,7 @@ export function validateCli(positionals: string[], values: CliValues): void {
     if (values.json && action !== "stop" && action !== "status") throw new Error("--json applies to dashboard status or stop.");
   }
   if (name === "config" && count && (positionals[1] !== "set" || count !== 3)) throw new Error("Use openhack config or openhack config set <key> <value>.");
+  if (name === "docker" && positionals[1] !== undefined && !["status", "install"].includes(positionals[1])) throw new Error("Use openhack docker status or openhack docker install.");
 }
 
 export function helpFor(topic?: string): string {
@@ -86,6 +88,7 @@ Run openhack to open the local dashboard, starting it in the background if neede
   dashboard [start|stop|status] Manage the dashboard; no action runs foreground
   providers                   Check provider availability (alias: doctor)
   config [set <key> <value>]   Show or update settings (alias: settings)
+  docker [status|install]      Check Docker for pentests, or install Docker Desktop (macOS)
   help [command]              Show command-specific help
   version                     Print installed version
 

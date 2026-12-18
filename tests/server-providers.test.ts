@@ -6,6 +6,7 @@ import { LocalWorkspace } from "../src/core/workspace";
 import { effectiveCredentials, readCredentials } from "../src/core/credentials";
 import { startDashboard } from "../src/server";
 import type { ProviderStatus } from "../src/shared/providers";
+import { KeyRejectedError, type listProviderModels } from "../src/providers/models";
 import type { SettingsResponse } from "../src/shared/contracts";
 
 const roots: string[] = [], servers: Bun.Server<void>[] = [], workspaces: LocalWorkspace[] = [];
@@ -15,10 +16,13 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture() {
+/** Every key is accepted unless a test says otherwise; tests never reach a provider. */
+const acceptAnyKey: typeof listProviderModels = async () => [];
+
+async function fixture(listModels: typeof listProviderModels = acceptAnyKey) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "openhack-provider-api-")));
   roots.push(home);
-  const workspace = new LocalWorkspace({ home });
+  const workspace = new LocalWorkspace({ home, listModels });
   workspaces.push(workspace);
   const server = startDashboard({ workspace, port: 0, devOrigins: ["http://127.0.0.1:5173"] });
   servers.push(server);
@@ -72,6 +76,34 @@ test("dashboard saves, replaces, and removes private provider keys without retur
     expect((await fetch(`${app.url}/api/providers/openai/credentials`)).status).toBe(405);
     expect((await app.request("/api/providers/codex/credentials", "POST", { key: firstKey })).status).toBe(404);
     expect((await app.request("/api/providers/claude-code/credentials", "DELETE")).status).toBe(404);
+  });
+});
+
+test("a key the provider rejects is not saved, and the error is OpenHack's own", async () => {
+  await withApiEnvironment(async () => {
+    const tried: string[] = [];
+    const app = await fixture(async (provider, options) => {
+      tried.push(`${provider}:${options?.key}`);
+      if (options?.key === "fixture-bad-key") throw new KeyRejectedError("OpenAI rejected the API key. Check it and try again.");
+      return [];
+    });
+    const rejected = await app.request("/api/providers/openai/credentials", "POST", { key: "fixture-bad-key" });
+    expect(rejected.status).toBe(400);
+    const text = await rejected.text();
+    expect(text).toContain("rejected the API key");
+    expect(text).not.toContain("fixture-bad-key");
+    expect(await readCredentials(app.home)).toEqual({});
+    expect((await app.request("/api/providers/openai/credentials", "POST", { key: "fixture-good-key" })).status).toBe(200);
+    expect(await readCredentials(app.home)).toEqual({ openai: "fixture-good-key" });
+    expect(tried).toEqual(["openai:fixture-bad-key", "openai:fixture-good-key"]);
+  });
+});
+
+test("a key is saved when the provider cannot be reached or cannot list models", async () => {
+  await withApiEnvironment(async () => {
+    const app = await fixture(async () => { throw new Error("Morph could not list models (HTTP 503)."); });
+    expect((await app.request("/api/providers/morph/credentials", "POST", { key: "fixture-morph-key" })).status).toBe(200);
+    expect((await readCredentials(app.home)).morph).toBe("fixture-morph-key");
   });
 });
 

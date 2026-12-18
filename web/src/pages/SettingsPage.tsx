@@ -1,110 +1,114 @@
 import { Button } from "../components/controls/Button";
 import { NumberInput } from "../components/controls/NumberInput";
-import { Input } from "../components/controls/Input";
 import { Textarea } from "../components/controls/Textarea";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
 import { RefreshCw } from "../components/nucleo-icons";
-import { ProviderIcon } from "../components/provider-icons";
 import "./settings.css";
-import { ProviderCredentials } from "../components/ProviderCredentials";
-import type {
-  Settings,
-  SettingsResponse,
-  SettingsView,
-} from "../../../src/shared/contracts";
+import { ProviderSettings, providerModel, type ModelLists } from "../components/ProviderSettings";
+import type { SettingsResponse, SettingsView } from "../../../src/shared/contracts";
 import {
-  providerDefinitions,
-  providerIds,
+  providerLabel,
+  type ProviderModelsResponse,
+  type ProviderRef,
   type ProviderStatus,
 } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
-import { ErrorBanner, Loading } from "../components/ui";
+import { routeHash } from "../App";
+import { ErrorBanner, Loading, Spinner } from "../components/ui";
+import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
 
-const SECTIONS = [
-  ["settings-provider", "Provider"],
-  ["settings-context", "Project context"],
-  ["settings-workspace", "Workspace"],
+/** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
+export const SETTINGS_TABS = [
+  ["provider", "Provider"],
+  ["instructions", "System instructions"],
+  ["limits", "Limits"],
+  ["workspace", "Workspace"],
+  ["account", "OpenHack account"],
 ] as const;
-type SectionId = (typeof SECTIONS)[number][0];
+export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
+const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
 
-export function SettingsPage() {
-  const [active, setActive] = useState<SectionId>("settings-provider");
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const lockSpy = useRef(0);
+export function SettingsPage({ tab: requested }: { tab?: string }) {
+  const { available: accountAvailable } = useOpenHackAccount();
+  const tabs = SETTINGS_TABS.filter(([key]) => key !== "account" || accountAvailable);
+  const tab: SettingsTab = tabs.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
   const action = useRequestGate();
-  const revision = useRef(0);
   const [settings, setSettings] = useState<SettingsView>();
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [lists, setLists] = useState<ModelLists>({});
+  const [listVersion, setListVersion] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
-      .then((result) => {
-        if (!controller.signal.aborted) setSettings(result.settings);
-      })
-      .catch((failure) => {
-        if (!controller.signal.aborted) setError(errorMessage(failure));
-      });
+      .then((result) => { if (!controller.signal.aborted) setSettings(result.settings); })
+      .catch((failure) => { if (!controller.signal.aborted) setError(errorMessage(failure)); });
     return () => controller.abort();
   }, []);
-  function update<K extends keyof Settings>(key: K, value: Settings[K]) {
-    revision.current++;
-    setSettings((current) =>
-      current ? { ...current, [key]: value } : current,
-    );
-    setSaved(false);
-    setDirty(true);
-  }
-  function changeProvider(value: string) {
-    const provider = providerIds.find((id) => id === value);
-    if (!provider) return;
-    revision.current++;
-    setSettings((current) =>
-      current
-        ? {
-            ...current,
-            provider,
-            model: providerDefinitions[provider].defaultModel,
-            reasoning: undefined,
-          }
-        : current,
-    );
-    setSaved(false);
-    setDirty(true);
+
+  /** Save a patch immediately and adopt the returned settings. Provider/instructions autosave. */
+  const save = useCallback(async (patch: Record<string, unknown>) => {
     setError(null);
+    try {
+      const result = await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
+      // Adopt the saved settings, but keep anything the user changed again while this save was in flight.
+      setSettings((current) => {
+        if (!current) return result.settings;
+        const next: Record<string, unknown> = { ...result.settings };
+        for (const key of Object.keys(patch)) {
+          const local = (current as unknown as Record<string, unknown>)[key];
+          if (JSON.stringify(local) !== JSON.stringify(patch[key])) next[key] = local;
+        }
+        return next as unknown as SettingsView;
+      });
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  function mergeProviderMetadata(next: SettingsView) {
+    setSettings(next);
   }
-  const selectedProvider = settings && providerDefinitions[settings.provider];
-  const providerStatus = settings?.providers.find(
-    (provider) => provider.id === settings.provider,
-  );
-  function mergeProviderMetadata(providers: ProviderStatus[]) {
-    setSettings((current) =>
-      current
-        ? {
-            ...current,
-            providers,
-            apiKeyConfigured:
-              ["openai", "anthropic"].includes(current.provider) &&
-              !!providers.find((item) => item.id === current.provider)?.ready,
-          }
-        : current,
-    );
+
+  function setDefault(ref: ProviderRef) {
+    if (!settings) return;
+    const model = providerModel(settings, lists, ref) ?? settings.models?.[ref] ?? settings.model;
+    setSettings({ ...settings, provider: ref, model, reasoning: ref === settings.provider ? settings.reasoning : undefined });
+    void save({ provider: ref, model, models: { ...settings.models, [ref]: model }, reasoning: ref === settings.provider ? settings.reasoning ?? null : null });
   }
+  function setModel(ref: ProviderRef, model: string) {
+    if (!settings) return;
+    const models = { ...settings.models, [ref]: model };
+    setSettings({ ...settings, models, ...(ref === settings.provider ? { model } : {}) });
+    void save({ models, ...(ref === settings.provider ? { model } : {}) });
+  }
+
+  // Live model lists for every connected provider (the API, or the signed-in CLI).
+  const readyKey = settings?.providers.filter((item) => item.ready).map((item) => item.id).join(",") ?? "";
+  const endpointKey = (settings?.customEndpoints ?? []).map((e) => `${e.id}:${e.baseUrl}:${e.api}:${e.auth}`).join("|");
+  useEffect(() => {
+    if (!readyKey) return;
+    const controller = new AbortController();
+    for (const id of readyKey.split(",") as ProviderRef[]) {
+      void request<ProviderModelsResponse>(`/providers/${id}/models${listVersion ? "?refresh=1" : ""}`, { signal: controller.signal })
+        .then((result) => { if (!controller.signal.aborted) setLists((current) => ({ ...current, [id]: { models: result.models } })); })
+        .catch((failure) => { if (!controller.signal.aborted) setLists((current) => ({ ...current, [id]: { error: errorMessage(failure) } })); });
+    }
+    return () => controller.abort();
+  }, [readyKey, endpointKey, listVersion]);
+
   async function refreshAvailability() {
     const signal = action.begin();
     if (!signal) return;
     setRefreshing(true);
     setError(null);
     try {
-      const result = await request<{ providers: ProviderStatus[] }>(
-        "/providers/refresh",
-        { method: "POST", body: "{}", signal },
-      );
-      if (action.owns(signal)) mergeProviderMetadata(result.providers);
+      const result = await request<{ providers: ProviderStatus[] }>("/providers/refresh", { method: "POST", body: "{}", signal });
+      if (action.owns(signal)) {
+        setSettings((current) => (current ? { ...current, providers: result.providers } : current));
+        setListVersion((version) => version + 1);
+      }
     } catch (failure) {
       if (action.owns(signal)) setError(errorMessage(failure));
     } finally {
@@ -112,320 +116,269 @@ export function SettingsPage() {
       action.finish(signal);
     }
   }
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!settings || busy || refreshing) return;
-    setError(null);
-    setSaved(false);
-    const { provider, model, workers, steps, reasoning, context, port } =
-      settings;
-    if (!model.trim() || model.trim().length > 200) {
-      setError("Enter a model name between 1 and 200 characters.");
-      return;
-    }
-    if (!Number.isInteger(workers) || workers < 1 || workers > 32) {
-      setError("Parallel workers must be a whole number between 1 and 32.");
-      return;
-    }
-    if (!Number.isInteger(steps) || steps < 1 || steps > 30) {
-      setError("Tool rounds must be a whole number between 1 and 30.");
-      return;
-    }
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setError("Dashboard port must be a whole number between 1 and 65535.");
-      return;
-    }
-    if (context.length > 12000) {
-      setError("Project context must be 12,000 characters or fewer.");
-      return;
-    }
-    const signal = action.begin();
-    if (!signal) return;
-    const submittedRevision = revision.current;
-    setBusy(true);
-    try {
-      const result = await request<SettingsResponse>("/settings", {
-        method: "PATCH",
-        signal,
-        body: JSON.stringify({
-          provider,
-          model: model.trim(),
-          workers,
-          steps,
-          reasoning: reasoning ?? null,
-          context,
-          port,
-        }),
-      });
-      if (!action.owns(signal)) return;
-      // Edits made while saving remain drafts; only untouched forms adopt the response.
-      if (revision.current === submittedRevision) {
-        setSettings(result.settings);
-        setSaved(true);
-        setDirty(false);
-      } else {
-        mergeProviderMetadata(result.settings.providers);
-      }
-    } catch (failure) {
-      if (action.owns(signal)) setError(errorMessage(failure));
-    } finally {
-      if (action.owns(signal)) setBusy(false);
-      action.finish(signal);
-    }
-  }
+
+  const defaultReady = !!settings?.providers.find((item) => item.id === settings.provider)?.ready;
 
   return (
     <section className="page">
       <div className="pagebar">
         <div className="page-title">
           <h1>Settings</h1>
-          <span className="muted">Defaults for new scans</span>
         </div>
+        {tab === "provider" && (
+          <div className="actions">
+            <Button className="button" onClick={() => void refreshAvailability()} disabled={refreshing}>
+              {refreshing ? <Spinner size={12} /> : <RefreshCw size={12} />}
+              {refreshing ? "Checking…" : "Check availability"}
+            </Button>
+          </div>
+        )}
       </div>
       <ErrorBanner message={error} />
       {!settings ? (
         !error && <Loading />
       ) : (
-        <form noValidate className="settings-layout" onSubmit={submit}>
-          <div
-            className="settings-scroll"
-            ref={scrollRef}
-            onScroll={(event) => {
-              // Highlight the section nearest the top; a click wins while it scrolls.
-              if (Date.now() < lockSpy.current) return;
-              const root = event.currentTarget;
-              const top = root.getBoundingClientRect().top + 48;
-              let current: SectionId = SECTIONS[0][0];
-              for (const [id] of SECTIONS) {
-                const el = document.getElementById(id);
-                if (el && el.getBoundingClientRect().top <= top) current = id;
-              }
-              if (root.scrollTop + root.clientHeight >= root.scrollHeight - 4)
-                current = "settings-workspace";
-              setActive(current);
-            }}
-          >
-            <div className="settings-columns">
-              <nav className="settings-nav" aria-label="Settings sections">
-                {SECTIONS.map(([id, label]) => (
-                  <a
-                    key={id}
-                    href="#/settings"
-                    aria-current={active === id ? "true" : undefined}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      setActive(id);
-                      lockSpy.current = Date.now() + 800;
-                      document.getElementById(id)?.scrollIntoView({
-                        behavior: "smooth",
-                        block: "start",
-                      });
+        <div className="settings-layout">
+          <nav className="view-tabs settings-tabs" aria-label="Settings sections">
+            {tabs.map(([key, label]) => (
+              <a key={key} href={tabHref(key)} aria-current={tab === key ? "page" : undefined}>
+                {label}
+              </a>
+            ))}
+          </nav>
+          <div className="settings-scroll">
+            <div className="settings-cards">
+              {tab === "provider" && (
+                <section className="settings-card">
+                  {!defaultReady && (
+                    <p className="scan-note provider-note">
+                      Your default provider, {providerLabel(settings.provider, settings.customEndpoints)}, isn't connected. Make a connected provider the default for new scans.
+                    </p>
+                  )}
+                  <ProviderSettings
+                    settings={settings}
+                    lists={lists}
+                    disabled={refreshing}
+                    onDefault={setDefault}
+                    onModel={setModel}
+                    onReasoning={(effort) => {
+                      setSettings({ ...settings, reasoning: (effort || undefined) as SettingsView["reasoning"] });
+                      void save({ reasoning: effort || null });
                     }}
-                  >
-                    {label}
-                  </a>
-                ))}
-              </nav>
-              <div className="settings-cards">
-                <section className="settings-card" id="settings-provider">
-                  <header className="settings-card-header">
-                    <div>
-                      <h2>Provider</h2>
-                      <p>
-                        The model provider agents use for new scans. Running and
-                        resumed scans keep their saved configuration.
-                      </p>
-                    </div>
-                    <Button
-                      className="button"
-                      onClick={() => void refreshAvailability()}
-                      disabled={refreshing || busy}
-                    >
-                      <RefreshCw
-                        size={12}
-                        className={refreshing ? "spin" : undefined}
-                      />
-                      {refreshing ? "Checking…" : "Check availability"}
-                    </Button>
-                  </header>
-                  <div
-                    className="provider-options"
-                    role="radiogroup"
-                    aria-label="Scan provider"
-                  >
-                    {providerIds.map((id) => {
-                      const ready = settings.providers.find(
-                        (item) => item.id === id,
-                      )?.ready;
-                      const checked = settings.provider === id;
-                      return (
-                        <label
-                          key={id}
-                          className={`provider-option${checked ? " checked" : ""}`}
-                        >
-                          <input
-                            type="radio"
-                            name="provider"
-                            value={id}
-                            checked={checked}
-                            onChange={() => changeProvider(id)}
-                          />
-                          <span className="provider-tile">
-                            <ProviderIcon
-                              provider={id}
-                              size={15}
-                              aria-hidden="true"
-                            />
-                          </span>
-                          <span className="provider-option-text">
-                            <span className="settings-row-title">
-                              {providerDefinitions[id].label}
-                            </span>
-                            <span className="settings-row-desc">
-                              {providerDefinitions[id].description}
-                            </span>
-                          </span>
-                          <span
-                            className={`dot-status ${ready ? "tone-success" : "tone-muted"}`}
-                          >
-                            <i aria-hidden="true" />
-                            {ready ? "Available" : "Unavailable"}
-                          </span>
-                          <span className="radio-mark" aria-hidden="true" />
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <ProviderCredentials
-                    key={settings.provider}
-                    provider={settings.provider}
-                    status={providerStatus}
-                    disabled={busy || refreshing}
-                    onMetadata={(result) =>
-                      mergeProviderMetadata(result.providers)
-                    }
+                    onMetadata={mergeProviderMetadata}
                   />
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <label
-                        className="settings-row-title"
-                        htmlFor="settings-model"
-                      >
-                        Model
-                      </label>
-                      <span className="settings-row-desc">
-                        {settings.provider === "codex"
-                          ? 'Use "default" for your Codex CLI model, or enter a model ID.'
-                          : settings.provider === "claude-code"
-                            ? "A Claude Code model alias or model ID."
-                            : settings.provider === "anthropic"
-                              ? "An Anthropic model ID with tool use support."
-                              : "An OpenAI model with Responses API, tools and structured output."}
-                      </span>
-                    </div>
-                    <div className="settings-row-control">
-                      <Input
-                        id="settings-model"
-                        className="mono-field"
-                        value={settings.model}
-                        onChange={(event) =>
-                          update("model", event.target.value)
-                        }
-                        required
-                        maxLength={200}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                    </div>
-                  </div>
                 </section>
+              )}
 
-                <section className="settings-card" id="settings-context">
-                  <header className="settings-card-header">
-                    <div>
-                      <h2>Project context</h2>
-                      <p>
-                        Optional notes included with every new scan: trust
-                        boundaries, deployment assumptions, areas to focus on.
-                      </p>
-                    </div>
-                  </header>
-                  <div className="settings-block">
-                    <Textarea
-                      rows={6}
-                      aria-label="Project context"
-                      value={settings.context}
-                      onChange={(event) =>
-                        update("context", event.target.value)
-                      }
-                      maxLength={12000}
-                      placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
-                    />
-                    <span className="settings-counter">
-                      {settings.context.length.toLocaleString()} / 12,000
-                    </span>
-                  </div>
-                </section>
+              {tab === "instructions" && <InstructionsTab settings={settings} onChange={(context) => setSettings({ ...settings, context })} onSave={(context) => void save({ context })} />}
 
-                <section className="settings-card" id="settings-workspace">
-                  <header className="settings-card-header">
-                    <div>
-                      <h2>Local workspace</h2>
-                      <p>Where this dashboard runs and keeps its data.</p>
-                    </div>
-                  </header>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <span className="settings-row-title">Dashboard port</span>
-                      <span className="settings-row-desc">
-                        Applies the next time you start the dashboard.
-                      </span>
-                    </div>
-                    <div className="settings-row-control">
-                      <NumberInput
-                        id="settings-port"
-                        aria-label="Dashboard port"
-                        min={1}
-                        max={65535}
-                        value={settings.port}
-                        onValueChange={(value) => update("port", value)}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <span className="settings-row-title">
-                        Storage directory
-                      </span>
-                      <span className="settings-row-desc">
-                        Scans, findings and saved keys live here.
-                      </span>
-                    </div>
-                    <code className="settings-path">{settings.home}</code>
-                  </div>
-                </section>
-              </div>
+              {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
+              {tab === "workspace" && <WorkspaceTab settings={settings} />}
+              {tab === "account" && <OpenHackAccountSettings />}
             </div>
           </div>
-          <footer className="settings-footer">
-            <span className={saved ? "success-text" : "muted"} role="status">
-              {saved
-                ? "Settings saved"
-                : dirty
-                  ? "Unsaved changes"
-                  : "Changes apply to new scans"}
-            </span>
-            <Button
-              type="submit"
-              className="button primary"
-              disabled={busy || refreshing || !dirty}
-            >
-              {busy ? "Saving…" : "Save changes"}
-            </Button>
-          </footer>
-        </form>
+        </div>
       )}
+    </section>
+  );
+}
+
+/** System instructions: one textarea, saved shortly after typing stops. */
+function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (value: string) => void; onSave: (value: string) => void }) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pending = useRef<string | undefined>(undefined);
+  const save = useRef(onSave);
+  save.current = onSave;
+  // Leaving the tab with a save still waiting sends it now instead of dropping it.
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    if (pending.current !== undefined) save.current(pending.current);
+  }, []);
+  return (
+    <section className="settings-card">
+      <div className="settings-block">
+        <Textarea
+          rows={8}
+          aria-label="System instructions"
+          value={settings.context}
+          onChange={(event) => {
+            const value = event.target.value;
+            onChange(value);
+            clearTimeout(timer.current);
+            pending.current = value;
+            timer.current = setTimeout(() => {
+              pending.current = undefined;
+              onSave(value);
+            }, 700);
+          }}
+          maxLength={12000}
+          placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
+        />
+        <span className="settings-counter">{settings.context.length.toLocaleString()} / 12,000</span>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Workspace: the dashboard port and storage directory in a card. The port
+ * applies only after a restart, so it has an explicit Save, and once changed
+ * from the running port a restart notice stays until the dashboard restarts.
+ */
+type PentestDefaults = NonNullable<SettingsView["pentestDefaults"]>;
+/** What a new pentest and a scan get when Settings leaves a limit unset. */
+const PENTEST_FALLBACK = { minutes: 120, usd: 200, maxRequestsPerSecond: 20 };
+const SCAN_SPEND_FALLBACK = 50;
+
+/** One limit: a whole or decimal number, saved a moment after it stops changing and only when it is in range. */
+function LimitRow({ title, desc, value, min, max, step = 1, digits = 0, suffix, onSave }: {
+  title: string; desc: string; value: number; min: number; max: number; step?: number; digits?: number; suffix?: string; onSave: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const valid = Number.isFinite(draft) && draft >= min && draft <= max;
+  return (
+    <div className="settings-row">
+      <div className="settings-row-text">
+        <span className="settings-row-title">{title}</span>
+        <span className="settings-row-desc">{desc}</span>
+        {!valid && <span className="error-text">Enter a value from {min} to {max}.</span>}
+      </div>
+      <div className="settings-row-control settings-limit-control">
+        <NumberInput
+          aria-label={title}
+          min={min}
+          max={max}
+          step={step}
+          fractionDigits={digits}
+          value={draft}
+          onValueChange={(next) => {
+            setDraft(next);
+            clearTimeout(timer.current);
+            if (Number.isFinite(next) && next >= min && next <= max && next !== value) timer.current = setTimeout(() => onSave(next), 500);
+          }}
+        />
+        <span className="settings-limit-suffix">{suffix ?? ""}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Limits: ceilings, never targets. Scans and pentests use what they need and
+ * stop at these. Saved as they change.
+ */
+function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (next: SettingsView) => void; onSave: (patch: Record<string, unknown>) => Promise<void> }) {
+  const pentest = { ...PENTEST_FALLBACK, ...settings.pentestDefaults };
+  // Saves fire after a delay from rows rendered earlier: always build on the latest settings,
+  // so changing two limits quickly never saves an old value of the other.
+  const latest = useRef(settings);
+  latest.current = settings;
+  const scan = (patch: Partial<Pick<SettingsView, "workers" | "maxScanUsd">>) => {
+    latest.current = { ...latest.current, ...patch };
+    onChange(latest.current);
+    void onSave(patch);
+  };
+  const setPentest = (patch: PentestDefaults) => {
+    const pentestDefaults = { ...latest.current.pentestDefaults, ...patch };
+    latest.current = { ...latest.current, pentestDefaults };
+    onChange(latest.current);
+    void onSave({ pentestDefaults });
+  };
+  return (
+    <>
+      <section className="settings-card">
+        <div className="settings-card-header">
+          <div>
+            <h2>Code scans</h2>
+            <p>Ceilings, not targets: a scan starts only the agents it has work for and slows down on its own when the provider rate-limits.</p>
+          </div>
+        </div>
+        <div className="settings-rows">
+          <LimitRow title="Max agents at once" desc="From 1 to 100. Codex and Claude Code run at most 8, since each agent is a program on this machine." value={settings.workers} min={1} max={100} onSave={(workers) => scan({ workers })} />
+          <LimitRow title="Max spend per scan" desc="From $1 to $1,000. The scan stops starting agents at this amount; Resume continues it. Applies where the model's prices are known (Morph, and listed OpenAI models); Codex and Claude Code use your plan." value={settings.maxScanUsd ?? SCAN_SPEND_FALLBACK} min={1} max={1000} step={5} digits={2} suffix="USD" onSave={(maxScanUsd) => scan({ maxScanUsd })} />
+        </div>
+      </section>
+      <section className="settings-card">
+        <div className="settings-card-header">
+          <div>
+            <h2>New pentests</h2>
+            <p>The limits a new pentest starts with. Each pentest can change its own in its Settings tab.</p>
+          </div>
+        </div>
+        <div className="settings-rows">
+          <LimitRow title="Max time" desc="The whole run: mapping, testing, and checking and proving findings. From 10 minutes to 8 hours." value={pentest.minutes} min={10} max={480} step={10} suffix="min" onSave={(minutes) => setPentest({ minutes })} />
+          <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $1,000." value={pentest.usd} min={0.1} max={1000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
+          <LimitRow title="Max requests per second" desc="The most traffic sent to the target. From 0.1 to 100." value={pentest.maxRequestsPerSecond} min={0.1} max={100} step={1} digits={1} suffix="per second" onSave={(maxRequestsPerSecond) => setPentest({ maxRequestsPerSecond })} />
+        </div>
+      </section>
+    </>
+  );
+}
+
+function WorkspaceTab({ settings }: { settings: SettingsView }) {
+  const [port, setPort] = useState(settings.port);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<number>();
+  const [error, setError] = useState<string | null>(null);
+  const runningPort = Number(window.location.port) || settings.port;
+  const savedOrCurrent = saved ?? settings.port;
+  const changed = port !== savedOrCurrent;
+  const needsRestart = savedOrCurrent !== runningPort;
+
+  async function savePort() {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setError("Dashboard port must be a whole number between 1 and 65535.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify({ port }) });
+      setSaved(port);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="settings-card">
+      <div className="settings-rows">
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <span className="settings-row-title">Dashboard port</span>
+            <span className="settings-row-desc">Applies the next time you start the dashboard.</span>
+          </div>
+          <div className="settings-row-control">
+            <NumberInput id="settings-port" aria-label="Dashboard port" min={1} max={65535} value={port} onValueChange={setPort} required />
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <span className="settings-row-title">Storage directory</span>
+            <span className="settings-row-desc">Scans, findings and saved keys live here.</span>
+          </div>
+          <code className="settings-path">{settings.home}</code>
+        </div>
+      </div>
+      <ErrorBanner message={error} />
+      <div className="settings-section-actions">
+        {needsRestart ? (
+          <span className="settings-restart" role="status">
+            Saved. Restart the dashboard for port {savedOrCurrent}.
+            <a className="settings-restart-link" href={`http://127.0.0.1:${savedOrCurrent}/`} target="_blank" rel="noreferrer">Open :{savedOrCurrent}</a>
+          </span>
+        ) : (
+          <span className="muted" role="status">The dashboard runs on port {runningPort}.</span>
+        )}
+        <Button className="button primary" disabled={saving || !changed} onClick={() => void savePort()}>
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </div>
     </section>
   );
 }

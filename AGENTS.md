@@ -2,9 +2,29 @@
 
 ## Scope
 
-This branch contains the local Bun/TypeScript source-scanning CLI and its React/Vite dashboard. Keep scanning in the existing source harness. The dashboard binds to loopback and stores scans, findings, settings, and credentials under the user's `.openhack` directory.
+This repository contains the local Bun/TypeScript CLI, its React/Vite dashboard, and two harnesses. The dashboard binds to loopback and stores scans, pentests, findings, settings, and credentials under the user's `.openhack` directory.
 
-Do not add hosted services, account requirements, deployment secrets, unrelated scanning engines, or automatic remediation.
+## Layout
+
+- `src/harnesses/code-scanning/`: the source-scanning harness (TypeScript). Keep source scanning here.
+- `src/harnesses/pentest/`: the pentest harness. `engine/` is the Python engine (its own `pyproject.toml`, tests, and Dockerfiles). The engine runs in its own container (`docker/runner.Dockerfile`), so users need Docker but no Python; the TypeScript files beside it find Docker, pull or build the images (`images.ts`), run the engine (`runner.ts`), and store engagements, runs, and triage (`pentests.ts`).
+- `src/core/`: app services shared by both harnesses (workspace, chats, credentials, file storage).
+- `src/providers/`, `src/server/`, `src/cli/`, `src/shared/`: model providers, the loopback API, the CLI, and contracts shared with `web/`.
+- `tests/` mirrors `src/`; the Python engine's tests live in `src/harnesses/pentest/engine/tests/`.
+
+Do not add account requirements, deployment secrets, other scanning engines, or automatic remediation. Pentests run only against targets the user confirms they are authorized to test; keep that confirmation required.
+
+## OpenHack account and hosted services
+
+OpenHack must stay fully usable with no account: scanning, pentesting, findings and the dashboard never need a sign-in. The one exception to "everything is local" is the optional OpenHack account (`src/core/account.ts`, Settings → OpenHack account), which unlocks services OpenHack hosts for the local app. Today that is one service, the mailbox. The account is off unless `OPENHACK_ACCOUNT=1` (`accountEnabled()` in `src/core/workspace.ts`): with it off, the account routes answer 404 and the dashboard hides the sign-in and the mailbox note, until the app's mailbox routes are live.
+
+- **Sign-in** is the OpenHack app's device-code flow (`POST /api/cli/auth`, then `/api/cli/auth/poll`). The person clicks Sign in with OpenHack, approves the code in their browser, and the token for the organization they chose is saved owner-only in `account.json` under the data folder. `OPENHACK_APP_URL` points a development build at another app; it must be https, or http on localhost.
+- **The account token goes to the OpenHack app and nowhere else.** Never return it from the dashboard API, and never put it in a report, a log, a model prompt, an engagement file or a container. A sign-in belongs to the app that issued it: under another `OPENHACK_APP_URL` the install is signed out.
+- **Mailbox.** When signed in, a pentest run asks the app for receive-only inbox addresses (`POST /api/mailbox/addresses`) and gets back the addresses and a read token that reads mail to those addresses only. Only that read token reaches the engine (`mailbox` in the engagement file). The engine's `mailbox.py` polls for mail and copies it into the sandbox at `/work/engagement/mailbox/inbox.json`; the sandbox has no route to the mailbox and never sees a token. A run that cannot get addresses says why and carries on without them.
+- **What leaves the machine:** the sign-in exchange, the request for addresses (a count and a label made from the target's host), and the polling for mail. Mail to those addresses is received and kept by OpenHack. Source code, targets beyond that label, findings, reports and model keys are never sent to OpenHack.
+- Mail is written by the target or by a stranger. The tester is told to treat it as data, and the dashboard's activity names the sender and recipient, not the content.
+- Adding another hosted service needs the same shape: optional, behind this sign-in, a failure never blocks local work, and what it sends is documented here and in the README. Do not add telemetry.
+- Tests use a fake app (`tests/account.test.ts`) and a fake mailbox (`engine/tests/test_mailbox.py`); automated tests must not call the OpenHack app.
 
 ## CLI and UI contract
 
@@ -15,4 +35,4 @@ Do not add hosted services, account requirements, deployment secrets, unrelated 
 
 ## Validation
 
-Use Bun. Run `bun install --frozen-lockfile`, `bun run check`, and `bun run test:package` before shipping. Automated tests must not call paid model APIs. Keep credentials, local scan data, build outputs, and `node_modules` out of commits. Never log credential values or raw provider errors that may contain source or secrets.
+Use Bun. Run `bun install --frozen-lockfile`, `bun run check`, and `bun run test:package` before shipping. For the pentest engine, also run `PYTHONPATH=src python -m pytest` in `src/harnesses/pentest/engine` (Python 3.11+, `pip install -e ".[test]"`). Automated tests must not call paid model APIs or start containers. Keep credentials, local scan data, build outputs, and `node_modules` out of commits. Never log credential values or raw provider errors that may contain source or secrets.

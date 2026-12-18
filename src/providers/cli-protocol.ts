@@ -1,17 +1,17 @@
 import { z } from "zod";
-import { parseScanToolArguments, scanToolArgumentSchemas, scanToolCallSchema, type ScanToolCall, type ScanToolName } from "../harness/tools";
+import { scanToolSet, type ToolCall, type ToolSet } from "../harnesses/code-scanning/tools";
 
-export interface Envelope<T> { toolCalls: ScanToolCall[]; result: T | null }
+export interface Envelope<T> { toolCalls: ToolCall[]; result: T | null }
 /** Each CLI must constrain the real task result, not an opaque JSON-encoded string. */
-export function createEnvelopeSchema<T>(taskSchema: z.ZodType<T>) {
+export function createEnvelopeSchema<T>(taskSchema: z.ZodType<T>, toolSet: ToolSet = scanToolSet) {
   const response = z.discriminatedUnion("kind", [
-    z.object({kind: z.literal("tools"), toolCalls: z.array(scanToolCallSchema).min(1).max(8)}).strict(),
+    z.object({kind: z.literal("tools"), toolCalls: z.array(toolSet.callSchema).min(1).max(8)}).strict(),
     z.object({kind: z.literal("result"), result: taskSchema}).strict(),
   ]);
   return z.object({response}).strict();
 }
-export function parseToolArguments(call: ScanToolCall): Record<string, unknown> {
-  return parseScanToolArguments(call.name, call.args);
+export function parseToolArguments(call: ToolCall, toolSet: ToolSet = scanToolSet): Record<string, unknown> {
+  return toolSet.parse(call.name, call.args);
 }
 type JsonRecord = Record<string, unknown>;
 function record(value: unknown): JsonRecord | undefined { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonRecord : undefined; }
@@ -54,7 +54,7 @@ class ClaudeProtocolInterruption extends Error {
   invalidate(): void { this.valid = false; }
 }
 export class ClaudeSourceRequest extends ClaudeProtocolInterruption {
-  constructor(readonly calls: ScanToolCall[]) {
+  constructor(readonly calls: ToolCall[]) {
     super("Claude requested scanner operations through the wrong transport.");
     this.name = "ClaudeSourceRequest";
   }
@@ -68,8 +68,8 @@ export class ClaudeSourceCorrection extends ClaudeProtocolInterruption {
   }
 }
 
-function sourceIssues(name: ScanToolName, index: number, issues: readonly z.core.$ZodIssue[]): string {
-  const fields = new Set(Object.keys(scanToolArgumentSchemas[name].shape));
+function sourceIssues(name: string, index: number, issues: readonly z.core.$ZodIssue[], toolSet: ToolSet): string {
+  const fields = new Set(Object.keys(toolSet.argumentSchema(name)?.shape ?? {}));
   return issues.slice(0, 5).map(issue => {
     const path = issue.path.slice(0, 4).map(part => typeof part === "string" && fields.has(part) ? part : "<field>").join(".");
     return `toolCalls[${index}].${name}.args${path ? `.${path}` : ""}: ${issue.code}`;
@@ -81,7 +81,7 @@ function sourceIssues(name: ScanToolName, index: number, issues: readonly z.core
  * there. Stop the process first; the adapter may then replay them through its own
  * read-only snapshot callbacks. The default event validator remains strict.
  */
-export function createClaudeProtocolMonitor(): (line: string) => void {
+export function createClaudeProtocolMonitor(toolSet: ToolSet = scanToolSet): (line: string) => void {
   let isolated = false;
   let pending: ClaudeSourceRequest | ClaudeSourceCorrection | undefined;
   const observe = (line: string): void => {
@@ -112,15 +112,15 @@ export function createClaudeProtocolMonitor(): (line: string) => void {
           if (typeof call?.id !== "string" || !call.id || ids.has(call.id)) throw new Error("Claude Code emitted an invalid source request identifier.");
           ids.add(call.id);
         }
-        if (calls.some(call => typeof call?.name !== "string" || !Object.hasOwn(scanToolArgumentSchemas, call.name))) throw new Error("Claude Code attempted an unknown native tool. The scan was stopped.");
+        if (calls.some(call => typeof call?.name !== "string" || !toolSet.argumentSchema(call.name))) throw new Error("Claude Code attempted an unknown native tool. The scan was stopped.");
         const diagnostics: string[] = [];
         for (const [index, call] of calls.entries()) {
-          const name = call!.name as ScanToolName;
-          const checked = scanToolArgumentSchemas[name].safeParse(call!.input);
-          if (!checked.success) diagnostics.push(sourceIssues(name, index, checked.error.issues));
+          const name = call!.name as string;
+          const checked = toolSet.argumentSchema(name)!.safeParse(call!.input);
+          if (!checked.success) diagnostics.push(sourceIssues(name, index, checked.error.issues, toolSet));
         }
         if (diagnostics.length) pending = new ClaudeSourceCorrection(diagnostics.join("; "));
-        else pending = new ClaudeSourceRequest(z.array(scanToolCallSchema).min(1).max(8).parse(calls.map(call => ({name: call!.name, args: call!.input}))));
+        else pending = new ClaudeSourceRequest(z.array(toolSet.callSchema).min(1).max(8).parse(calls.map(call => ({name: call!.name, args: call!.input}))));
         throw pending;
       }
     }
@@ -138,7 +138,7 @@ export function createClaudeProtocolMonitor(): (line: string) => void {
 }
 
 export interface CliAnswer<T> { envelope: Envelope<T>; input: number; output: number; cached: number }
-export function parseAnswer<T>(provider: "codex" | "claude", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void): CliAnswer<T> {
+export function parseAnswer<T>(provider: "codex" | "claude", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet): CliAnswer<T> {
   const events = output.split(/\r?\n/).filter(line => line.trim()).map(line => { inspectEvent(provider, line); return parsed(line)!; });
   let text: string | undefined, structured: unknown, input = 0, tokens = 0, cached = 0, completed = false;
   for (const event of events) {
@@ -165,8 +165,8 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
   let value: unknown;
   try { value = structured ?? JSON.parse(text ?? ""); }
   catch { throw new Error(invalid); }
-  const checked = createEnvelopeSchema(taskSchema).safeParse(value);
-  if (!checked.success) throw new Error(`${invalid} ${validationIssues(checked.error.issues, taskSchema)}`);
+  const checked = createEnvelopeSchema(taskSchema, toolSet).safeParse(value);
+  if (!checked.success) throw new Error(`${invalid} ${validationIssues(checked.error.issues, taskSchema, toolSet)}`);
   const response = checked.data.response;
   const envelope: Envelope<T> = response.kind === "tools"
     ? {toolCalls: response.toolCalls, result: null}
@@ -175,7 +175,7 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
 }
 
 /** Only schema-owned field names, indices, and Zod codes; never expected/received values or messages. */
-function validationIssues<T>(issues: readonly z.core.$ZodIssue[], taskSchema: z.ZodType<T>): string {
+function validationIssues<T>(issues: readonly z.core.$ZodIssue[], taskSchema: z.ZodType<T>, toolSet: ToolSet): string {
   const fields = new Set<string>();
   const collect = (value: unknown): void => {
     if (!value || typeof value !== "object") return;
@@ -184,7 +184,7 @@ function validationIssues<T>(issues: readonly z.core.$ZodIssue[], taskSchema: z.
     if (schema.properties && typeof schema.properties === "object") for (const key of Object.keys(schema.properties)) fields.add(key);
     for (const child of Object.values(schema)) collect(child);
   };
-  collect(z.toJSONSchema(createEnvelopeSchema(taskSchema)));
+  collect(z.toJSONSchema(createEnvelopeSchema(taskSchema, toolSet)));
   return issues.slice(0, 5).map(issue => {
     const path = issue.path.slice(0, 8).map(part => typeof part === "number" ? `[${part}]` : typeof part === "string" && fields.has(part) ? part : "<field>").join(".") || "<root>";
     return `${path}: ${issue.code}`;

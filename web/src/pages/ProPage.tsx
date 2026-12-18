@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../components/controls";
 import { ArrowUpRight, ChevronRight } from "../components/nucleo-icons";
-import { ProLogo } from "../components/ProLogo";
+import { GroundMark } from "../components/ui";
 import "./pro.css";
 
 const features = [
@@ -10,7 +10,7 @@ const features = [
     description:
       "See what matters across your organization, with prioritized actions and security briefings.",
     image: "business-impact.png",
-    alt: "OpenHack organization briefing showing recommended actions, security metrics, and backlog trends for the ACME demo organization.",
+    alt: "OpenHack dashboard for the fictional Acme organization: open, new and fixed findings, findings over time, severity breakdown, recent scans and repositories.",
     docs: "https://openhack.com/docs/platform/briefings",
   },
   {
@@ -18,7 +18,7 @@ const features = [
     description:
       "Bring evidence, ownership, and remediation status together so your team can focus on the right findings.",
     image: "findings.png",
-    alt: "OpenHack findings workspace with a selected vulnerability, severity, evidence, and assignee using fictional ACME data.",
+    alt: "OpenHack vulnerabilities inbox grouped by severity, with a selected critical finding showing its description, business impact, status and assignee. Fictional Acme data.",
     docs: "https://openhack.com/docs/platform/findings",
   },
   {
@@ -26,7 +26,7 @@ const features = [
     description:
       "Move from findings to fixes in your pull requests, with AI Autofix and changes your team can review.",
     image: "autofix.png",
-    alt: "OpenHack review summary on a demo GitHub pull request with priority counts and AI Autofix actions.",
+    alt: "OpenHack remediation tab for a finding, with the recommended fix and AI Autofix ready to open a pull request. Fictional Acme data.",
     docs: "https://openhack.com/docs/platform/github-reviews",
   },
   {
@@ -34,7 +34,7 @@ const features = [
     description:
       "Bring security into your team's conversations. Ask OpenHack questions in Slack and get scan updates in your connected channels.",
     image: "slack.png",
-    alt: "OpenHack Slack channel setup showing how to connect the fictional ACME organization and configure scan notifications.",
+    alt: "OpenHack Slack integration for the fictional Acme workspace: linked channels, scan notifications and external participants.",
     docs: "https://openhack.com/docs/platform/integrations/slack",
   },
 ] as const;
@@ -53,7 +53,7 @@ export function ProPage() {
         <div className="pro-content">
           <header className="pro-hero">
             <div className="pro-brand">
-              <ProLogo size={30} />
+              <GroundMark size={30} />
               <span>
                 OpenHack <strong>PRO</strong>
               </span>
@@ -68,12 +68,12 @@ export function ProPage() {
             </p>
             <div className="pro-actions">
               <a
-                className="button pro-cta"
+                className="button primary pro-cta"
                 href="https://openhack.com/demo"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Book a demo <ArrowUpRight size={16} />
+                Book a demo <ArrowUpRight size={14} />
               </a>
               <a
                 className="button"
@@ -130,7 +130,7 @@ export function ProPage() {
                 <img src={`/pro/${feature.image}`} alt={feature.alt} />
               </a>
               <figcaption>
-                Product screenshots from the OpenHack docs. Fictional demo data.
+                Screenshots of the OpenHack app with fictional demo data.
               </figcaption>
             </figure>
           </section>

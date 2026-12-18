@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { OpenAIClient, type AgentOptions } from "../../src/harness/openai";
+import { OpenAIClient, type AgentOptions } from "../../src/harnesses/code-scanning/openai";
 
 const schema = z.object({ok: z.boolean()});
 function options(patch: Partial<AgentOptions<z.infer<typeof schema>>> = {}): AgentOptions<z.infer<typeof schema>> {

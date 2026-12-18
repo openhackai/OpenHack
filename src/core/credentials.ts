@@ -4,12 +4,17 @@ import { join } from "node:path";
 import { z } from "zod";
 import { atomicJson, dataHome, isMissing, privateDirectory, processLock, regularDirectory } from "./files";
 
-export const credentialProviders = ["openai", "anthropic"] as const;
-export type CredentialProvider = typeof credentialProviders[number];
-export interface ApiCredentials { openai?: string; anthropic?: string }
-const providerSchema = z.enum(credentialProviders);
+export const credentialProviders = ["openai", "anthropic", "morph"] as const;
+/** A key slot: one of the fixed API providers, or `custom:<endpoint id>`. */
+export type CredentialProvider = typeof credentialProviders[number] | `custom:${string}`;
+/** Saved keys, keyed by slot. Custom endpoints appear as `custom:<id>`. */
+export type ApiCredentials = { openai?: string; anthropic?: string; morph?: string } & Record<string, string | undefined>;
+/** The environment variable that overrides each saved key. Custom endpoints have none. */
+export const credentialVariables: Record<string, string> = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", morph: "MORPH_API_KEY" };
+const slotSchema = z.string().refine(value => (credentialProviders as readonly string[]).includes(value) || /^custom:[a-f0-9-]{36}$/.test(value), "Unknown credential slot.");
 const keySchema = z.string().trim().min(1).max(8192).regex(/^[^\s\u0000-\u001f\u007f]+$/);
-const credentialsSchema = z.object({openai: keySchema.optional(), anthropic: keySchema.optional()}).strict();
+const slotName = (key: string) => (credentialProviders as readonly string[]).includes(key) || /^custom:[a-f0-9-]{36}$/.test(key);
+const credentialsSchema = z.record(z.string(), keySchema);
 
 /** For internal provider setup only. Never put this result in an API response, report, or log. */
 export async function readCredentials(home?: string): Promise<ApiCredentials> {
@@ -23,7 +28,11 @@ export async function readCredentials(home?: string): Promise<ApiCredentials> {
       if (process.platform !== "win32" && (info.mode & 0o077) !== 0) throw new Error("Saved credentials must have owner-only permissions (chmod 600).");
       if (info.size > 20_000) throw new Error("Saved credentials file is invalid. Reconfigure your API connections.");
       const text = await file.readFile("utf8");
-      try { return credentialsSchema.parse(JSON.parse(text)); }
+      try {
+        const all = credentialsSchema.parse(JSON.parse(text));
+        // Keep only recognised slots; a legacy or orphaned key is dropped, not fatal.
+        return Object.fromEntries(Object.entries(all).filter(([key]) => slotName(key)));
+      }
       catch { throw new Error("Saved credentials file is invalid. Reconfigure your API connections."); }
     } finally { await file.close(); }
   } catch (error) { if (isMissing(error)) return {}; throw error; }
@@ -32,13 +41,15 @@ export async function readCredentials(home?: string): Promise<ApiCredentials> {
 /** A nonempty environment key wins without mutating either source. */
 export function effectiveCredentials(saved: ApiCredentials = {}, env: NodeJS.ProcessEnv = process.env): ApiCredentials {
   return {
+    ...saved,
     openai: env.OPENAI_API_KEY?.trim() || saved.openai,
     anthropic: env.ANTHROPIC_API_KEY?.trim() || saved.anthropic,
+    morph: env.MORPH_API_KEY?.trim() || saved.morph,
   };
 }
 
 export async function saveCredential(home: string | undefined, provider: CredentialProvider, key: string): Promise<void> {
-  providerSchema.parse(provider);
+  slotSchema.parse(provider);
   const parsed = keySchema.safeParse(key);
   if (!parsed.success) throw new Error("Enter a nonempty API key without whitespace or control characters.");
   const directory = dataHome(home);
@@ -51,7 +62,7 @@ export async function saveCredential(home: string | undefined, provider: Credent
 }
 
 export async function removeCredential(home: string | undefined, provider: CredentialProvider): Promise<void> {
-  providerSchema.parse(provider);
+  slotSchema.parse(provider);
   const directory = dataHome(home);
   await privateDirectory(directory);
   const release = await processLock(join(directory, "credentials.lock"));

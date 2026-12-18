@@ -27,7 +27,7 @@ interface ProviderCredentialsProps {
   onMetadata: (settings: SettingsView) => void;
 }
 
-/** Never receives an existing secret. Mount with the provider as its key. */
+/** Connect, replace or remove one API provider's key. Never receives an existing secret. */
 export function ProviderCredentials({
   provider,
   status,
@@ -41,8 +41,7 @@ export function ProviderCredentials({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const isApi = provider === "openai" || provider === "anthropic";
+  const isApi = provider === "openai" || provider === "anthropic" || provider === "morph";
   const savedKey =
     status?.savedKeyConfigured ?? status?.credentialSource === "saved";
   const environmentKey = status?.credentialSource === "environment";
@@ -57,7 +56,6 @@ export function ProviderCredentials({
   function open(next: "key" | "remove") {
     setKey("");
     setError(null);
-    setNotice(null);
     setMode(next);
   }
   async function save(event: FormEvent) {
@@ -88,9 +86,6 @@ export function ProviderCredentials({
       onMetadata(result.settings);
       setKey("");
       setMode(null);
-      setNotice(
-        mode === "remove" ? "Saved API key removed." : "API key saved.",
-      );
     } catch (failure) {
       if (action.owns(signal)) setError(errorMessage(failure));
     } finally {
@@ -99,51 +94,23 @@ export function ProviderCredentials({
     }
   }
 
+  if (!isApi) return null;
   return (
-    <div className="settings-row">
-      <div className="settings-row-text">
-        <span className="settings-row-title">Credentials</span>
-        <span className="settings-row-desc">
-          {status?.detail ?? "Refresh availability to check this provider."}
-          {environmentKey && savedKey
-            ? " A saved key is also configured; the environment key takes precedence."
-            : ""}
-        </span>
-        {notice && (
-          <span className="success-text" role="status">
-            {notice}
-          </span>
-        )}
-      </div>
-      <div className="settings-row-control credentials-control">
-        {isApi ? (
-          <>
-            {savedKey && (
-              <Button
-                className="button"
-                disabled={disabled || busy}
-                onClick={() => open("remove")}
-              >
-                Remove
-              </Button>
-            )}
-            <Button
-              className="button"
-              disabled={disabled || busy}
-              onClick={() => open("key")}
-            >
-              {savedKey ? "Replace key" : "Add API key"}
-            </Button>
-          </>
-        ) : (
-          <span
-            className={`dot-status ${status?.ready ? "tone-success" : "tone-muted"}`}
-          >
-            <i aria-hidden="true" />
-            {status?.ready ? "Signed in" : "Not detected"}
-          </span>
-        )}
-      </div>
+    <>
+      {savedKey && (
+        <Button className="button" disabled={disabled || busy} onClick={() => open("remove")}>
+          Remove key
+        </Button>
+      )}
+      {(savedKey || !environmentKey) && (
+        <Button
+          className={savedKey ? "button" : "button primary"}
+          disabled={disabled || busy}
+          onClick={() => open("key")}
+        >
+          {savedKey ? "Replace key" : "Connect"}
+        </Button>
+      )}
       {mode && (
         <Dialog
           open
@@ -159,8 +126,8 @@ export function ProviderCredentials({
                 {mode === "remove"
                   ? "Remove saved API key"
                   : savedKey
-                    ? "Replace API key"
-                    : "Add API key"}
+                    ? `Replace ${label} key`
+                    : `Connect ${label}`}
               </DialogTitle>
               <Button
                 className="icon-button"
@@ -184,6 +151,11 @@ export function ProviderCredentials({
                     id="provider-api-key"
                     ref={input}
                     type="password"
+                    // An API key, not a login: keep password managers from offering to fill or save it.
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-bwignore
+                    data-form-type="other"
                     value={key}
                     onChange={(event) => setKey(event.target.value)}
                     autoComplete="new-password"
@@ -238,6 +210,6 @@ export function ProviderCredentials({
           </form>
         </Dialog>
       )}
-    </div>
+    </>
   );
 }

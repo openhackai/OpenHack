@@ -1,28 +1,32 @@
 {
   "logo": {
-    "source": "app/components/openhack-logo.tsx",
-    "notes": "Original app SVG geometry and gold gradient; unique gradient IDs for multiple instances."
+    "source": "components/ui.tsx GroundMark",
+    "notes": "Official OpenHack mark in currentColor (no gold)."
   },
   "screenshots": [
     {
       "file": "/pro/business-impact.png",
-      "page": "https://openhack.com/docs/platform/briefings",
-      "source": "https://openhack.com/_next/static/media/organization-briefing.03v0le-9dktpd.png"
+      "page": "https://app.openhack.com/<org>/dashboard",
+      "captured": "2026-12-13",
+      "notes": "Captured from the hosted app at 1600x1000 @2x; names, repositories and numbers replaced with fictional Acme data in the browser before capture."
     },
     {
       "file": "/pro/findings.png",
-      "page": "https://openhack.com/docs/platform/findings",
-      "source": "https://openhack.com/_next/static/media/vulnerabilities.0azff4oekcb17.png"
+      "page": "https://app.openhack.com/<org>/vulnerabilities",
+      "captured": "2026-12-13",
+      "notes": "Finding titles, paths, descriptions and repositories replaced with fictional Acme data before capture."
     },
     {
       "file": "/pro/autofix.png",
-      "page": "https://openhack.com/docs/platform/github-reviews",
-      "source": "https://openhack.com/_next/static/media/summary.0r4_do9gxau67.png"
+      "page": "https://app.openhack.com/<org>/vulnerabilities (Remediation tab)",
+      "captured": "2026-12-13",
+      "notes": "Recommended fix and repository replaced with fictional Acme data before capture."
     },
     {
       "file": "/pro/slack.png",
-      "page": "https://openhack.com/docs/platform/integrations/slack",
-      "source": "https://openhack.com/_next/static/media/slack.073rp_a6k.yty.png"
+      "page": "https://app.openhack.com/<org>/integrations/slack",
+      "captured": "2026-12-13",
+      "notes": "Workspace, channels and people replaced with fictional Acme data before capture."
     }
   ]
 }

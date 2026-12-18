@@ -4,9 +4,10 @@ import { Select } from "../components/controls/Select";
 import { Tooltip } from "../components/controls/Tooltip";
 import { useEffect, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
-import { ArrowLeft, Play, RefreshCw } from "../components/nucleo-icons";
+import { ArrowLeft, GitHub, Play, RefreshCw } from "../components/nucleo-icons";
 import type { Report } from "../../../src/shared/contracts";
 import { navigate } from "../App";
+import { useUrlState } from "../url-state";
 import { request, errorMessage } from "../api";
 import {
   dateTime,
@@ -19,9 +20,10 @@ import {
   Status,
 } from "../components/ui";
 import { NewScanDialog } from "../components/NewScanDialog";
+import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
 import { ProviderIcon } from "../components/provider-icons";
-import { providerDefinitions } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 
 export function ScansPage({
   scans,
@@ -37,10 +39,12 @@ export function ScansPage({
   refresh: () => Promise<void>;
 }) {
   const action = useRequestGate();
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const [project, setProject] = useState("all");
+  // Filters live in the URL, so a refresh or a shared link shows the same list.
+  const [query, setQuery] = useUrlState("q", "");
+  const [status, setStatus] = useUrlState("status", "all");
+  const [project, setProject] = useUrlState("project", "all");
   const [newScan, setNewScan] = useState(false);
+  const [rerun, setRerun] = useState<Report | null>(null);
   const [createdScan, setCreatedScan] = useState<Report>();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -163,14 +167,10 @@ export function ScansPage({
             />
             <Select
               className="bar-filter"
-              prefix="Project"
               aria-label="Filter by project"
               value={project}
               onValueChange={setProject}
-              options={[
-                { value: "all", label: "All" },
-                ...projects,
-              ]}
+              options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
             />
             <Select
               className="bar-filter"
@@ -192,6 +192,7 @@ export function ScansPage({
             <table className="scans-table">
               <thead>
                 <tr>
+                  <th>Scan</th>
                   <th>Project</th>
                   <th>Provider</th>
                   <th>Status</th>
@@ -202,7 +203,7 @@ export function ScansPage({
               <tbody>
                 {filtered.map((scan) => {
                   const href = `#/scans/${encodeURIComponent(scan.id)}`;
-                  const provider = scan.provider ?? "openai";
+                  const provider = (scan.provider ?? "openai") as ProviderRef;
                   const counts = (
                     ["critical", "high", "medium", "low"] as const
                   )
@@ -224,6 +225,9 @@ export function ScansPage({
                           navigate("scans", scan.id);
                       }}
                     >
+                      <td className="scan-number">
+                        #{numbers.get(scan.id)}
+                      </td>
                       <td>
                         <a href={href} className="project-name">
                           <span className="truncate">{scan.project}</span>
@@ -236,14 +240,14 @@ export function ScansPage({
                         <span className="provider-cell">
                           <ProviderIcon provider={provider} size={14} />
                           <span className="truncate">
-                            {providerDefinitions[provider].label}
+                            {providerLabel(provider)}
                             <small>{scan.model}</small>
                           </span>
                         </span>
                       </td>
                       <td>
                         <span className="scan-status">
-                          <Status value={scan.state} />
+                          <Status value={scan.paused ? "paused" : scan.state} />
                           <span className="muted">
                             {duration(scan.startedAt, scan.finishedAt)}
                           </span>
@@ -276,9 +280,12 @@ export function ScansPage({
                         )}
                       </td>
                       <td className="date-cell">
-                        <Tooltip content={dateTime(scan.startedAt)}>
-                          <span tabIndex={0}>{relative(scan.startedAt)}</span>
-                        </Tooltip>
+                        <span className="date-cell-inner">
+                          <Tooltip content={dateTime(scan.startedAt)}>
+                            <span tabIndex={0} className="date-cell-text">{relative(scan.startedAt)}</span>
+                          </Tooltip>
+                          <ScanRowMenu scan={scan} onRerun={setRerun} />
+                        </span>
                       </td>
                     </tr>
                   );
@@ -319,6 +326,21 @@ export function ScansPage({
             <span>Across all local projects</span>
           </footer>
         </>
+      )}
+      {rerun && (
+        <NewScanDialog
+          title="Run this scan again"
+          initialPath={rerun.root}
+          initialProvider={(rerun.provider ?? undefined) as ProviderRef | undefined}
+          initialModel={rerun.model}
+          onClose={() => setRerun(null)}
+          onStarted={(scan) => {
+            setCreatedScan(scan);
+            setRerun(null);
+            navigate("scans", scan.id);
+            void refresh();
+          }}
+        />
       )}
       {newScan && (
         <NewScanDialog

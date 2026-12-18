@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { delimiter, join } from "node:path";
 
 export interface CliRequest {
   command: "codex" | "claude";
@@ -18,7 +19,23 @@ export function subscriptionEnvironment(source: NodeJS.ProcessEnv = process.env)
   const keys = ["PATH", "HOME", "USERPROFILE", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"];
   const env: NodeJS.ProcessEnv = {};
   for (const key of keys) if (source[key] !== undefined) env[key] = source[key];
+  env.PATH = withInstallDirectories(env.PATH, source);
   return {...env, NO_COLOR: "1", TERM: "dumb", DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_SAFE_MODE: "1"};
+}
+
+/**
+ * The CLIs usually live in a package manager's folder. A dashboard started
+ * outside a login shell (a launcher, a service, a stripped environment) often
+ * lacks those on PATH, so they follow whatever PATH already lists.
+ */
+export function withInstallDirectories(path: string | undefined, source: NodeJS.ProcessEnv = process.env): string {
+  const home = source.HOME ?? source.USERPROFILE;
+  const candidates = process.platform === "win32"
+    ? [source.APPDATA && join(source.APPDATA, "npm"), home && join(home, ".bun", "bin"), home && join(home, ".local", "bin")]
+    : ["/opt/homebrew/bin", "/usr/local/bin", ...(home ? [".local/bin", ".bun/bin", ".npm-global/bin", ".volta/bin", "bin"].map(dir => join(home, dir)) : [])];
+  const listed = (path ?? "").split(delimiter).filter(Boolean);
+  const extra = candidates.filter((dir): dir is string => !!dir && !listed.includes(dir));
+  return [...listed, ...extra].join(delimiter);
 }
 
 /** No shell; bounded output and deadline; cancellation terminates and reaps the entire child group. */

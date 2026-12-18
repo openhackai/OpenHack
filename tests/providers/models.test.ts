@@ -1,0 +1,156 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { listProviderModels, morphPrices } from "../../src/providers/models";
+import type { CliRequest } from "../../src/providers/cli-process";
+import { LocalWorkspace } from "../../src/core/workspace";
+
+const directories: string[] = [];
+afterEach(async () => { await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true }))); });
+
+test("OpenAI lists chat models newest first and leaves out non-chat models", async () => {
+  const models = await listProviderModels("openai", { key: "sk-test", request: async (url, init) => {
+    expect(url).toBe("https://api.openai.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-test");
+    return Response.json({ data: [
+      { id: "gpt-old", created: 1 }, { id: "gpt-new", created: 3 }, { id: "text-embedding-3-large", created: 4 },
+      { id: "gpt-realtime", created: 5 }, { id: "o4-mini", created: 2 }, { id: "dall-e-3", created: 6 },
+    ] });
+  } });
+  expect(models.map(model => model.id)).toEqual(["gpt-new", "o4-mini", "gpt-old"]);
+});
+
+test("Morph lists the key's own models, named from the catalog, including ones the catalog leaves out", async () => {
+  const text = (tools: boolean) => [{ type: "text", supported_parameters: tools ? { tools: {} } : { temperature: {} } }];
+  const seen: string[] = [];
+  const models = await listProviderModels("morph", { key: "mk-test", request: async (url, init) => {
+    seen.push(url);
+    if (url === "https://morphllm.com/api/models/json") return Response.json({ data: [
+      { id: "morph-ergo", name: "Morph: Amazon Ergo", output_modalities: text(true) },
+      { id: "morph-kimik3", name: "Morph: Kimi K3", output_modalities: text(true) },
+      { id: "morph-v3-fast", name: "Morph: v3 Fast Apply", output_modalities: text(false) },
+      { id: "morph-speech", name: "Morph: Speech", output_modalities: text(false) },
+    ] });
+    expect(url).toBe("https://api.morphllm.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer mk-test");
+    return Response.json({ data: [
+      { id: "morph-v3-fast" }, { id: "morph-ergo" }, { id: "morph-ergo-abliterated" }, { id: "morph-compactor" },
+      { id: "morph-kimik3-fast" }, { id: "morph-speech-live" }, { id: "kimi-latest" }, { id: "morph-ergo" },
+    ] });
+  } });
+  expect(seen).toContain("https://api.morphllm.com/v1/models");
+  expect(models).toEqual([
+    { id: "morph-ergo", label: "Amazon Ergo" },
+    { id: "morph-ergo-abliterated", label: "Amazon Ergo Abliterated" },
+    { id: "morph-kimik3-fast", label: "Kimi K3 Fast" },
+    { id: "kimi-latest", label: "kimi-latest" },
+  ]);
+});
+
+test("Morph still lists the key's models when the public catalog is unavailable", async () => {
+  const models = await listProviderModels("morph", { key: "mk-test", request: async (url) =>
+    url.startsWith("https://morphllm.com") ? new Response("down", { status: 503 }) : Response.json({ data: [{ id: "morph-ergo-abliterated" }, { id: "morph-v3-large" }] }) });
+  expect(models).toEqual([{ id: "morph-ergo-abliterated", label: "morph-ergo-abliterated" }]);
+});
+
+test("Anthropic lists models in its own order with display names; errors never echo the body", async () => {
+  const models = await listProviderModels("anthropic", { key: "key", request: async () => Response.json({ data: [{ id: "claude-new", display_name: "Claude New" }, { id: "claude-old" }] }) });
+  expect(models).toEqual([{ id: "claude-new", label: "Claude New" }, { id: "claude-old", label: "claude-old" }]);
+  const failure = listProviderModels("anthropic", { key: "bad", request: async () => new Response("secret detail", { status: 401 }) });
+  await expect(failure).rejects.toThrow("Anthropic rejected the API key. Check it and try again.");
+  await expect(listProviderModels("openai", {})).rejects.toThrow("Connect an OpenAI API key");
+});
+
+test("Codex lists its visible catalog by priority; Claude Code lists the aliases its help names", async () => {
+  const calls: CliRequest[] = [];
+  const runner = async (request: CliRequest) => {
+    calls.push(request);
+    if (request.command === "codex") return { exitCode: 0, stderr: "", stdout: JSON.stringify({ models: [
+      { slug: "second", display_name: "Second", visibility: "list", priority: 2 },
+      { slug: "hidden", visibility: "hide", priority: 0 },
+      { slug: "first", display_name: "First", visibility: "list", priority: 1 },
+    ] }) };
+    return { exitCode: 0, stderr: "", stdout: "  --model <model>   Model for the current session. Use an\n   alias for the latest model (e.g.\n   'fable', 'opus', or 'sonnet') or a model's full name." };
+  };
+  expect(await listProviderModels("codex", { runner })).toEqual([{ id: "first", label: "First" }, { id: "second", label: "Second" }]);
+  expect(calls[0]!.args).toEqual(["--no-daemon", "debug", "models"]);
+  const empty = await mkdtemp(join(tmpdir(), "openhack-claude-config-"));
+  directories.push(empty);
+  expect((await listProviderModels("claude-code", { runner, claudeConfigDir: empty })).map(model => model.id)).toEqual(["fable", "opus", "sonnet", "haiku"]);
+  expect(calls[1]!.env.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
+test("Claude Code lists the signed-in account's model picker with exact IDs, newest account file first", async () => {
+  const config = await mkdtemp(join(tmpdir(), "openhack-claude-config-"));
+  directories.push(config);
+  const catalog = join(config, "cache", "model-catalog");
+  await mkdir(catalog, { recursive: true });
+  const file = (fetchedAt: number, models: { id: string; name?: string }[]) => JSON.stringify({ version: 2, fetchedAt, catalog: { config: { models } } });
+  await writeFile(join(catalog, "old-org-old-account-cc.json"), file(1, [{ id: "claude-old-1", name: "Old 1" }]));
+  await writeFile(join(catalog, "org-account-cc.json"), file(2, [{ id: "claude-opus-5-5", name: "Opus 5.5" }, { id: "claude-opus-4-8", name: "Opus 4.8" }, { id: "bad id" }]));
+  await writeFile(join(catalog, "published-abc.json"), "{}");
+  const runner = async () => { throw new Error("The catalog is enough; the CLI is not run."); };
+  expect(await listProviderModels("claude-code", { runner, claudeConfigDir: config })).toEqual([
+    { id: "claude-opus-5-5", label: "Opus 5.5" },
+    { id: "claude-opus-4-8", label: "Opus 4.8" },
+  ]);
+});
+
+test("each provider keeps its own model; the default provider's model follows the switch", async () => {
+  const home = await mkdtemp(join(tmpdir(), "openhack-models-settings-"));
+  directories.push(home);
+  const workspace = new LocalWorkspace({ home, clientFactory: () => ({ run: async () => { throw new Error("unused"); } }) });
+  await workspace.updateSettings({ provider: "codex", model: "gpt-codex" });
+  await workspace.updateSettings({ models: { "claude-code": "opus" } });
+  const switched = await workspace.updateSettings({ provider: "claude-code" });
+  expect(switched.model).toBe("opus");
+  expect(switched.models).toMatchObject({ codex: "gpt-codex", "claude-code": "opus" });
+  const back = await workspace.updateSettings({ provider: "codex" });
+  expect(back.model).toBe("gpt-codex");
+  await workspace.shutdown();
+});
+
+test("a custom endpoint that denies listing models (403) does not count as a rejected key; 401 does", async () => {
+  const { KeyRejectedError } = await import("../../src/providers/models");
+  const endpoint = { id: "e1", name: "Gateway", baseUrl: "https://gateway.example.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const denied = listProviderModels("custom:e1", { endpoint, key: "k", request: async () => new Response("no", { status: 403 }) });
+  await expect(denied).rejects.toThrow("could not list models (HTTP 403)");
+  await denied.catch(error => expect(error).not.toBeInstanceOf(KeyRejectedError));
+  const refused = listProviderModels("custom:e1", { endpoint, key: "k", request: async () => new Response("no", { status: 401 }) });
+  await refused.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+});
+
+test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
+  const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
+  const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const seen: string[] = [];
+  const bad = checkEndpointKey(openrouter, "sk-or-bad", async (url, init) => {
+    seen.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
+    return new Response("{}", { status: 401 });
+  });
+  await bad.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(bad).rejects.toThrow("OpenRouter rejected the API key.");
+  expect(seen).toEqual(["https://openrouter.ai/api/v1/key Bearer sk-or-bad"]);
+  await checkEndpointKey(openrouter, "sk-or-good", async () => Response.json({ data: { label: "k" } }));
+  // Other endpoints are not asked.
+  let asked = false;
+  await checkEndpointKey({ ...openrouter, baseUrl: "https://api.groq.com/openai/v1" }, "k", async () => { asked = true; return new Response("", { status: 401 }); });
+  expect(asked).toBe(false);
+});
+
+test("Morph models missing from the catalog are priced as the model they extend", () => {
+  const kimi = { input: 1.324, cachedInput: 0.326, output: 9 };
+  const fast = { input: 6, cachedInput: 0.6, output: 22.5 };
+  const catalog = [
+    { id: "morph-kimik3", label: "Kimi K3", tools: true, prices: kimi },
+    { id: "morph-kimik3-fast", label: "Kimi K3 Fast", tools: true, prices: fast },
+    { id: "morph-v3-fast", label: "v3 Fast Apply", tools: false },
+  ];
+  expect(morphPrices(catalog, "morph-kimik3")).toEqual(kimi);
+  expect(morphPrices(catalog, "morph-kimik3-fast")).toEqual(fast);
+  expect(morphPrices(catalog, "morph-kimik3-abliterated")).toEqual(kimi);
+  expect(morphPrices(catalog, "morph-kimik3-fast-abliterated")).toEqual(fast);
+  expect(morphPrices(catalog, "morph-v3-fast")).toBeUndefined();
+  expect(morphPrices(catalog, "kimi-latest")).toBeUndefined();
+});

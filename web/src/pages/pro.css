@@ -1,9 +1,3 @@
-.pro-page {
-  --pro-gold: #987019;
-}
-:root[data-theme="dark"] .pro-page {
-  --pro-gold: #e5bc5b;
-}
 .pro-scroll {
   flex: 1;
   min-height: 0;
@@ -32,15 +26,19 @@
   align-items: center;
   gap: 8px;
 }
+/* Pro plan pill (components/v2/badges ProPill). */
 .pro-brand strong {
-  border: 1px solid color-mix(in srgb, var(--pro-gold) 40%, transparent);
-  color: var(--pro-gold);
-  background: color-mix(in srgb, var(--pro-gold) 8%, transparent);
-  padding: 3px 6px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--high-bg);
+  color: var(--high-fg);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 .pro-hero h2 {
   margin: 0 0 15px;
@@ -68,49 +66,19 @@
   margin-top: 25px;
 }
 .pro-actions .button {
-  padding: 9px 14px;
-  height: auto;
+  height: 36px;
+  padding: 0 16px;
   text-decoration: none;
 }
-.pro-actions .pro-cta {
-  min-height: 44px;
-  padding: 11px 16px;
-  gap: 8px;
-  border-radius: 4px;
-  background: #080808;
-  border-color: #080808;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 18px;
-  box-shadow: none;
-  transition:
-    background-color 200ms ease,
-    border-color 200ms ease;
-}
-.pro-actions .pro-cta:is(:hover, :focus-visible) {
-  background: #262626;
-  border-color: #262626;
-}
-:root[data-theme="dark"] .pro-actions .pro-cta {
-  background: #fff;
-  border-color: #fff;
-  color: #080808;
-}
-:root[data-theme="dark"] .pro-actions .pro-cta:is(:hover, :focus-visible) {
-  background: #e6e6e6;
-  border-color: #e6e6e6;
-}
 .pro-showcase {
-  border: 1px solid var(--line-2);
-  border-radius: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   overflow: hidden;
-  background: var(--raised);
 }
 .pro-feature-buttons {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line);
 }
 .pro-feature-buttons button {
   display: flex;
@@ -130,12 +98,12 @@
 }
 .pro-feature-buttons button[aria-pressed="true"] {
   color: var(--fg);
-  border-bottom-color: var(--pro-gold);
-  background: color-mix(in srgb, var(--pro-gold) 5%, transparent);
+  border-bottom-color: var(--fg);
+  background: var(--hover);
 }
 .pro-feature-number {
-  font-size: 10px;
-  color: var(--pro-gold);
+  font-size: 11px;
+  color: var(--fg-4);
   font-variant-numeric: tabular-nums;
 }
 .pro-preview {

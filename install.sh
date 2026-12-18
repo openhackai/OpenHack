@@ -1,5 +1,8 @@
 #!/bin/sh
 # Install the standalone OpenHack release. No runtime, sudo, or shell-profile edits.
+# On macOS, pentests need Docker Desktop: if it is missing, this offers to install
+# it (OpenHack downloads it from docker.com, checks Docker signed it, and macOS
+# asks for your password). Set OPENHACK_SKIP_DOCKER=1 to skip that step.
 set -eu
 
 fail() { printf 'OpenHack: %s\n' "$*" >&2; exit 1; }
@@ -10,6 +13,29 @@ usage() {
 cleanup() {
   [ -z "${work:-}" ] || rm -rf "$work"
   [ -z "${pending:-}" ] || rm -f "$pending"
+}
+# Any Docker runtime pentests can use: Docker Desktop, OrbStack, Colima or a docker CLI.
+docker_present() {
+  command -v docker >/dev/null 2>&1 || command -v colima >/dev/null 2>&1 \
+    || [ -d /Applications/Docker.app ] || [ -d /Applications/OrbStack.app ]
+}
+offer_docker() {
+  [ "$platform" = darwin ] || return 0
+  [ "${OPENHACK_SKIP_DOCKER:-}" != 1 ] || return 0
+  docker_present && return 0
+  printf '\nPentests run in a Docker sandbox, and Docker Desktop is not installed.\n'
+  answer=n
+  # The script may be piped into sh, so ask on the terminal itself, when there is one.
+  if { : < /dev/tty; } 2>/dev/null; then
+    printf 'Install Docker Desktop now? It is about 600 MB and macOS will ask for your password. [Y/n] ' 2>/dev/null > /dev/tty || true
+    read -r answer < /dev/tty 2>/dev/null || answer=n
+  fi
+  case "$answer" in
+    ''|y|Y|yes|Yes|YES)
+      "$install_dir/openhack" docker install \
+        || printf '%s\n' 'Docker Desktop was not installed. Install it later from the Pentests page, or run: openhack docker install' ;;
+    *) printf '%s\n' 'Skipped. Install Docker later from the Pentests page, or run: openhack docker install' ;;
+  esac
 }
 download() {
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
@@ -103,5 +129,6 @@ main() {
   esac
   printf '%s\n' 'License notices are in openhack-licenses beside the executable.'
   printf '%s\n' 'If upgrading, stop and restart the existing dashboard to use the new version.'
+  offer_docker
 }
 main "$@"

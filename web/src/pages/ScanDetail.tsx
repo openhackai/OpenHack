@@ -1,23 +1,25 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { providerDefinitions } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
-  ArrowLeft,
   ChevronRight,
   Play,
   RefreshCw,
   ShieldCheck,
   Square,
+  CircleAlert,
 } from "../components/nucleo-icons";
 import { ProviderIcon } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
+import { NewScanDialog } from "../components/NewScanDialog";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
+import { currentQuery, useUrlState } from "../url-state";
 import { request, ApiError } from "../api";
-import { dateTime, duration, ErrorBanner, Status } from "../components/ui";
+import { dateTime, duration, ErrorBanner, relative, Status } from "../components/ui";
 
 type Task = NonNullable<Report["execution"]>["tasks"][number];
 type Tone = "running" | "success" | "danger" | "warning" | "muted";
@@ -263,13 +265,16 @@ function useScanFindings(scan: Report) {
   const [records, setRecords] = useState<FindingRecord[]>();
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const loadedScan = useRef<string | undefined>(undefined);
   const signature = `${scan.id}|${scan.findings.length}|${scan.state}|${scan.findings
     .map((f) => f.validation)
     .join(",")}`;
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
-    setRecords(undefined);
+    // A new verdict refreshes the list in place; only another scan starts empty.
+    if (loadedScan.current !== scan.id) setRecords(undefined);
+    loadedScan.current = scan.id;
     setError(null);
     void request<{ findings: FindingRecord[] }>(
       `/scans/${encodeURIComponent(scan.id)}/findings`,
@@ -306,12 +311,14 @@ function useScanFindings(scan: Report) {
 }
 
 function Overview({ scan }: { scan: Report }) {
-  const provider = scan.provider ?? "openai";
+  const provider = (scan.provider ?? "openai") as ProviderRef;
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
       {scan.error &&
-        (scan.state === "cancelled" ? (
+        (scan.paused ? (
+          <p className="scan-note" role="status">{scan.error}</p>
+        ) : scan.state === "cancelled" ? (
           <p className="scan-note" role="status">
             {scan.error} Resume to finish validating and judging.
           </p>
@@ -326,7 +333,7 @@ function Overview({ scan }: { scan: Report }) {
             </Tooltip>
           </Fact>
           <Fact label="Status">
-            <Status value={scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state} />
           </Fact>
           <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
           <Fact label="Duration">
@@ -335,7 +342,7 @@ function Overview({ scan }: { scan: Report }) {
           <Fact label="Provider">
             <span className="fact-provider">
               <ProviderIcon provider={provider} size={13} />
-              {providerDefinitions[provider].label}
+              {providerLabel(provider)}
             </span>
           </Fact>
           <Fact label="Model">
@@ -373,43 +380,56 @@ export function ScanDetail({
   onRefresh: () => Promise<void>;
 }) {
   const { records, reload, error: findingsError } = useScanFindings(scan);
-  // Findings stay hidden until the scan finishes: the council can still reject them.
+  // While the scan runs, show only findings the judge has already ruled on;
+  // a pending one can still be rejected. A resumed scan keeps its judged
+  // findings in view while it re-checks the rest.
   const running = scan.state === "running";
-  const listed = running
-    ? []
-    : (records ?? []).filter((f) => f.validation !== "rejected");
+  const listed = (records ?? []).filter(
+    (f) => f.validation !== "rejected" && !(running && f.validation === "pending"),
+  );
+  const judging = running ? (records ?? []).filter((f) => f.validation === "pending").length : 0;
   const open = listed.filter((f) => f.status === "open");
-  const [view, setView] = useState<"findings" | "overview">("findings");
+  const [viewParam, setViewParam] = useUrlState("view", "findings");
+  const view = viewParam === "progress" ? "overview" : "findings";
+  const setView = (next: "findings" | "overview") => setViewParam(next === "overview" ? "progress" : "findings");
   const tasks = scan.execution?.tasks ?? [];
   const done = tasks.filter((task) =>
     ["complete", "limited", "failed"].includes(task.state),
   ).length;
-  const provider = scan.provider ?? "openai";
+  const provider = (scan.provider ?? "openai") as ProviderRef;
+  const [rerun, setRerun] = useState(false);
   return (
     <>
       <header className="pagebar scan-bar">
-        <div className="page-title">
-          <a className="button back-button" href="#/scans">
-            <ArrowLeft size={11} />
-            Back
-          </a>
-          <h1>Viewing scan {number ? `#${number}` : scan.id.slice(0, 8)}</h1>
+        <div className="scan-bar-main">
+          <nav className="breadcrumb" aria-label="Breadcrumb">
+            <a href="#/scans">Scans</a>
+            <ChevronRight size={10} aria-hidden="true" />
+            <span aria-current="page">
+              Scan {number ? `#${number}` : scan.id.slice(0, 8)}
+            </span>
+          </nav>
+          <Tooltip content={scan.root}>
+            <h1 className="page-heading" tabIndex={0}>
+              {scan.project}
+            </h1>
+          </Tooltip>
           <span className="scan-bar-meta">
-            <Tooltip content={scan.root}>
-              <span tabIndex={0}>{scan.project}</span>
-            </Tooltip>
-            <Status value={scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state} />
             <span className="fact-provider">
               <ProviderIcon provider={provider} size={12} />
               <code>{scan.model}</code>
             </span>
             <span>{duration(scan.startedAt, scan.finishedAt)}</span>
+            <Tooltip content={dateTime(scan.startedAt)}>
+              <span tabIndex={0}>{relative(scan.startedAt)}</span>
+            </Tooltip>
           </span>
         </div>
         <div className="actions">
           {scan.state === "running" ? (
             <Button
-              className="button bar-button tone-danger-text"
+              className="button tone-danger-text"
               disabled={busy}
               onClick={() => onAction("cancel")}
             >
@@ -419,7 +439,7 @@ export function ScanDetail({
           ) : (
             ["failed", "partial", "cancelled"].includes(scan.state) && (
               <Button
-                className="button bar-button"
+                className="button"
                 disabled={busy}
                 onClick={() => onAction("resume")}
               >
@@ -427,6 +447,12 @@ export function ScanDetail({
                 Resume scan
               </Button>
             )
+          )}
+          {scan.state !== "running" && (
+            <Button className="button" disabled={busy} onClick={() => setRerun(true)}>
+              <RefreshCw size={12} />
+              Run again
+            </Button>
           )}
           {open.length > 0 && (
             <CopyForAgent
@@ -444,24 +470,37 @@ export function ScanDetail({
             />
           )}
           <Button
-            className="button icon-button bar-icon"
+            className="button icon-button"
             aria-label="Refresh scan"
             onClick={() => {
               reload();
               void onRefresh();
             }}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={14} />
           </Button>
         </div>
       </header>
+      {rerun && (
+        <NewScanDialog
+          title="Run this scan again"
+          initialPath={scan.root}
+          initialProvider={provider}
+          initialModel={scan.model}
+          onClose={() => setRerun(false)}
+          onStarted={(started) => {
+            setRerun(false);
+            window.location.hash = `/scans/${encodeURIComponent(started.id)}`;
+          }}
+        />
+      )}
       <nav className="view-tabs" aria-label="Scan views">
         <button
           type="button"
           aria-pressed={view === "findings"}
           onClick={() => setView("findings")}
         >
-          Findings <span>{listed.length || ""}</span>
+          Findings <span>{listed.length || ""}{judging ? ` · ${judging} being judged` : ""}</span>
         </button>
         <button
           type="button"
@@ -472,6 +511,28 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
+      {scan.paused && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            Paused at this scan's ${scan.paused.limitUsd} spend limit. Resume continues from where it stopped, with a fresh ${scan.paused.limitUsd}; nothing is
+            lost or repeated.
+          </span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {view === "findings" && scan.state === "running" && listed.length > 0 && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            This scan is still running, so these findings are not final. More can appear, duplicates are merged and some can
+            change or drop out before it finishes.
+          </span>
+        </div>
+      )}
       {view === "overview" ? (
         <Overview scan={scan} />
       ) : findingsError ? (
@@ -484,8 +545,8 @@ export function ScanDetail({
           key={scan.id}
           findings={listed}
           selectedId={findingId}
-          hrefFor={(key) => routeHash("scans", scan.id, key)}
-          listHref={routeHash("scans", scan.id)}
+          hrefFor={(key) => `${routeHash("scans", scan.id, key)}${currentQuery()}`}
+          listHref={`${routeHash("scans", scan.id)}${currentQuery()}`}
           groupBy="severity"
           initialOpenClosed="all"
           searchPlaceholder="Find a finding in this scan…"
@@ -495,7 +556,7 @@ export function ScanDetail({
             records === undefined
               ? "Loading findings…"
               : scan.state === "running"
-                ? "Findings appear when the scan finishes."
+                ? "Findings appear here once they're judged."
                 : "No findings in this scan."
           }
           emptyDetail={
@@ -512,7 +573,7 @@ export function ScanDetail({
               </h2>
               <p>
                 {scan.state === "running"
-                  ? "Findings show here once the council finishes validating and judging them, so nothing you see is later rejected. You can leave this page."
+                  ? "Each finding shows here once the council has validated and judged it, so nothing you see is later rejected. You can leave this page."
                   : scan.findings.length
                     ? "Every candidate was rejected during validation."
                     : "This scan didn't report any vulnerabilities."}

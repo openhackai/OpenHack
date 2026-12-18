@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   ChevronRight,
   Folder,
-  LoaderCircle,
   X,
 } from "./nucleo-icons";
 import {
@@ -16,7 +15,7 @@ import {
   DialogTitle,
   Input,
 } from "./controls";
-import { ErrorBanner } from "./ui";
+import { ErrorBanner, Spinner } from "./ui";
 
 /** Browses directory names on the local server; selecting returns only an absolute path. */
 export function FolderPicker({
@@ -140,7 +139,7 @@ export function FolderPicker({
         <div className="folder-list" aria-label="Folders" aria-busy={loading}>
           {loading ? (
             <div className="folder-empty" role="status">
-              <LoaderCircle className="spin" size={16} /> Loading folders…
+              <Spinner /> Loading folders…
             </div>
           ) : listing?.directories.length ? (
             listing.directories.map((directory) => (
@@ -158,7 +157,7 @@ export function FolderPicker({
           ) : (
             <div className="folder-empty">
               {listing
-                ? "No subfolders. You can select this folder."
+                ? "No folders inside. Use this folder if it is your project. If your code is not on this machine yet, clone or copy it here first: OpenHack reviews code on the machine it runs on."
                 : "Enter a folder path or open your home folder."}
             </div>
           )}

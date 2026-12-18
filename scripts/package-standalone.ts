@@ -45,7 +45,10 @@ for (const target of targets) {
     const archivePath = join(outDir, archive);
     await rm(archivePath, { force: true });
     if (!windows) {
-      await run(["tar", "-czf", archivePath, name], staging);
+      // No extended attributes: macOS adds its own (com.apple.provenance), and Linux tar warns about each one on install.
+      const mac = process.platform === "darwin";
+      await run(["tar", "--no-xattrs", ...(mac ? ["--no-mac-metadata"] : []), "-czf", archivePath, name], staging,
+        mac ? { ...process.env, COPYFILE_DISABLE: "1" } : process.env);
     } else if (process.platform === "win32") {
       await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
         "Compress-Archive -LiteralPath $env:OPENHACK_ARCHIVE_SOURCE -DestinationPath $env:OPENHACK_ARCHIVE_DEST"], staging,

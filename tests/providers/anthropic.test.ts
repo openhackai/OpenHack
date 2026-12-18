@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { AnthropicClient, anthropicOutputSchema } from "../../src/providers/anthropic";
-import type { AgentOptions } from "../../src/harness/openai";
-import { scanTools } from "../../src/harness/tools";
+import type { AgentOptions } from "../../src/harnesses/code-scanning/openai";
+import { scanTools } from "../../src/harnesses/code-scanning/tools";
 
 const schema = z.object({ summary: z.string().min(3).max(20), count: z.number().int().min(1), tags: z.array(z.string()).max(2) });
 type Result = z.infer<typeof schema>;
