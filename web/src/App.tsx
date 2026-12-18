@@ -24,6 +24,7 @@ import {
   IconNavShield,
 } from "./components/nav-icons";
 import { ScansPage } from "./pages/ScansPage";
+import { NewScanPage } from "./pages/NewScanPage";
 import { FindingsPage } from "./pages/FindingsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -370,7 +371,15 @@ export function App() {
               refresh={refresh}
             />
           )}
-          {route.page === "scans" && (
+          {route.page === "scans" && route.id === "new" && (
+            <NewScanPage
+              scans={scans}
+              onCancel={() => navigate("scans")}
+              // The list is refreshed first, so the new scan's page has it to show.
+              onStarted={(scan) => void refresh().catch(() => {}).then(() => replaceRoute(routeHash("scans", scan.id)))}
+            />
+          )}
+          {route.page === "scans" && route.id !== "new" && (
             <ScansPage
               scans={scans}
               loading={loading}

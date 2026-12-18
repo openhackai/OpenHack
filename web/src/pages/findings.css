@@ -77,6 +77,17 @@
   align-items: center;
   justify-content: space-between;
 }
+.inbox-filters-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.inbox-validated {
+  margin-left: 0;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
 .inbox-tabs {
   display: flex;
   align-items: center;

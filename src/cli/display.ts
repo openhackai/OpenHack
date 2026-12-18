@@ -11,7 +11,7 @@ export function printFindings(findings: FindingRecord[]) {
   for (const finding of findings) console.log(`${safe(finding.key)}  ${finding.severity.toUpperCase()}  ${finding.status}  ${finding.validation}\n  ${safe(finding.title)}\n  ${safe(finding.root)}/${safe(finding.file)}:${finding.line}`);
 }
 export function printScan(scan: Report) {
-  console.log(`${safe(scan.project)} · ${scan.state}\nScan: ${safe(scan.id)}\nPath: ${safe(scan.root)}\nProvider: ${providerLabel(scan.provider ?? "openai")}\nModel: ${safe(scan.model)}\nFiles: ${scan.inventory.files} · Findings: ${scan.findings.length}\n${safe(scan.phase)}`);
+  console.log(`${safe(scan.project)} · ${scan.state}\nScan: ${safe(scan.id)}\nPath: ${safe(scan.root)}\nProvider: ${providerLabel(scan.provider ?? "openai")}\nModel: ${safe(scan.model)}\nFiles: ${scan.inventory.files} · Findings: ${scan.findings.length}\nTokens: ${(scan.usage.input + scan.usage.output).toLocaleString("en-US")} · Estimated cost: ${scan.usage.costUsd === undefined ? "unknown" : scan.usage.costUsd > 0 && scan.usage.costUsd < 0.01 ? "<$0.01" : `$${scan.usage.costUsd.toFixed(2)}`}\n${safe(scan.phase)}`);
   if (scan.error) console.log(`Error: ${safe(scan.error)}`);
   for (const finding of scan.findings) console.log(`  ${finding.severity.toUpperCase()} [${finding.validation}] ${safe(finding.title)} (${safe(finding.file)}:${finding.line})`);
 }

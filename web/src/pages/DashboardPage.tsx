@@ -1,10 +1,9 @@
-import { useState } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { ArrowRight, Play, RefreshCw } from "../components/nucleo-icons";
 import { ProviderIcon } from "../components/provider-icons";
 import type { ProviderRef } from "../../../src/shared/providers";
-import { NewScanDialog } from "../components/NewScanDialog";
+import { openNewScan } from "./NewScanPage";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import { navigate, routeHash } from "../App";
 import {
@@ -86,7 +85,6 @@ export function DashboardPage({
   loading: boolean;
   refresh: () => Promise<void>;
 }) {
-  const [newScan, setNewScan] = useState(false);
   const runningIds = new Set(
     scans.filter((s) => s.state === "running").map((s) => s.id),
   );
@@ -151,7 +149,7 @@ export function DashboardPage({
           >
             <RefreshCw size={14} />
           </Button>
-          <Button className="button primary" onClick={() => setNewScan(true)}>
+          <Button className="button primary" onClick={() => openNewScan()}>
             <Play size={12} />
             Run scan
           </Button>
@@ -314,7 +312,7 @@ export function DashboardPage({
                   <button
                     type="button"
                     className="text-button"
-                    onClick={() => setNewScan(true)}
+                    onClick={() => openNewScan()}
                   >
                     Run your first scan
                   </button>
@@ -366,16 +364,6 @@ export function DashboardPage({
             </Card>
           </div>
         </div>
-      )}
-      {newScan && (
-        <NewScanDialog
-          onClose={() => setNewScan(false)}
-          onStarted={(scan) => {
-            setNewScan(false);
-            navigate("scans", scan.id);
-            void refresh();
-          }}
-        />
       )}
     </section>
   );

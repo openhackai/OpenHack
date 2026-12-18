@@ -45,6 +45,8 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
     await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 8, limits: { retryDelayMs: 10 }, signal: AbortSignal.timeout(15000), onChange() {} });
     expect(limited).toBe(2);
     expect(report.state).toBe("complete");
+    // With no published price for the model, no cost is recorded.
+    expect(report.usage.costUsd).toBeUndefined();
     expect(report.execution!.events.some(e => e.text.includes("rate-limiting"))).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
@@ -71,11 +73,17 @@ test("the spend limit stops every agent before its next request, pauses the scan
     expect(report.execution!.tasks.some(t => t.state === "queued")).toBe(true);
     // The agents already working stopped instead of running on.
     expect(Date.now() - started).toBeLessThan(3000);
+    // The report keeps what the scan has cost so far, and Resume adds to it.
+    const firstRun = report.usage.costUsd!;
+    expect(firstRun).toBeGreaterThanOrEqual(25);
+    expect(firstRun).toBe(calls * 10);
     const before = calls;
     report.paused = undefined; (report as { state: string }).state = "running";
     await scan({ report, store, client, steps: 8, workers: 6, signal: AbortSignal.timeout(15000), onChange() {} });
     expect(report.state).toBe("complete");
     expect(calls).toBeGreaterThan(before);
+    // The resumed run had no prices, so it added nothing; the earlier estimate is kept.
+    expect(report.usage.costUsd).toBe(firstRun);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
 

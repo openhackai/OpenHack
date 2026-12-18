@@ -13,7 +13,7 @@ import {
 } from "../components/nucleo-icons";
 import { ProviderIcon } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
-import { NewScanDialog } from "../components/NewScanDialog";
+import { openNewScan } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
@@ -29,6 +29,7 @@ const STAGES: { key: string; label: string; roles: Task["role"][] }[] = [
   { key: "review", label: "Source review", roles: ["research"] },
   { key: "validation", label: "Validation", roles: ["advocate", "validator"] },
   { key: "judging", label: "Judging", roles: ["judge"] },
+  { key: "proof", label: "Proof of concept", roles: ["proof"] },
 ];
 
 const SCAN_STATUS: Record<Report["state"], { label: string; tone: Tone }> = {
@@ -310,6 +311,9 @@ function useScanFindings(scan: Report) {
   return { records, reload, error };
 }
 
+/** A scan's estimated spend; small scans cost less than a cent. */
+const scanCost = (usd: number) => usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
   const tokens = scan.usage.input + scan.usage.output;
@@ -350,6 +354,17 @@ function Overview({ scan }: { scan: Report }) {
           </Fact>
           <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>
           <Fact label="Tokens">{tokens.toLocaleString()}</Fact>
+          <Fact label="Cost">
+            {scan.usage.costUsd === undefined ? (
+              <Tooltip content="No published price for this model, or the scan was saved before cost was recorded.">
+                <span tabIndex={0}>Unknown</span>
+              </Tooltip>
+            ) : (
+              <Tooltip content="Estimated from the model's published token prices.">
+                <span tabIndex={0}>{scanCost(scan.usage.costUsd)}</span>
+              </Tooltip>
+            )}
+          </Fact>
         </div>
         <div className="detail-path">
           <span className="fact-label">Directory</span>
@@ -397,7 +412,6 @@ export function ScanDetail({
     ["complete", "limited", "failed"].includes(task.state),
   ).length;
   const provider = (scan.provider ?? "openai") as ProviderRef;
-  const [rerun, setRerun] = useState(false);
   return (
     <>
       <header className="pagebar scan-bar">
@@ -449,7 +463,7 @@ export function ScanDetail({
             )
           )}
           {scan.state !== "running" && (
-            <Button className="button" disabled={busy} onClick={() => setRerun(true)}>
+            <Button className="button" disabled={busy} onClick={() => openNewScan({ path: scan.root, provider, model: scan.model, again: true })}>
               <RefreshCw size={12} />
               Run again
             </Button>
@@ -481,19 +495,6 @@ export function ScanDetail({
           </Button>
         </div>
       </header>
-      {rerun && (
-        <NewScanDialog
-          title="Run this scan again"
-          initialPath={scan.root}
-          initialProvider={provider}
-          initialModel={scan.model}
-          onClose={() => setRerun(false)}
-          onStarted={(started) => {
-            setRerun(false);
-            window.location.hash = `/scans/${encodeURIComponent(started.id)}`;
-          }}
-        />
-      )}
       <nav className="view-tabs" aria-label="Scan views">
         <button
           type="button"

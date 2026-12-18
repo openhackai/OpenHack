@@ -1,9 +1,8 @@
-import { useState } from "react";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import { navigate, routeHash } from "../App";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { NewScanDialog } from "../components/NewScanDialog";
+import { openNewScan } from "./NewScanPage";
 import { ChevronRight, GitHub, Play, Plus } from "../components/nucleo-icons";
 import { dateTime, EmptyState, Loading, relative, SearchField, Status } from "../components/ui";
 import { projectOptions } from "../project-options";
@@ -27,7 +26,7 @@ export function ProjectsPage({
   refresh: () => Promise<void>;
 }) {
   const [query, setQuery] = useUrlState("q", "");
-  const [scanPath, setScanPath] = useState<string | null>(null);
+  const setScanPath = (path: string) => openNewScan({ path });
   const labels = new Map(projectOptions(scans).map((option) => [option.value, option.label]));
   const projects = [...labels.keys()].map((root) => {
     const projectScans = scans.filter((scan) => scan.root === root);
@@ -147,17 +146,6 @@ export function ProjectsPage({
             )}
           </div>
         </>
-      )}
-      {scanPath !== null && (
-        <NewScanDialog
-          initialPath={scanPath}
-          onClose={() => setScanPath(null)}
-          onStarted={(scan) => {
-            setScanPath(null);
-            navigate("scans", scan.id);
-            void refresh();
-          }}
-        />
       )}
     </section>
   );

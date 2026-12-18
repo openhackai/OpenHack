@@ -11,6 +11,7 @@ import { printScans, printFindings, printScan, safe } from "./display";
 
 import { startScanProgress } from "./scan-progress";
 import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
+import { DOCKER_INSTALL_URL } from "../shared/pentest";
 import { version } from "../../package.json";
 
 export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace) {
@@ -91,32 +92,8 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   }
   if (command === "docker") {
     const docker = new Docker();
-    const show = (status: DockerStatus) => values.json ? json(status) : console.log(safe(status.state === "ready" ? `${status.detail}. Pentests can run.` : status.detail));
-    if (positionals[1] !== "install") return show(await docker.status());
-    const before = await docker.status();
-    if (before.state === "ready") return show(before);
-    if (before.state === "stopped") {
-      if (!before.canStart) return show(before);
-      if (!values.json) console.log("Docker is installed. Starting it…");
-      return show(await docker.start());
-    }
-    let shown = "", step = -1;
-    const after = await docker.install(install => {
-      if (values.json) return;
-      if (install.stage === "downloading") {
-        const tenth = install.progress === undefined ? 0 : Math.floor(install.progress * 10);
-        if (tenth === step) return;
-        step = tenth;
-      }
-      const line = install.stage === "downloading" && install.progress !== undefined ? `${install.detail} (${Math.round(install.progress * 100)}%)` : install.detail;
-      if (line !== shown) console.log(safe((shown = line)));
-    });
-    if (after.install?.stage === "failed") throw new Error(after.install.detail);
-    if (after.state !== "ready") {
-      if (values.json) return json(after);
-      return console.log("Docker Desktop is installed. Finish its first start in the Docker window, then pentests can run.");
-    }
-    return show(after);
+    const show = (status: DockerStatus) => values.json ? json(status) : console.log(safe(status.state === "ready" ? `${status.detail}. Pentests can run.` : status.state === "missing" ? `${status.detail}\nGet Docker: ${DOCKER_INSTALL_URL}` : status.detail));
+    return show(await docker.status());
   }
   if (command === "providers") {
     const providers = await providerStatuses(true, await readCredentials(workspace.home), (await workspace.getConfiguration()).customEndpoints ?? []);

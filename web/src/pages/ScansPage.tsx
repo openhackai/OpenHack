@@ -19,7 +19,7 @@ import {
   SearchField,
   Status,
 } from "../components/ui";
-import { NewScanDialog } from "../components/NewScanDialog";
+import { openNewScan } from "./NewScanPage";
 import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
 import { ProviderIcon } from "../components/provider-icons";
@@ -43,9 +43,7 @@ export function ScansPage({
   const [query, setQuery] = useUrlState("q", "");
   const [status, setStatus] = useUrlState("status", "all");
   const [project, setProject] = useUrlState("project", "all");
-  const [newScan, setNewScan] = useState(false);
-  const [rerun, setRerun] = useState<Report | null>(null);
-  const [createdScan, setCreatedScan] = useState<Report>();
+  const rerun = (scan: Report) => openNewScan({ path: scan.root, provider: scan.provider, model: scan.model, again: true });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -53,14 +51,7 @@ export function ScansPage({
     setError(null);
     return () => action.cancel();
   }, [selectedId, action]);
-  const selected =
-    scans.find((scan) => scan.id === selectedId) ??
-    (createdScan?.id === selectedId ? createdScan : undefined);
-  useEffect(() => {
-    if (createdScan && scans.some((scan) => scan.id === createdScan.id)) {
-      setCreatedScan(undefined);
-    }
-  }, [scans, createdScan]);
+  const selected = scans.find((scan) => scan.id === selectedId);
   const projects = projectOptions(scans);
   // Chronological scan numbers, oldest first (#1), like company/app.
   const numbers = new Map(
@@ -129,7 +120,7 @@ export function ScansPage({
             >
               <RefreshCw size={14} />
             </Button>
-            <Button className="button primary" onClick={() => setNewScan(true)}>
+            <Button className="button primary" onClick={() => openNewScan()}>
               <Play size={12} />
               Run scan
             </Button>
@@ -284,7 +275,7 @@ export function ScansPage({
                           <Tooltip content={dateTime(scan.startedAt)}>
                             <span tabIndex={0} className="date-cell-text">{relative(scan.startedAt)}</span>
                           </Tooltip>
-                          <ScanRowMenu scan={scan} onRerun={setRerun} />
+                          <ScanRowMenu scan={scan} onRerun={rerun} />
                         </span>
                       </td>
                     </tr>
@@ -299,7 +290,7 @@ export function ScansPage({
                   !scans.length && (
                     <Button
                       className="button primary"
-                      onClick={() => setNewScan(true)}
+                      onClick={() => openNewScan()}
                     >
                       <Play size={12} />
                       Run your first scan
@@ -326,32 +317,6 @@ export function ScansPage({
             <span>Across all local projects</span>
           </footer>
         </>
-      )}
-      {rerun && (
-        <NewScanDialog
-          title="Run this scan again"
-          initialPath={rerun.root}
-          initialProvider={(rerun.provider ?? undefined) as ProviderRef | undefined}
-          initialModel={rerun.model}
-          onClose={() => setRerun(null)}
-          onStarted={(scan) => {
-            setCreatedScan(scan);
-            setRerun(null);
-            navigate("scans", scan.id);
-            void refresh();
-          }}
-        />
-      )}
-      {newScan && (
-        <NewScanDialog
-          onClose={() => setNewScan(false)}
-          onStarted={(scan) => {
-            setCreatedScan(scan);
-            setNewScan(false);
-            navigate("scans", scan.id);
-            void refresh();
-          }}
-        />
       )}
     </section>
   );
