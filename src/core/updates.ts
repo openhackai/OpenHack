@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, lstat, open, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -12,6 +12,26 @@ import { INSTALL_COMMAND, type UpdateView } from "../shared/updates";
 const LATEST_URL = "https://api.github.com/repos/openhackai/OpenHack/releases/latest";
 const DOWNLOAD_URL = "https://github.com/openhackai/OpenHack/releases/download";
 const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md", "BUN-LICENSE.md", "FONT-LICENSE.txt", "DEPENDENCY-LICENSES.txt"] as const;
+/**
+ * The keys OpenHack signs its releases with (Ed25519 public keys). An update is installed only when one of
+ * them signed it, so a release changed by anyone else is refused even if its checksum was changed to match.
+ * The private halves are held by OpenHack's maintainers and are never in this repository. To rotate, add the
+ * new key here one release before signing with it.
+ */
+export const RELEASE_KEYS = ["MCowBQYDK2VwAyEAMyg0ZNrxS78cH/YhLpaKmCkIfi85E2p3Nf7ds8QrelI="] as const;
+/** What a release signature covers: the archive's name, so one release cannot stand in for another, and its SHA-256. */
+export const signedMessage = (archive: string, sha256: string) => Buffer.from(`${archive}\n${sha256}\n`);
+
+/** True when one of the keys signed this archive name and digest. */
+export function signedByOpenHack(archive: string, sha256: string, signature: string, keys: readonly string[] = RELEASE_KEYS): boolean {
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(signature.trim())) return false;
+  const bytes = Buffer.from(signature.trim(), "base64");
+  return keys.some(key => {
+    try { return verify(null, signedMessage(archive, sha256), createPublicKey({ key: Buffer.from(key, "base64"), format: "der", type: "spki" }), bytes); }
+    catch { return false; }
+  });
+}
+
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const MAX_ARCHIVE_BYTES = 400 * 1024 * 1024;
 const stable = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -42,6 +62,8 @@ export interface UpdaterOptions {
   execPath?: string;
   target?: string;
   fetch?: typeof fetch;
+  /** The public keys a release may be signed with. */
+  keys?: readonly string[];
   /** False when the person turned automatic checks off; a check they ask for still runs. */
   automatic?: () => Promise<boolean>;
   /** Runs once the new executable is in place: the dashboard restarts itself on it. */
@@ -55,6 +77,7 @@ export class Updater {
   private readonly execPath: string;
   private readonly target?: string;
   private readonly fetcher: typeof fetch;
+  private readonly keys: readonly string[];
   private readonly automatic: () => Promise<boolean>;
   private readonly afterInstall?: () => Promise<void>;
   private latest?: string;
@@ -72,6 +95,7 @@ export class Updater {
     this.execPath = options.execPath ?? process.execPath;
     this.target = "target" in options ? options.target : releaseTarget();
     this.fetcher = options.fetch ?? fetch;
+    this.keys = options.keys ?? RELEASE_KEYS;
     this.automatic = options.automatic ?? (async () => process.env.OPENHACK_NO_UPDATE_CHECK !== "1");
     this.afterInstall = options.afterInstall;
   }
@@ -147,8 +171,8 @@ export class Updater {
   get busy(): boolean { return this.state === "downloading" || this.state === "installing" || this.state === "restarting"; }
 
   /**
-   * Downloads the newest release, checks it against its published SHA-256, confirms the new
-   * executable runs and reports that version, then swaps it in for this one in a single rename.
+   * Downloads the newest release, checks it against its published SHA-256 and OpenHack's signature,
+   * confirms the new executable runs and reports that version, then swaps it in for this one in a single rename.
    * Anything that fails leaves the installed copy as it was.
    */
   async install(): Promise<UpdateView> {
@@ -175,6 +199,11 @@ export class Updater {
       const expected = /^([0-9a-f]{64})\s+(\S+)\s*$/.exec((await listed.text()).slice(0, 4096));
       if (!expected || expected[2] !== `${name}.tar.gz`) throw new Error("The release checksum file is not valid.");
       if (expected[1] !== actual) throw new Error("The download did not match its published checksum.");
+      // The checksum sits beside the download, so it only catches a damaged file. The signature is what
+      // says OpenHack published it.
+      const signed = await this.fetcher(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz.sig`, { signal: AbortSignal.timeout(30_000) });
+      if (!signed.ok) { await signed.body?.cancel(); throw new Error(`This release has no OpenHack signature, so it was not installed. To update, run: ${INSTALL_COMMAND}`); }
+      if (!signedByOpenHack(`${name}.tar.gz`, actual, (await signed.text()).slice(0, 512), this.keys)) throw new Error("The download is not signed by OpenHack, so it was not installed.");
       this.state = "installing"; this.progress = undefined;
       // Only named members are read out of the archive; nothing is extracted by its own path.
       const staged = join(work, "openhack");

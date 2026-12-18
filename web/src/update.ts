@@ -31,13 +31,14 @@ export async function loadUpdate(check = false): Promise<void> {
   }
 }
 
-async function follow(target: string): Promise<void> {
+async function follow(from: string): Promise<void> {
   const deadline = Date.now() + 20 * 60_000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1000));
     try {
       const health = await request<{ version?: string }>("/health", { timeoutMs: 4000 });
-      if (health.version === target) { window.location.reload(); return; }
+      // The update installs the newest release at that moment, which can be later than the one this tab knew of.
+      if (health.version && health.version !== from) { window.location.reload(); return; }
       const { update } = await request<UpdateResponse>("/update", { timeoutMs: 4000 });
       set({ view: update });
       if (update.state === "failed") { set({ target: undefined, error: update.error ?? "The update failed." }); return; }
@@ -54,6 +55,6 @@ export async function installUpdate(): Promise<void> {
   try {
     const { update } = await request<UpdateResponse>("/update/install", { method: "POST", body: "{}" });
     set({ view: update });
-    void follow(target);
+    void follow(update.current);
   } catch (failure) { set({ target: undefined, error: errorMessage(failure) }); }
 }

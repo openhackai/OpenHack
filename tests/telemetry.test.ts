@@ -74,3 +74,17 @@ test("a data folder from an earlier version reports an update, and a failed send
   const broken = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
   expect(await reportVersion({ ...app.base, fetch: broken, version: "2.3.0" })).toBe("failed");
 });
+
+test("copies that start at the same moment share one ID and send each event once", async () => {
+  const app = await fixture();
+  // A dashboard and a terminal scan can both start on a fresh install together.
+  const announced = await Promise.all(Array.from({ length: 6 }, () => announceTelemetry(app.base)));
+  expect(announced.filter(Boolean)).toHaveLength(1);
+  expect(app.printed).toHaveLength(1);
+  const id = JSON.parse(await readFile(join(app.home, "telemetry.json"), "utf8")).id;
+  const results = await Promise.all(Array.from({ length: 6 }, () => reportVersion({ ...app.base, version: "2.2.0" })));
+  expect(results.filter(result => result === "sent")).toHaveLength(1);
+  expect(app.sent).toHaveLength(1);
+  expect(app.sent[0]!.body.id).toBe(id);
+  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
+});

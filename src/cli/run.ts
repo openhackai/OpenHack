@@ -72,11 +72,14 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     console.log(`Downloading OpenHack ${view.latest}…`);
     await updater.install();
     console.log(`Updated OpenHack ${view.current} to ${view.latest}.`);
-    if (dashboard.state === "running") {
+    // Work may have started in the dashboard while this downloaded; restarting would stop it.
+    const now = await getDashboardStatus(workspace, port);
+    if (now.state === "running" && now.activeScans > 0) return console.log("A scan or pentest started in the dashboard meanwhile, so it was left running on the old version.\nWhen it finishes, run: openhack dashboard stop, then openhack");
+    if (now.state === "running") {
       await stopDashboard(workspace, port);
       const started = await startDashboardBackground(workspace, port, {open: false});
       console.log(`Restarted the dashboard: ${started.url}`);
-    } else if (dashboard.state === "unmanaged") console.log("Restart the dashboard to use the new version.");
+    } else if (now.state === "unmanaged") console.log("Restart the dashboard to use the new version.");
     return;
   }
   if (command === "scan" || command === "resume") {

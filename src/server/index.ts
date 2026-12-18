@@ -140,6 +140,8 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           const home = options.lifecycle?.home ?? (await workspace.getSettings()).home;
           return json({ app: "openhack", version, home, ...(options.lifecycle ? {instanceId: options.lifecycle.instanceId, activeScans: options.lifecycle.activeScans()} : {}) });
         }
+        // An update ends with a restart, which would stop anything started in the meantime.
+        if (options.updater?.busy && method !== "GET" && path !== "/api/shutdown" && !path.startsWith("/api/update")) throw new HttpError(409, "OpenHack is updating. Try again when it has restarted.");
         if (path === "/api/shutdown") {
           if (method !== "POST") throw new HttpError(405, "Method not allowed.");
           const input = z.object({ instanceId: z.string() }).strict().parse(await body(request));

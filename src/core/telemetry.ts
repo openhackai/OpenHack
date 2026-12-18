@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { atomicJson, isMissing, privateDirectory, readRegular } from "./files";
+import { atomicJson, isMissing, privateDirectory, processLock, readRegular } from "./files";
 import { standalone as builtStandalone } from "../server/embedded";
 import { version as builtVersion } from "../../package.json";
 
@@ -58,17 +58,27 @@ async function readState(home: string): Promise<State | undefined> {
   } catch { return undefined; }
 }
 
+/** One process at a time makes the ID or sends; another that starts at the same moment leaves it to the first. */
+async function alone<T>(home: string, otherwise: T, work: () => Promise<T>): Promise<T> {
+  const release = await privateDirectory(home).then(() => processLock(join(home, "telemetry.lock"))).catch(() => undefined);
+  if (!release) return otherwise;
+  try { return await work(); }
+  finally { await release().catch(() => {}); }
+}
+
 /** Shows the notice the first time, and makes this install's random ID. Returns true when it printed. */
 export async function announceTelemetry(options: TelemetryOptions): Promise<boolean> {
   if (!telemetryAllowed(options)) return false;
   try {
     if (await readState(options.home)) return false;
-    // A data folder that already has settings belonged to a version from before this notice.
-    const existing = await lstat(join(options.home, "settings.json")).then(() => true, error => { if (isMissing(error)) return false; throw error; });
-    (options.print ?? console.error)(TELEMETRY_NOTICE);
-    await privateDirectory(options.home);
-    await atomicJson(statePath(options.home), { id: crypto.randomUUID(), noticeAt: new Date().toISOString(), first: existing ? "updated" : "installed" } satisfies State);
-    return true;
+    return await alone(options.home, false, async () => {
+      if (await readState(options.home)) return false;
+      // A data folder that already has settings belonged to a version from before this notice.
+      const existing = await lstat(join(options.home, "settings.json")).then(() => true, error => { if (isMissing(error)) return false; throw error; });
+      (options.print ?? console.error)(TELEMETRY_NOTICE);
+      await atomicJson(statePath(options.home), { id: crypto.randomUUID(), noticeAt: new Date().toISOString(), first: existing ? "updated" : "installed" } satisfies State);
+      return true;
+    });
   } catch { return false; }
 }
 
@@ -81,25 +91,30 @@ export async function reportVersion(options: TelemetryOptions): Promise<"sent" |
   const env = options.env ?? process.env;
   const version = options.version ?? builtVersion;
   try {
-    const state = await readState(options.home);
-    if (!state || state.reported === version) return "skipped";
-    const body = {
-      event: state.reported ? "updated" : state.first,
-      id: state.id,
-      version,
-      ...(state.reported ? { previous_version: state.reported } : {}),
-      os: process.platform,
-      arch: process.arch,
-    };
-    if (env.OPENHACK_TELEMETRY_DEBUG === "1") console.error(`telemetry: ${JSON.stringify(body)}`);
-    const response = await (options.fetch ?? fetch)(EVENT_URL, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    const waiting = await readState(options.home);
+    if (!waiting || waiting.reported === version) return "skipped";
+    return await alone(options.home, "skipped", async () => {
+      // Read again inside the lock: a copy that started at the same moment may have sent it already.
+      const state = await readState(options.home);
+      if (!state || state.reported === version) return "skipped";
+      const body = {
+        event: state.reported ? "updated" : state.first,
+        id: state.id,
+        version,
+        ...(state.reported ? { previous_version: state.reported } : {}),
+        os: process.platform,
+        arch: process.arch,
+      };
+      if (env.OPENHACK_TELEMETRY_DEBUG === "1") console.error(`telemetry: ${JSON.stringify(body)}`);
+      const response = await (options.fetch ?? fetch)(EVENT_URL, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      });
+      await response.body?.cancel();
+      if (env.OPENHACK_TELEMETRY_DEBUG === "1") console.error(`telemetry: status ${response.status}`);
+      if (!response.ok) return "failed";
+      await atomicJson(statePath(options.home), { ...state, reported: version } satisfies State);
+      return "sent";
     });
-    await response.body?.cancel();
-    if (env.OPENHACK_TELEMETRY_DEBUG === "1") console.error(`telemetry: status ${response.status}`);
-    if (!response.ok) return "failed";
-    await atomicJson(statePath(options.home), { ...state, reported: version } satisfies State);
-    return "sent";
   } catch { return "failed"; }
 }

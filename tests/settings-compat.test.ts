@@ -78,3 +78,29 @@ test("only a file that is not JSON stops OpenHack, and the message names the fil
     await expect(new LocalWorkspace({ home: directory }).getConfiguration()).rejects.toThrow(`Fix ${join(directory, "settings.json")}, or delete it to start again with the default settings.`);
   }
 });
+
+test("an early custom endpoint that no longer parses is left out without stopping OpenHack", async () => {
+  const directory = await home({ provider: "custom", model: "team-model", custom: { name: "Team", baseUrl: "not-a-url" }, workers: 8 });
+  const warn = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const settings = await new LocalWorkspace({ home: directory }).getConfiguration();
+    expect(settings.provider).toBe("openai");
+    expect(settings.customEndpoints ?? []).toEqual([]);
+    expect(settings.workers).toBe(8);
+  } finally { warn.mockRestore(); }
+});
+
+test("a model saved for a provider that cannot be loaded is not handed to the default provider", async () => {
+  const directory = await home({ provider: "some-retired-provider", model: "team-model", steps: 12 });
+  const warn = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const settings = await new LocalWorkspace({ home: directory }).getConfiguration();
+    expect(settings.provider).toBe("openai");
+    expect(settings.model).not.toBe("team-model");
+    expect(settings.models?.openai).toBe(settings.model);
+    expect(settings.steps).toBe(12);
+  } finally { warn.mockRestore(); }
+  // With no saved provider, the model is OpenAI's and is kept.
+  const plain = await new LocalWorkspace({ home: await home({ model: "gpt-team" }) }).getConfiguration();
+  expect(plain.model).toBe("gpt-team");
+});

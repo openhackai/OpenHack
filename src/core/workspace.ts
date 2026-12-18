@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -218,7 +218,10 @@ export class LocalWorkspace {
     const legacyCustom = raw.custom as { name?: string; baseUrl?: string; api?: string; auth?: string; header?: string } | undefined;
     delete raw.custom;
     const legacyRef = `custom:${LEGACY_CUSTOM_ID}`;
-    if (raw.provider === "custom") raw.provider = legacyRef;
+    // Checked once: an early endpoint that no longer parses is left out instead of failing every attempt below.
+    const legacyEndpoint = customEndpointSchema.safeParse({ id: LEGACY_CUSTOM_ID, name: legacyCustom?.name, baseUrl: legacyCustom?.baseUrl, api: legacyCustom?.api === "responses" ? "responses" : "chat_completions", auth: ["bearer", "header", "none"].includes(legacyCustom?.auth ?? "") ? legacyCustom?.auth : "bearer", header: legacyCustom?.header ?? "" }).data;
+    // Without a usable endpoint the old provider cannot be carried over; it is then left out like any other it does not know.
+    if (raw.provider === "custom" && legacyEndpoint) raw.provider = legacyRef;
     if (raw.models && typeof raw.models === "object" && !Array.isArray(raw.models) && "custom" in raw.models) {
       const { custom, ...rest } = raw.models as Record<string, unknown>;
       raw.models = {[legacyRef]: custom, ...rest};
@@ -235,6 +238,9 @@ export class LocalWorkspace {
       else ignored.push(key);
     }
     if (ignored.length) this.warnIgnoredSettings(ignored);
+    // A model was saved for its provider. When that provider cannot be loaded, the model goes with it
+    // instead of being handed to the default provider.
+    if (ignored.includes("provider")) delete saved.model;
     // Settings saved before the scan limits existed carry the old default of 4 agents, written by
     // OpenHack rather than chosen: they move to the new ceiling.
     if (saved.maxScanUsd === undefined && saved.workers === 4) saved.workers = 32;
@@ -245,7 +251,7 @@ export class LocalWorkspace {
       // Older settings had one model; it belongs to the saved provider.
       const models = {[merged.provider]: merged.model, ...merged.models};
       // The early single `custom` endpoint becomes the first saved endpoint.
-      const customEndpoints = merged.customEndpoints ?? (legacyCustom && legacyCustom.name && legacyCustom.baseUrl ? [{ id: LEGACY_CUSTOM_ID, name: legacyCustom.name, baseUrl: legacyCustom.baseUrl, api: (legacyCustom.api === "responses" ? "responses" : "chat_completions") as "chat_completions" | "responses", auth: (["bearer", "header", "none"].includes(legacyCustom.auth ?? "") ? legacyCustom.auth : "bearer") as "bearer" | "header" | "none", header: legacyCustom.header ?? "" }] : undefined);
+      const customEndpoints = merged.customEndpoints ?? (legacyEndpoint ? [legacyEndpoint] : undefined);
       return settingsSchema.safeParse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, customEndpoints});
     };
     const settings = build(saved);
@@ -255,7 +261,9 @@ export class LocalWorkspace {
     const { provider: _provider, model: _model, models: _models, customEndpoints: _endpoints, ...plain } = saved;
     this.warnIgnoredSettings(["provider"]);
     const fallback = build(plain);
-    return fallback.success ? fallback.data : build({}).data!;
+    if (fallback.success) return fallback.data;
+    // Nothing saved could be used; the defaults always can.
+    return settingsSchema.parse({provider: "openai", model: defaultModel("openai"), models: {openai: defaultModel("openai")}, workers: 32, maxScanUsd: DEFAULT_SCAN_USD, steps: 20, context: "", port: 6969});
   }
   private warnedSettings = new Set<string>();
   /** Says once which saved settings were left out; the file itself is not changed until settings are next saved. */
