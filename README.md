@@ -4,7 +4,12 @@ OpenHack is a local AI security scanner. It reviews source code, and it pentests
 
 ![OpenHack v2 demo showing onboarding, scanning, and reviewing findings](docs/assets/openhack-v2-demo.gif)
 
-The v2 harness maps your codebase, assigns focused source reviews, challenges candidate findings, and judges the evidence. Scan history, findings, notes, and configuration stay in your local workspace. The selected AI provider processes the source excerpts needed for each review.
+OpenHack does two things:
+
+- **Source scans** map your codebase, assign focused source reviews, challenge each candidate finding, and judge the evidence. A confirmed finding comes with a proof of concept to run yourself.
+- **Pentests** test a running web app from the outside in a Docker sandbox, have each finding reproduced by a separate agent, and write and run a proof of concept. See [Pentests](#pentests) and the [benchmarks](https://openhack.com/benchmarks).
+
+Scan history, findings, notes, and configuration stay in your local workspace. No account is needed. The selected AI provider processes the source excerpts or requests needed for each review.
 
 ## Install
 
@@ -50,11 +55,14 @@ An AI provider is required to scan. API-key mode needs no additional provider so
 openhack
 ```
 
-OpenHack opens the dashboard at **http://127.0.0.1:6969**. The inline setup walks you through three steps:
+OpenHack opens the dashboard at **http://127.0.0.1:6969**. The inline setup walks you through four steps:
 
-1. **Connect a provider.** Save an OpenAI or Anthropic API key, or use an existing Codex or Claude Code login.
-2. **Choose a project.** Browse with the native folder chooser or enter a directory path. On systems without a native chooser, use the built-in folder browser.
-3. **Start the scan.** Review the settings and follow the scan's progress.
+1. **Connect a provider.** Use an existing Codex or Claude Code login, save an API key (OpenAI, Anthropic, Morph, or a hosted service such as OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI or Cerebras), or add another OpenAI-compatible endpoint.
+2. **Choose a model.** Pick one the provider lists, or type a model ID.
+3. **Choose a project.** Browse with the native folder chooser or enter a directory path. On systems without a native chooser, use the built-in folder browser. You can skip this and scan later.
+4. **Start the scan.** Review the settings and follow the scan's progress.
+
+After setup, **Run scan** opens a page where you pick a project you scanned before or another folder, and the provider and model for that scan.
 
 The dashboard runs in the background. Closing the browser leaves it running; running `openhack` again reopens it. Use `openhack --no-open` to start it without opening a browser, or `openhack --port 6970` to choose another port.
 
@@ -65,7 +73,8 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | OpenAI API | OpenAI API key | Your API account |
 | Anthropic API | Anthropic API key | Your API account |
 | Morph | Morph API key | Your Morph account |
-| Custom endpoint | Any OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
+| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI or Cerebras | That service's account |
+| Custom endpoint | Any other OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
 
@@ -82,7 +91,9 @@ export MORPH_API_KEY='your-api-key'
 openhack scan /path/to/project --provider morph
 ```
 
-A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID. Scans need a model that supports tool calling.
+A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID in Settings; scans and the assistant refuse to use an endpoint that has no model and say so. Scans need a model that supports tool calling.
+
+Source scans work with every provider above. Pentests need OpenAI, Morph, or an OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 
 For existing subscriptions:
 
@@ -111,12 +122,16 @@ Switching the saved provider chooses its default model. A model supplied for an 
 
 ## Dashboard
 
+- **OpenHack Assistant:** the home page. Ask about your projects and findings in plain language, or tell it to start a scan, resume one, triage a finding, or set up a pentest. Creating, editing, deleting or starting a pentest is shown as a Run / Cancel card you approve first; API keys never pass through the chat.
 - **Dashboard:** project overview, open findings, severity counts, and recent scans.
-- **Scans:** all projects, live activity, agent tasks, coverage, findings, and controls to stop or resume scans.
-- **Findings:** code and pentest findings in one inbox: source or request/response evidence, validation, proof of concept, remediation guidance, notes, and manual open/resolved/dismissed status.
-- **Pentests:** engagements against running web apps, their runs with live progress, and what each run found. See [Pentests](#pentests).
+- **Scans:** all projects, live activity, agent tasks, coverage, findings, estimated cost, and controls to stop or resume scans.
+- **Findings:** code and pentest findings in one inbox: source or request/response evidence, validation, proof of concept, remediation guidance, notes, and manual open/resolved/dismissed status. A **Validated** filter hides everything that was not confirmed, and **Copy for agent** hands a finding to a coding agent.
+- **Pentests:** engagements against running web apps, their runs with live progress, a graph of the routes found and how findings connect, and what each run found. See [Pentests](#pentests).
+- **Projects:** every folder you have scanned, with its scans and open findings.
 - **OpenHack Pro:** learn about the enterprise product's business-impact assessment, triage, automatic fixes, and Slack integration. These are Pro capabilities, not integrations enabled in the local scanner.
-- **Settings:** provider credentials, model, reasoning effort, worker count, tool rounds, system instructions, and local configuration.
+- **Settings:** provider credentials, model, reasoning effort, worker count, the most a scan may spend, tool rounds, system instructions, pentest defaults, updates, and local configuration.
+
+A scan's cost is estimated from the provider's published token prices; it shows as unknown for subscriptions and for models with no published price. A scan stops at its spend limit ($50 unless you change it) where prices are known.
 
 A scan with useful results and unfinished work is marked **Partial**. Its findings remain available, and resume retries unfinished tasks. A partial scan does not mean the codebase is clean.
 
@@ -163,11 +178,21 @@ openhack findings --severity high --state open
 openhack status SCAN_ID:FINDING_ID resolved
 openhack note SCAN_ID:FINDING_ID 'Reviewed the authorization boundary.'
 
+openhack providers                   # Which providers are ready
+openhack config                      # Show settings
+openhack config set model gpt-6-sol
+openhack docker status               # Whether Docker is ready for pentests
+
+openhack update                      # Install the newest release
+openhack update check
+
 openhack dashboard status
 openhack dashboard stop
 openhack version
 openhack help scan
 ```
+
+Pentests are started and followed in the dashboard.
 
 `scans` and `findings` default to the current project; pass a directory or `--all` to broaden the scope. The dashboard always shows all projects. Use `openhack help` or `openhack COMMAND --help` for the full command reference.
 
@@ -183,6 +208,9 @@ OpenHack listens on loopback and stores its workspace under `~/.openhack`:
 settings.json
 credentials.json
 account.json              # the optional OpenHack sign-in, when you use it
+telemetry.json            # the random ID for the install and update event
+updates.json              # when OpenHack last checked for a new release
+chats/                    # conversations with the assistant
 dashboard-<port>.json
 dashboard-<port>.log
 projects/<project-hash>/
