@@ -17,7 +17,9 @@ jobs:
         include:
           - { os: macos-26, platform: darwin-arm64 }
           - { os: macos-15-intel, platform: darwin-x64 }
-    runs-on: ${{ matrix.os }}
+    # The Apple Silicon build is signed on our Mac mini (self-hosted, label openhack-mac-mini); the
+    # signing keychain is created per run and deleted in the last step.
+    runs-on: ${{ matrix.platform == 'darwin-arm64' && fromJSON('["self-hosted", "openhack-mac-mini"]') || matrix.os }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4

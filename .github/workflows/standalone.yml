@@ -23,7 +23,8 @@ jobs:
           - { os: ubuntu-24.04, target: bun-linux-x64, platform: linux-x64, binary: openhack }
           - { os: windows-11-arm, target: bun-windows-arm64, platform: windows-arm64, binary: openhack.exe }
           - { os: windows-2022, target: bun-windows-x64, platform: windows-x64, binary: openhack.exe }
-    runs-on: ${{ matrix.os }}
+    # Apple Silicon builds run on our Mac mini (self-hosted, label openhack-mac-mini).
+    runs-on: ${{ matrix.platform == 'darwin-arm64' && fromJSON('["self-hosted", "openhack-mac-mini"]') || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

@@ -15,7 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # The macOS check runs on our Mac mini (self-hosted, label openhack-mac-mini). The matrix value stays
+    # macos-latest so the required check keeps its name, check (macos-latest).
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted", "openhack-mac-mini"]') || matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
