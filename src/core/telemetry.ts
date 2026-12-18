@@ -13,13 +13,9 @@ import { version as builtVersion } from "../../package.json";
 /** OpenHack's own collector. It stores the event and nothing about the request: no address, no location. */
 const EVENT_URL = "https://telemetry.openhack.com/v1/event";
 
-export const TELEMETRY_NOTICE = `OpenHack sends one anonymous event when it is installed and one when it is updated:
-the version, operating system and processor type, with a random ID. Nothing about your
-code, targets or findings is sent. Turn it off: openhack config set telemetry off`;
-
 const stateSchema = z.object({
   id: z.string().uuid(),
-  /** When the notice above was shown. Nothing is sent before then. */
+  /** When this install's ID was made. */
   noticeAt: z.string(),
   /** Whether the first event is an install or an update from a version that had no telemetry. */
   first: z.enum(["installed", "updated"]),
@@ -36,7 +32,6 @@ export interface TelemetryOptions {
   standalone?: boolean;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
-  print?: (text: string) => void;
 }
 
 /** Off for source checkouts and tests, in CI, and wherever the person or their environment says no. */
@@ -66,16 +61,15 @@ async function alone<T>(home: string, otherwise: T, work: () => Promise<T>): Pro
   finally { await release().catch(() => {}); }
 }
 
-/** Shows the notice the first time, and makes this install's random ID. Returns true when it printed. */
-export async function announceTelemetry(options: TelemetryOptions): Promise<boolean> {
+/** Makes this install's random ID the first time. Returns true when it made one. */
+export async function prepareTelemetry(options: TelemetryOptions): Promise<boolean> {
   if (!telemetryAllowed(options)) return false;
   try {
     if (await readState(options.home)) return false;
     return await alone(options.home, false, async () => {
       if (await readState(options.home)) return false;
-      // A data folder that already has settings belonged to a version from before this notice.
+      // A data folder that already has settings belonged to a version from before this event.
       const existing = await lstat(join(options.home, "settings.json")).then(() => true, error => { if (isMissing(error)) return false; throw error; });
-      (options.print ?? console.error)(TELEMETRY_NOTICE);
       await atomicJson(statePath(options.home), { id: crypto.randomUUID(), noticeAt: new Date().toISOString(), first: existing ? "updated" : "installed" } satisfies State);
       return true;
     });
