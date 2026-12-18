@@ -106,9 +106,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
   // At the spend limit no agent makes another request: each stops (its task back in the queue) before
-  // its next one. An answer already paid for is kept, so a task it completes is not run again.
-  const stopAgents = new AbortController();
-  const beforeSpend = () => { if (spendStop) stopAgents.abort(); };
+  // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
+  // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
   const charge = (input: number, output: number, cached: number) => {
     const prices = limits.prices;
@@ -271,8 +270,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     await save();
     checkpointTimer = setInterval(() => { void save().catch(() => {}); }, 2000);
     const runTask = async (task: AgentTask) => {
-      // Stopped by the user, or by the spend limit (which stops every agent at once).
-      const taskSignal = AbortSignal.any([signal, stopAgents.signal]);
+      // Stopped by the user, or by the spend limit before this agent's next request (never mid-answer).
+      const spendLimit = new AbortController();
+      const taskSignal = AbortSignal.any([signal, spendLimit.signal]);
       const taskStarted = Date.now(), oldElapsed = task.elapsed;
       task.state = "running"; event(task.id, `Started ${task.title}.`);
       const opened = new Set<string>();
@@ -290,7 +290,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       const allowTools = true;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
-        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { beforeSpend(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
+        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
         onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },

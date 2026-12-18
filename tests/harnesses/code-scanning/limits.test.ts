@@ -105,3 +105,41 @@ test("an answer that crossed the spend limit is kept, so its task is not paid fo
     expect(runs.filter(name => name === first)).toHaveLength(1);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test("one agent reaching the spend limit does not throw away another agent's answer already paid for", async () => {
+  const root = await project(40);
+  try {
+    const started: string[] = [];
+    let inFlight = 0, crossed = false, other = "";
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      await o.beforeRequest?.();
+      o.signal?.throwIfAborted();
+      started.push(o.name);
+      inFlight++;
+      try {
+        if (!crossed && inFlight > 1) {
+          // This agent's first answer crosses the limit; it then tries a second request and is stopped.
+          crossed = true;
+          other = started.at(-2)!;
+          o.onUsage?.(3_000_000, 0, 0);
+          await o.beforeRequest?.();
+          o.signal?.throwIfAborted();
+        }
+        await Bun.sleep(40); // the other agent's answer arrives after the limit was reached
+        o.onUsage?.(1000, 0, 0);
+        o.signal?.throwIfAborted();
+        return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+      } finally { inFlight--; }
+    } };
+    const report = newReport(root, "test");
+    const store = new Store(root, join(root, ".openhack"));
+    await scan({ report, store, client, steps: 8, workers: 2, limits: { spendUsd: 25, prices: { input: 10, cachedInput: 1, output: 30 } }, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(crossed).toBe(true);
+    expect(report.paused).toEqual({ reason: "spend", limitUsd: 25 });
+    report.paused = undefined; (report as { state: string }).state = "running";
+    await scan({ report, store, client, steps: 8, workers: 2, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("complete");
+    // The agent that was mid-answer when the limit was reached finished its task: it never ran again.
+    expect(started.filter(name => name === other)).toHaveLength(1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
