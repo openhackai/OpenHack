@@ -36,7 +36,7 @@ const stepDescriptions = [
   "The folder with the code you want to review.",
   "Nothing runs until you start.",
 ];
-const loginCommands = { codex: "codex login", "claude-code": "claude auth login" } as const;
+const loginCommands = { codex: "codex login", "claude-code": "claude auth login", opencode: "opencode auth login" } as const;
 
 /**
  * A list in the raised panel that scrolls inside a fixed height. The edges
@@ -121,7 +121,7 @@ function Welcome({ onStart }: { onStart: () => void }) {
  * saved as custom endpoints (Chat Completions, bearer key).
  */
 type SetupOption =
-  | { key: string; kind: "subscription"; provider: "codex" | "claude-code"; label: string; hint: string }
+  | { key: string; kind: "subscription"; provider: "codex" | "claude-code" | "opencode"; label: string; hint: string }
   | { key: string; kind: "api"; provider: "openai" | "anthropic" | "morph"; label: string; hint: string }
   | { key: string; kind: "preset"; brand: string; label: string; hint: string; baseUrl: string }
   | { key: "custom"; kind: "custom"; label: string; hint: string };
@@ -132,6 +132,7 @@ const setupOptions: SetupOption[] = [
   { key: "openai", kind: "api", provider: "openai", label: "OpenAI API key", hint: "Billed to your OpenAI API account" },
   { key: "anthropic", kind: "api", provider: "anthropic", label: "Anthropic API key", hint: "Billed to your Anthropic API account" },
   { key: "morph", kind: "api", provider: "morph", label: "Morph", hint: "API key" },
+  { key: "opencode", kind: "subscription", provider: "opencode", label: "OpenCode", hint: "Any model your OpenCode CLI is signed in to" },
   // Hosted OpenAI-compatible presets, shared with Settings · Provider.
   ...PROVIDER_PRESETS.map((preset): SetupOption => ({ key: preset.key, kind: "preset", brand: preset.brand, label: preset.label, hint: "API key", baseUrl: preset.baseUrl })),
   { key: "custom", kind: "custom", label: "Other OpenAI-compatible endpoint", hint: "A gateway, or a model server on this machine" },
@@ -764,8 +765,8 @@ export function Onboarding({
                         </>}
                         <small>
                           {status?.ready
-                            ? `Signed in. ${selected.provider === "codex" ? "ChatGPT plan limits or API billing apply." : "Your plan’s usage limits apply."}`
-                            : status?.detail ?? `Needs the ${selected.provider === "codex" ? "Codex" : "Claude Code"} CLI installed.`}
+                            ? `Signed in. ${selected.provider === "codex" ? "ChatGPT plan limits or API billing apply." : selected.provider === "opencode" ? "Billing follows the provider of the model you pick." : "Your plan’s usage limits apply."}`
+                            : status?.detail ?? `Needs the ${selected.provider === "codex" ? "Codex" : selected.provider === "opencode" ? "OpenCode" : "Claude Code"} CLI installed.`}
                         </small>
                       </div>
                     ) : (

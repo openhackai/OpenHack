@@ -40,7 +40,7 @@ function readPicked(): Record<string, string> {
 }
 
 /** Base providers in composer order; custom endpoints are appended at runtime. */
-const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph"];
+const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph", "opencode"];
 
 /**
  * Home (company/app v2 Home): ask about locally scanned projects. Answers use

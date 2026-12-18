@@ -441,11 +441,11 @@ export class LocalWorkspace {
     });
   }
   /**
-   * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
+   * The ceilings a scan runs under: Codex, Claude Code and OpenCode run a program per agent, so they
    * get at most 8 at once; the spend limit applies where the model's prices are known.
    */
   private async scanLimits(settings: Settings): Promise<ScanLimits> {
-    const cli = settings.provider === "codex" || settings.provider === "claude-code";
+    const cli = settings.provider === "codex" || settings.provider === "claude-code" || settings.provider === "opencode";
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);

@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 export interface CliRequest {
-  command: "codex" | "claude";
+  command: "codex" | "claude" | "opencode";
   args: string[];
   cwd: string;
   input?: string;
@@ -21,6 +22,22 @@ export function subscriptionEnvironment(source: NodeJS.ProcessEnv = process.env)
   for (const key of keys) if (source[key] !== undefined) env[key] = source[key];
   env.PATH = withInstallDirectories(env.PATH, source);
   return {...env, NO_COLOR: "1", TERM: "dumb", DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_SAFE_MODE: "1"};
+}
+
+/**
+ * opencode has no "ignore user config" or "no tools" flag. An empty OPENCODE_CONFIG_DIR replaces the global config
+ * (its MCP servers, plugins, AGENTS.md and instructions never load), every permission is denied (no tools are offered),
+ * and project config and Claude Code's CLAUDE.md and skills are skipped. Checked live against v2.4.5 with a hostile
+ * global config. Logins under XDG_DATA_HOME still work; provider settings in the user's opencode.json do not apply.
+ * Free models are off so source never goes to a free tier. Every call must also pass --standalone: without it the CLI
+ * asks the user's background service, which ignores this env. `directory` is the call's private temp dir; the config
+ * folder is a fresh empty child of it, so nothing OpenHack writes there can be read as config.
+ */
+export function opencodeEnvironment(directory: string): NodeJS.ProcessEnv {
+  const configDir = join(directory, "config");
+  mkdirSync(configDir, {recursive: true, mode: 0o700});
+  return {...subscriptionEnvironment(), OPENCODE_CONFIG_DIR: configDir, OPENCODE_DISABLE_FREE_MODELS: "1", OPENCODE_CONFIG_CONTENT: JSON.stringify({permissions: [{action: "*", resource: "*", effect: "deny"}]}), OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify({plugins: ["-*"]}),
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1", OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1"};
 }
 
 /**
