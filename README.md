@@ -124,6 +124,8 @@ A scan with useful results and unfinished work is marked **Partial**. Its findin
 
 A pentest tests a running web app from the outside, as an attacker would, inside a Docker sandbox whose only exit is a proxy that allows the hosts in scope. It maps the app, tests it, has each finding validated independently, and writes and runs a proof of concept for each one.
 
+Every request a pentest sends carries the header `X-OpenHack-Engagement: <the pentest's ID>`, so the owner of a target can recognise the test's traffic and block it. The ID is the one in the pentest's address in the dashboard. The proxy sets the header on plain HTTP; inside HTTPS the sandbox's own tools (curl, Python, ffuf, sqlmap, the browser) send it. In the browser this makes cross-origin requests ask the other origin's permission first, as any custom header does.
+
 Only test systems you are authorized to test. Each engagement records who authorized it, and the dashboard asks you to confirm again when the target or scope changes.
 
 What a pentest needs:
