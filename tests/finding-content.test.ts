@@ -36,7 +36,10 @@ describe("finding content coercion", () => {
     const html = renderToStaticMarkup(
       createElement(CodeSnippet, { source: ["line one", "line two"] as unknown as string }),
     );
-    expect(html).toContain("line one");
-    expect(html).toContain("line two");
+    // Compare the visible text: once the highlighter has loaded (another test may load it first),
+    // words are wrapped in token spans.
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain("line one");
+    expect(text).toContain("line two");
   });
 });
