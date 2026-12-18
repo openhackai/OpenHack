@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -25,6 +25,40 @@ export function checkEvidence(f: Candidate, project: Project): string | undefine
   if (!lines.slice(f.line - 1, f.endLine).join("\n").includes(f.evidence.trim())) return "The cited evidence does not match the source at this line range.";
 }
 type Verdict = NonNullable<AgentTask["verdict"]>;
+/**
+ * Asks for a proof of concept a developer can run against their own instance.
+ * It is written from source and never run here, so it must say what to expect
+ * rather than claim a result.
+ */
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|(.+\.)?example\.(com|org|net)|.+\.(example|test|invalid|localhost))$/i;
+const RISKY_COMMAND = /\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\b(ba|z)?sh\s+<\(|\beval\b|\bbase64\s+(-d|-D|--decode)\b|\brm\s+-[a-zA-Z]*[rR]|\bsudo\b|\bchmod\s+\+x\b/;
+/**
+ * The proof of concept is written by a model that read the scanned code, and that code can
+ * carry instructions aimed at it. The prompt's rules are not a guarantee, so the script is
+ * checked here: what it found is kept with the proof and shown above it.
+ */
+export function pocWarnings(script: string): string[] {
+  const warnings: string[] = [];
+  const hosts = new Set<string>();
+  for (const match of script.matchAll(/\bhttps?:\/\/([^\s\/"'`$<>{}\\)]+)/gi)) {
+    const host = match[1]!.replace(/^[^@]*@/, "").replace(/:\d+$/, "").toLowerCase();
+    if (host && !LOCAL_HOST.test(host)) hosts.add(host.replace(/[^a-z0-9.\-\[\]:]/g, "").slice(0, 48));
+  }
+  if (hosts.size) warnings.push(`It contacts ${[...hosts].slice(0, 4).join(", ")}${hosts.size > 4 ? " and others" : ""}, named in the script itself rather than taken from BASE_URL.`);
+  if (RISKY_COMMAND.test(script)) warnings.push("It runs downloaded code, or commands that change or delete things on this machine.");
+  // Each is stored with the finding, within the length the report allows.
+  return warnings.map(warning => warning.slice(0, 300));
+}
+
+export const proofPrompt = (candidate: Candidate) => `Write a proof of concept for this confirmed finding: ${JSON.stringify(candidate)}.
+It is for the project's own developers to run against a local or staging instance they control. OpenHack does not run it, so do not claim it was run or that it succeeded.
+Rules:
+- One short, self-contained script in bash (curl), python, javascript or a raw HTTP request, whichever fits. Derive routes, parameters, methods and payloads from the supplied source; read a route or helper only when the request cannot be built without it.
+- Take the target from a BASE_URL variable (default a localhost address that fits this project). Never hardcode a real hostname.
+- Use placeholders such as USER_TOKEN or VICTIM_ID for accounts, tokens, identifiers and secrets, and say in prerequisites how to obtain each one. Never copy secret values from the source.
+- Demonstrate the defect with the least harmful request that shows it: read rather than modify, act only on data the tester creates, no denial of service, no destructive or persistent payloads.
+- In expected, state the observable result that shows the defect, and what a fixed build would return instead.
+- If the defect cannot be shown with such a script (for example it is a missing hardening control or needs infrastructure the source does not describe), set possible to false, explain why in reason and leave script empty. Otherwise leave reason empty.`;
 /** Confirm only actionable findings whose independent reviewers agree on both
  * validity and severity. Lower-confidence results remain visible as uncertain. */
 export function confirmationGap(advocate: Verdict | undefined, validator: Verdict | undefined, judge: Verdict): string | undefined {
@@ -109,10 +143,17 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
+  // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
+  // stays unknown: adding only the new requests would show part of the cost as the whole.
+  const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
   const charge = (input: number, output: number, cached: number) => {
     const prices = limits.prices;
-    if (!prices || !limits.spendUsd) return;
-    spent += (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
+    if (!prices) return;
+    const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
+    // What the whole scan has cost is kept with the report; the limit counts this run only.
+    if (costKnown) report.usage.costUsd = (report.usage.costUsd ?? 0) + cost;
+    if (!limits.spendUsd) return;
+    spent += cost;
     if (!spendStop && spent >= limits.spendUsd) {
       spendStop = true;
       event("coordinator", `Paused at this scan's $${limits.spendUsd} spend limit. Agents stop before their next request; Resume continues where they left off.`, "warning");
@@ -267,6 +308,10 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       addTask(`validator-${finding.id}`, "validator", `Skeptic ${finding.id}`, "", [finding.file], finding.id);
       event("coordinator", `Restored exact source indentation for ${finding.id}; independent review required.`);
     }
+    // A scan from before proofs of concept existed, or one stopped between judging and proof, writes them on resume.
+    for (const finding of report.findings) {
+      if (finding.validation === "validated" && !finding.poc) addTask(`proof-${finding.id}`, "proof", `Proof of concept ${finding.id}`, "", [finding.file], finding.id);
+    }
     await save();
     checkpointTimer = setInterval(() => { void save().catch(() => {}); }, 2000);
     const runTask = async (task: AgentTask) => {
@@ -339,6 +384,23 @@ export async function scan(options: { report: Report; store: Store; client: Agen
               addTask(`validator-${id}`, "validator", `Skeptic ${id}`, "", [f.file], id);
             }
           }
+        } else if (task.role === "proof") {
+          if (!candidate) throw new Error("Task candidate is missing from the checkpoint.");
+          // Only a confirmed finding gets one; a later re-judgment that withdrew confirmation leaves nothing to prove.
+          if (candidate.validation === "validated") {
+            try {
+              const proof = await run("Proof of concept", proofPrompt(candidate), proofSchema);
+              taskSignal.throwIfAborted();
+              candidate.poc = proof.possible && proof.script.trim()
+                ? { status: "written", language: proof.language, script: proof.script, prerequisites: proof.prerequisites, expected: proof.expected, ...(pocWarnings(proof.script).length ? { warnings: pocWarnings(proof.script) } : {}) }
+                : { status: "unavailable", reason: proof.reason.trim() || "This finding cannot be shown with a short script." };
+            } catch (error) {
+              if (taskSignal.aborted || isRateLimit(error)) throw error;
+              // The finding stands without it; the provider's error may quote source, so it is not kept.
+              candidate.poc = { status: "unavailable", reason: "The model did not return a usable proof of concept." };
+            }
+            event(task.id, candidate.poc.status === "written" ? `${candidate.id} · proof of concept written (not run)` : `${candidate.id} · no proof of concept`, candidate.poc.status === "written" ? undefined : "warning");
+          }
         } else {
           if (!candidate) throw new Error("Task candidate is missing from the checkpoint.");
           const previous = execution.tasks.find(t => t.role === "validator" && t.candidate === candidate.id)?.verdict;
@@ -363,6 +425,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             candidate.severity = verdict.severity;
             candidate.validationReason = `Advocate: ${advocate?.verdict ?? "missing"} — ${advocate?.reason ?? "No assessment"}\nValidator: ${previous?.verdict ?? "missing"} — ${previous?.reason ?? "No assessment"}\nJudge: ${verdict.verdict} — ${verdict.reason}${gap ? `\nConfirmation withheld: ${gap}.` : ""}`;
             event(task.id, `${candidate.id} · ${candidate.validation}`, candidate.validation === "validated" ? "success" : candidate.validation === "uncertain" ? "warning" : undefined);
+            if (candidate.validation === "validated") addTask(`proof-${candidate.id}`, "proof", `Proof of concept ${candidate.id}`, "", [candidate.file], candidate.id);
+            else candidate.poc = undefined;
           }
         }
         const reviewFor = (segment: SourceSegment) => task.reviews?.filter(review => review.key === segmentKey(segment)) ?? [];
@@ -373,7 +437,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         // A reviewed segment whose reason describes a defect that was never filed
         // would otherwise be lost; send it to recovery so the defect is filed.
         const unfiled = task.role === "research" ? (task.segments ?? []).filter(segment => !unresolved.includes(segment) && reviewFor(segment)[0]?.defect === "unreported") : [];
-        task.state = task.stopReason === "tool_limit" || unresolved.length || unfiled.length ? "limited" : "complete";
+        task.state = task.role !== "proof" && (task.stopReason === "tool_limit" || unresolved.length || unfiled.length) ? "limited" : "complete";
         const shortfall = [unresolved.length && `${unresolved.length} source objectives remain unreviewed`, unfiled.length && `${unfiled.length} described defect(s) were not filed`].filter(Boolean).join("; ");
         event(task.id, task.state === "limited" ? `Stopped ${task.title}: ${shortfall || "tool-round limit reached"}. Review incomplete.` : `Completed ${task.title} · ${task.files} files opened.`, task.state === "limited" ? "warning" : "success");
         if (task.role === "research" && task.state === "limited" && !task.recoveryOf) {
@@ -422,7 +486,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     };
     const active = new Set<Promise<void>>();
     let fatal: unknown;
-    const priority = { planner: 3, judge: 2, advocate: 1, validator: 1, research: 0 };
+    const priority = { planner: 3, judge: 2, advocate: 1, validator: 1, proof: 1, research: 0 };
     try {
       while (!signal.aborted && !fatal) {
         await control.wait(signal);

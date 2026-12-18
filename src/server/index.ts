@@ -30,7 +30,7 @@ export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "s
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "installDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings" | "resumeRun"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings" | "resumeRun"
 >;
 
 /** Pentest forms show the first validation message, which names the field to fix. */
@@ -251,12 +251,6 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (path === "/api/pentests/setup") {
             if (method === "GET") return json({ setup: await pentests.setup() });
             throw new HttpError(405, "Method not allowed.");
-          }
-          if (path === "/api/pentests/docker/install") {
-            if (method !== "POST") throw new HttpError(405, "Method not allowed.");
-            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "This action expects an empty JSON object.");
-            // Runs in the background; GET /api/pentests/setup reports each step.
-            return json({ setup: await pentests.installDocker() }, 202);
           }
           if (path === "/api/pentests/docker/start" || path === "/api/pentests/sandbox/prepare") {
             if (method !== "POST") throw new HttpError(405, "Method not allowed.");

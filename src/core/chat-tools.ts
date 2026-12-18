@@ -31,7 +31,7 @@ export interface ChatActions {
   updateSettings(patch: z.infer<typeof settingsPatchSchema>): Promise<SettingsView>;
   refreshProviders(): Promise<ProviderStatus[]>;
   listModels(provider: ProviderRef): Promise<ProviderModel[]>;
-  pentests: Pick<LocalPentests, "list" | "get" | "getRun" | "create" | "update" | "remove" | "startRun" | "resumeRun" | "cancelRun" | "setup" | "startDocker" | "installDocker" | "prepare" | "findings" | "updateFinding">;
+  pentests: Pick<LocalPentests, "list" | "get" | "getRun" | "create" | "update" | "remove" | "startRun" | "resumeRun" | "cancelRun" | "setup" | "startDocker" | "prepare" | "findings" | "updateFinding">;
 }
 
 const id = z.string().trim().min(1).max(200);
@@ -71,7 +71,7 @@ const specs = [
     port: z.number().int().min(0).max(65535), instructions: text(12000), set_instructions: z.boolean().describe("true to replace the custom instructions"),
   }) },
   { name: "refresh_providers", description: "Re-check which providers are signed in or have keys.", args: z.object({}) },
-  { name: "start_docker", description: "Start Docker Desktop so pentests can run.", args: z.object({}) },
+  { name: "start_docker", description: "Start Docker when it is installed but not running, so pentests can run. OpenHack never installs Docker: when it is missing, point the person to https://docs.docker.com/get-started/get-docker/.", args: z.object({}) },
   { name: "prepare_pentest_sandbox", description: "Download or build the pentest sandbox images in the background.", args: z.object({}) },
   { name: "cancel_pentest_run", description: "Stop a running pentest run.", args: z.object({ pentest_id: id, run_id: id }) },
   // Confirmed by the person on a card
@@ -89,12 +89,11 @@ const specs = [
   { name: "delete_pentest", description: "Delete a pentest and its runs. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
   { name: "start_pentest_run", description: "Start a pentest run against a saved pentest. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
   { name: "resume_pentest_run", description: "Continue a pentest run that was stopped or paused at a limit, as the same run (keeps its findings, re-checks unfinished ones, fresh time and spend). Shown as a Run / Cancel card.", args: z.object({ pentest_id: id, run_id: id }) },
-  { name: "install_docker", description: "Download and install Docker Desktop on this Mac so pentests can run (asks for the Mac password). Only when Docker is missing. Shown as a Run / Cancel card.", args: z.object({}) },
 ] as const;
 
 export type ChatToolName = typeof specs[number]["name"];
 /** Tools that wait for the person's Run / Cancel decision. */
-export const confirmedTools = new Set<string>(["create_pentest", "update_pentest", "delete_pentest", "start_pentest_run", "resume_pentest_run", "install_docker"]);
+export const confirmedTools = new Set<string>(["create_pentest", "update_pentest", "delete_pentest", "start_pentest_run", "resume_pentest_run"]);
 const sourceToolNames = new Set(Object.keys(scanToolArgumentSchemas));
 export const isSourceTool = (name: string) => sourceToolNames.has(name);
 
@@ -372,20 +371,6 @@ function engagementFromArgs(a: Record<string, unknown>, d: Settings["pentestDefa
 export async function prepareAction(actions: ChatActions, name: string, args: Record<string, unknown>, scope?: ChatScope): Promise<PreparedAction> {
   const a = args;
   if (scope) throw pentestsOutside(scope);
-  if (name === "install_docker") {
-    const { docker } = await actions.pentests.setup();
-    if (docker.state !== "missing") throw new Error(docker.state === "ready" ? "Docker is already installed and running." : "Docker is already installed. Use start_docker to start it.");
-    if (!docker.canInstall) throw new Error(docker.detail);
-    return {
-      tool: name, title: "Install Docker Desktop",
-      detail: [
-        "Downloads Docker Desktop (about 600 MB) from docker.com and checks it is signed by Docker.",
-        "macOS asks for your Mac password to install it. Docker asks you to accept its agreement when it first starts.",
-        "Docker Desktop is free for personal use, education and small businesses; larger companies need a paid Docker subscription.",
-      ],
-      payload: {},
-    };
-  }
   if (name === "create_pentest") {
     const input = engagementFromArgs(a, (await actions.getSettings().catch(() => undefined))?.pentestDefaults);
     return {
@@ -479,10 +464,6 @@ export async function performAction(actions: ChatActions, action: { tool: string
     if (p.revision !== undefined && pentest.updatedAt !== p.revision) throw changedSinceCard(pentest.name);
     const run = await actions.pentests.resumeRun(String(p.id), String(p.runId));
     return { result: "Resumed the pentest run.", link: pentestLink(String(p.id), "runs", run.id) };
-  }
-  if (action.tool === "install_docker") {
-    await actions.pentests.installDocker();
-    return { result: "Started installing Docker Desktop. The Pentests page shows each step; macOS will ask for your password.", link: pentestLink() };
   }
   throw new Error(`Unknown action ${action.tool}.`);
 }

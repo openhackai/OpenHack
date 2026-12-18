@@ -1,4 +1,5 @@
 import { Button } from "./controls/Button";
+import { Checkbox } from "./controls/Checkbox";
 import { Select } from "./controls/Select";
 import { Textarea } from "./controls/Textarea";
 import { Tooltip } from "./controls/Tooltip";
@@ -39,6 +40,8 @@ import { CopyForAgent } from "./CopyForAgent";
 import { FindingMarkdown, CodeSnippet, ValidationReason } from "./FindingContent";
 import { findingMarkdown } from "../agent-markdown";
 import "../pages/findings.css";
+/** A file name per proof-of-concept language, so the snippet is highlighted as that language. */
+const POC_FILE: Record<string, string> = { bash: "poc.sh", python: "poc.py", javascript: "poc.js", http: "poc.http" };
 
 const SEVERITY_RANK: Record<string, number> = {
   critical: 0,
@@ -142,6 +145,9 @@ export function FindingsInbox({
   const [severity, setSeverity] = useUrlState("severity", "all");
   const [stateParam, setOpenClosed] = useUrlState("state", initialOpenClosed);
   const openClosed = (["open", "closed", "all"].includes(stateParam) ? stateParam : initialOpenClosed) as OpenClosed;
+  // Off by default: uncertain findings are still worth a look.
+  const [validatedParam, setValidatedParam] = useUrlState("validated", "");
+  const validatedOnly = validatedParam === "1";
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [historical, setHistorical] = useState<InboxFinding>();
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -181,6 +187,7 @@ export function FindingsInbox({
     const byKey = new Map<string, Group>();
     for (const finding of findings) {
       if (severity !== "all" && finding.severity !== severity) continue;
+      if (validatedOnly && finding.validation !== "validated") continue;
       const closed = finding.status !== "open";
       if (openClosed === "open" && closed) continue;
       if (openClosed === "closed" && !closed) continue;
@@ -220,7 +227,7 @@ export function FindingsInbox({
         b.rows.length - a.rows.length ||
         a.label.localeCompare(b.label),
     );
-  }, [findings, severity, openClosed, query, groupBy]);
+  }, [findings, severity, validatedOnly, openClosed, query, groupBy]);
 
   const collapsedSig = JSON.stringify(collapsed);
   const isCollapsed = (group: Group) =>
@@ -392,26 +399,38 @@ export function FindingsInbox({
               </button>
             ))}
           </div>
-          <Select
-            className="inbox-severity"
-            aria-label="Filter severity"
-            value={severity}
-            onValueChange={setSeverity}
-            options={[
-              { value: "all", label: "Severity" },
-              { value: "critical", label: "Critical" },
-              { value: "high", label: "High" },
-              { value: "medium", label: "Medium" },
-              { value: "low", label: "Low" },
-            ]}
-          />
+          <div className="inbox-filters-end">
+            <label className="checkbox-label inbox-validated">
+              <Checkbox
+                checked={validatedOnly}
+                onCheckedChange={(checked) => setValidatedParam(checked ? "1" : "")}
+                aria-label="Show only validated findings"
+              />
+              Validated
+            </label>
+            <Select
+              className="inbox-severity"
+              aria-label="Filter severity"
+              value={severity}
+              onValueChange={setSeverity}
+              options={[
+                { value: "all", label: "Severity" },
+                { value: "critical", label: "Critical" },
+                { value: "high", label: "High" },
+                { value: "medium", label: "Medium" },
+                { value: "low", label: "Low" },
+              ]}
+            />
+          </div>
         </div>
         <div className="inbox-groups" ref={listRef}>
           {findings.length === 0 && emptyListText ? (
             <p className="inbox-empty-text">{emptyListText}</p>
           ) : groups.length === 0 ? (
             <EmptyState title="No matching findings">
-              {openClosed === "open" && !query && severity === "all"
+              {validatedOnly && !query && severity === "all"
+                ? "No validated findings here. Turn off Validated to see uncertain ones."
+                : openClosed === "open" && !query && severity === "all"
                 ? "Nothing is open. Resolved and dismissed findings are under Closed."
                 : "Try another search or filter."}
             </EmptyState>
@@ -705,6 +724,21 @@ export function FindingDetail({
           <h3>Data flow</h3>
           <FindingMarkdown file={finding.file}>{finding.dataFlow}</FindingMarkdown>
         </section>
+        {finding.poc && (
+          <section className="fd-section">
+            <h3>Proof of concept</h3>
+            {finding.poc.status === "written" && finding.poc.script ? (
+              <>
+                <FindingMarkdown file={finding.file}>{`Written by the model from this code. Read it before you run it.${finding.poc.warnings?.length ? `\n\n**Check first:**\n${finding.poc.warnings.map(warning => `- ${warning}`).join("\n")}` : ""}`}</FindingMarkdown>
+                {finding.poc.prerequisites && <FindingMarkdown file={finding.file}>{`**Before you run it:** ${finding.poc.prerequisites}`}</FindingMarkdown>}
+                <CodeSnippet source={finding.poc.script} language={POC_FILE[finding.poc.language ?? "bash"]} />
+                {finding.poc.expected && <FindingMarkdown file={finding.file}>{`**Expected result:** ${finding.poc.expected}`}</FindingMarkdown>}
+              </>
+            ) : (
+              <FindingMarkdown file={finding.file}>{`None was written: ${finding.poc.reason ?? "the model did not return one."}`}</FindingMarkdown>
+            )}
+          </section>
+        )}
         <section className="fd-section">
           <h3>Recommended fix</h3>
           <FindingMarkdown file={finding.file}>{finding.remediation}</FindingMarkdown>

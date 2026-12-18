@@ -45,6 +45,8 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
     await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 8, limits: { retryDelayMs: 10 }, signal: AbortSignal.timeout(15000), onChange() {} });
     expect(limited).toBe(2);
     expect(report.state).toBe("complete");
+    // With no published price for the model, no cost is recorded.
+    expect(report.usage.costUsd).toBeUndefined();
     expect(report.execution!.events.some(e => e.text.includes("rate-limiting"))).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
@@ -71,11 +73,17 @@ test("the spend limit stops every agent before its next request, pauses the scan
     expect(report.execution!.tasks.some(t => t.state === "queued")).toBe(true);
     // The agents already working stopped instead of running on.
     expect(Date.now() - started).toBeLessThan(3000);
+    // The report keeps what the scan has cost so far, and Resume adds to it.
+    const firstRun = report.usage.costUsd!;
+    expect(firstRun).toBeGreaterThanOrEqual(25);
+    expect(firstRun).toBe(calls * 10);
     const before = calls;
     report.paused = undefined; (report as { state: string }).state = "running";
     await scan({ report, store, client, steps: 8, workers: 6, signal: AbortSignal.timeout(15000), onChange() {} });
     expect(report.state).toBe("complete");
     expect(calls).toBeGreaterThan(before);
+    // The resumed run had no prices, so it added nothing; the earlier estimate is kept.
+    expect(report.usage.costUsd).toBe(firstRun);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
 
@@ -143,3 +151,20 @@ test("one agent reaching the spend limit does not throw away another agent's ans
     expect(started.filter(name => name === other)).toHaveLength(1);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test("resuming a scan whose earlier requests have no recorded cost keeps the cost unknown", async () => {
+  const root = await project(4);
+  try {
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      o.onUsage?.(1_000_000, 0, 0);
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    const report = newReport(root, "test");
+    // As saved before cost was recorded: requests were made, and no cost is known for them.
+    report.usage = { input: 5_000_000, output: 0, requests: 5 };
+    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 4, limits: { prices: { input: 10, cachedInput: 1, output: 30 } }, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(report.usage.requests).toBeGreaterThan(5);
+    expect(report.usage.costUsd).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 20000);

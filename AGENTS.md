@@ -6,7 +6,7 @@ This repository contains the local Bun/TypeScript CLI, its React/Vite dashboard,
 
 ## Layout
 
-- `src/harnesses/code-scanning/`: the source-scanning harness (TypeScript). Keep source scanning here.
+- `src/harnesses/code-scanning/`: the source-scanning harness (TypeScript). Keep source scanning here. It reads code and never runs it: the proof of concept it writes for a confirmed finding is text for the user to run themselves; nothing may claim it was run.
 - `src/harnesses/pentest/`: the pentest harness. `engine/` is the Python engine (its own `pyproject.toml`, tests, and Dockerfiles). The engine runs in its own container (`docker/runner.Dockerfile`), so users need Docker but no Python; the TypeScript files beside it find Docker, pull or build the images (`images.ts`), run the engine (`runner.ts`), and store engagements, runs, and triage (`pentests.ts`).
 - `src/core/`: app services shared by both harnesses (workspace, chats, credentials, file storage).
 - `src/providers/`, `src/server/`, `src/cli/`, `src/shared/`: model providers, the loopback API, the CLI, and contracts shared with `web/`.

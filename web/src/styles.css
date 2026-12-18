@@ -2647,3 +2647,103 @@ button.sidebar-link {
   .row-menu-trigger { opacity: 1; }
   .date-cell-text { visibility: hidden; }
 }
+
+/* Run a scan (page): previously scanned projects as a choice list, then another folder. */
+.settings-cards.new-scan {
+  max-width: 760px;
+  margin: 0;
+}
+.new-scan .settings-card:first-child {
+  border-top: 0;
+}
+.new-scan-projects {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.new-scan-project {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.new-scan-project + .new-scan-project {
+  border-top: 1px solid var(--line);
+}
+.new-scan-project:hover,
+.new-scan-project[data-selected] {
+  background: var(--hover);
+}
+.new-scan-other {
+  cursor: default;
+  align-items: flex-start;
+}
+.new-scan-other .new-scan-radio {
+  margin-top: 2px;
+}
+.new-scan-radio {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.new-scan-radio[data-checked] {
+  border-color: var(--fg);
+}
+.new-scan-radio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg);
+}
+.new-scan-project-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.new-scan-project-name {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.new-scan-project-path {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fg-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.new-scan-project-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.new-scan-other .new-scan-folder {
+  margin-top: 6px;
+}
+.new-scan .error-banner {
+  margin-top: 16px;
+}
+/* The back arrow's glyph, not its 32px hit area, lines up with the page's left edge; the title sits close to it. */
+.new-scan-bar .page-title {
+  align-items: center;
+  gap: 2px;
+}
+.new-scan-bar .page-title .icon-button {
+  margin-left: -9px;
+}

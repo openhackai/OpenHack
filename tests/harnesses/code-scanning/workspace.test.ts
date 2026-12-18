@@ -203,7 +203,8 @@ test("a finished scan with failed review agents is partial and resumes only unfi
   expect(complete.state).toBe("complete");
   expect(complete.error).toBeUndefined();
   expect(complete.findings[0]!.validation).toBe("validated");
-  expect(calls.slice(previousCalls).sort()).toEqual(["Advocacy", "Judgment"]);
+  // The re-judged finding is confirmed, so its proof of concept is written too.
+  expect(calls.slice(previousCalls).sort()).toEqual(["Advocacy", "Judgment", "Proof of concept"]);
 });
 
 test("a scan with no successful source review remains failed", async () => {

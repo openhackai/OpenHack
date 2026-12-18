@@ -29,6 +29,13 @@ export function findingMarkdown(
   if (finding.impact) md += `\n### Impact\n\n${finding.impact}\n`;
   if (finding.evidence) md += `\n### Vulnerable Code\n\n${fenced(finding.evidence, codeLanguage(finding.file))}`;
   if (finding.dataFlow) md += `\n### Data Flow\n\n${finding.dataFlow}\n`;
+  if (finding.poc?.status === "written" && finding.poc.script) {
+    md += `\n### Proof of Concept (not run)\n\nWritten by a model from the scanned code. Read it before running it.\n\n`;
+    if (finding.poc.warnings?.length) md += `Check first:\n${finding.poc.warnings.map(warning => `- ${warning}`).join("\n")}\n\n`;
+    if (finding.poc.prerequisites) md += `${finding.poc.prerequisites}\n\n`;
+    md += fenced(finding.poc.script, finding.poc.language ?? "");
+    if (finding.poc.expected) md += `\nExpected: ${finding.poc.expected}\n`;
+  }
   if (finding.remediation)
     md += `\n### Recommended Fix\n\n${finding.remediation}\n`;
   return md.trim();

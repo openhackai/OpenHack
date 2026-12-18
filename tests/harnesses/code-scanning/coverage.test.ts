@@ -181,8 +181,8 @@ test("a reviewed segment that describes an unfiled defect gets a recovery agent 
     expect(e.events.some(ev=>ev.text.includes("1 described defect(s) were not filed"))).toBe(true);
     expect(report.findings.map(f=>[f.title,f.severity,f.validation])).toEqual([["Any user can read any order","critical","validated"]]);
     expect(report.state).toBe("complete");
-    // Every agent that rates severity gets the same rubric.
-    const graded=Object.entries(prompts).filter(([name])=>name!=="Recon");
+    // Every agent that rates severity gets the same rubric; the proof-of-concept agent rates nothing.
+    const graded=Object.entries(prompts).filter(([name])=>name!=="Recon" && name!=="Proof");
     expect(graded.map(([name])=>name)).toEqual(expect.arrayContaining(["Recover","Advocacy","Validation","Judgment"]));
     expect(graded.length).toBeGreaterThan(4);
     for(const [,list] of graded) expect(list.every(p=>p.includes("Severity rubric. critical:"))).toBe(true);

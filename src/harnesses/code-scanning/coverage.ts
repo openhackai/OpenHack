@@ -47,7 +47,8 @@ export function coverageSummary(report: Report) {
   // Recovery agents own their parent's remaining objectives. Counting both the
   // original stop and its follow-ups reports stale budgets and duplicates gaps.
   const recoveredParents = new Set(e?.tasks.map(t => t.recoveryOf).filter(Boolean));
-  const leaves = e?.tasks.filter(t => !t.recovered && !recoveredParents.has(t.id)) ?? [];
+  // A proof of concept is written after review; it never changes what source was reviewed.
+  const leaves = e?.tasks.filter(t => t.role !== "proof" && !t.recovered && !recoveredParents.has(t.id)) ?? [];
   const hitBudget = (t: (typeof leaves)[number]) => t.stopReason === "tool_limit" || (!e?.planVersion && t.trace.some(event => event.text.endsWith("· completing")));
   const limited = leaves.filter(t => t.state === "limited" || hitBudget(t)).length;
   const assignments = e?.tasks.filter(t => t.role === "research" && t.segments?.length && !t.recoveryOf) ?? [];

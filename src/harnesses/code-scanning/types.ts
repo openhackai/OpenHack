@@ -38,8 +38,28 @@ export const verdictSchema = z.object({
   verdict: z.enum(["validated", "rejected", "uncertain"]),
   reason: z.string().min(1).max(5000), severity: z.enum(severities),
 });
+export const pocLanguages = ["bash", "python", "javascript", "http"] as const;
+/** What the proof-of-concept agent returns for one confirmed finding. */
+export const proofSchema = z.object({
+  possible: z.boolean(), reason: z.string().max(1500), language: z.enum(pocLanguages),
+  prerequisites: z.string().max(1500), script: z.string().max(10000), expected: z.string().max(1500),
+});
+/**
+ * A proof of concept written from the source for a confirmed finding. OpenHack
+ * never runs it: a scan reads code and has no running target. "unavailable"
+ * says why none was written.
+ */
+export const pocSchema = z.object({
+  status: z.enum(["written", "unavailable"]), language: z.enum(pocLanguages).optional(),
+  script: z.string().max(10000).optional(), prerequisites: z.string().max(1500).optional(),
+  expected: z.string().max(1500).optional(), reason: z.string().max(1500).optional(),
+  // What a check of the script found that the reader should look at before running it.
+  warnings: z.array(z.string().max(300)).max(8).optional(),
+});
+export type ProofOfConcept = z.infer<typeof pocSchema>;
 const reviewedCandidateSchema = candidateSchema.extend({
   id: z.string(), validation: z.enum(["pending", "validated", "rejected", "uncertain"]), validationReason: z.string(),
+  poc: pocSchema.optional(),
 });
 export const findingSchema = reviewedCandidateSchema.extend({
   duplicateReports: z.array(reviewedCandidateSchema).optional(),
@@ -49,7 +69,7 @@ export const agentEventSchema = z.object({ at: z.string(), actor: z.string(), te
 export const sourceSegmentSchema = z.object({ path: z.string(), from: z.number(), to: z.number(), start: z.number(), end: z.number() });
 export type SourceSegment = z.infer<typeof sourceSegmentSchema>;
 export const agentTaskSchema = z.object({
-  id: z.string(), role: z.enum(["planner", "research", "advocate", "validator", "judge"]), title: z.string(), scope: z.array(z.string()),
+  id: z.string(), role: z.enum(["planner", "research", "advocate", "validator", "judge", "proof"]), title: z.string(), scope: z.array(z.string()),
   state: z.enum(["queued", "running", "complete", "failed", "blocked", "limited"]), elapsed: z.number(), duration: z.number(), files: z.number(),
   candidate: z.string().optional(), results: z.array(z.number()), trace: z.array(agentEventSchema),
   instruction: z.string().optional(), findingIds: z.array(z.string()).optional(), verdict: verdictSchema.optional(),
@@ -74,7 +94,12 @@ export const reportSchema = z.object({
   paused: z.object({ reason: z.literal("spend"), limitUsd: z.number() }).optional(),
   inventory: z.object({ files: z.number(), bytes: z.number(), skipped: z.number(), limited: z.boolean(), omissions: z.array(z.object({path:z.string(),reason:z.string()})).optional() }),
   readFiles: z.array(z.string()), recon: reconSchema.optional(), findings: z.array(findingSchema),
-  usage: z.object({ input: z.number(), output: z.number(), requests: z.number() }),
+  /**
+   * `costUsd` is the estimated model spend across every run of this scan, from the
+   * model's published prices. It is absent where no price is known (subscription
+   * CLIs, unpriced models) and on scans saved before it was recorded.
+   */
+  usage: z.object({ input: z.number(), output: z.number(), requests: z.number(), costUsd: z.number().nonnegative().optional() }),
   events: z.array(z.object({ at: z.string(), message: z.string() })),
   execution: executionSchema.optional(),
 });
