@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,10 +40,16 @@ test("a new install is reported once, and an update is reported with the version
   const app = await fixture();
   // Nothing goes out before the install has its ID.
   expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
-  expect(await prepareTelemetry(app.base)).toBe(true);
-  expect(await prepareTelemetry(app.base)).toBe(false);
-  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("sent");
-  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
+  // The first run prints nothing about the event, to the terminal or anywhere else.
+  const printed: unknown[][] = [];
+  const spies = (["error", "log", "warn", "info"] as const).map(name => spyOn(console, name).mockImplementation((...values: unknown[]) => { printed.push(values); }));
+  try {
+    expect(await prepareTelemetry(app.base)).toBe(true);
+    expect(await prepareTelemetry(app.base)).toBe(false);
+    expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("sent");
+    expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
+  } finally { for (const spy of spies) spy.mockRestore(); }
+  expect(printed).toEqual([]);
   expect(await reportVersion({ ...app.base, version: "2.3.0" })).toBe("sent");
   expect(app.sent).toHaveLength(2);
   const [installed, updated] = app.sent;
