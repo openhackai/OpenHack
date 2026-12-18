@@ -57,18 +57,28 @@ export function Evidence({ heading, source }: { heading: string; source: unknown
             <SourceCode language="http">{text}</SourceCode>
           </pre>
         </div>
-      : <FindingMarkdown>{inlineJson(text.trim().replace(/`/g, "'"))}</FindingMarkdown>}
+      : <FindingMarkdown>{inlineJson(text.trim())}</FindingMarkdown>}
   </section>;
 }
 
-/** Wrap each outermost {...} in a sentence (nested braces included) as inline code. */
-function inlineJson(text: string): string {
+/**
+ * Wrap each outermost {...} in a sentence (nested braces included) as inline code. Every character
+ * of the evidence is shown as the target received it: backticks outside the code are escaped, and
+ * each code span is fenced with more backticks than it contains.
+ */
+export function inlineJson(text: string): string {
   let out = "", depth = 0, start = 0;
+  const prose = (part: string) => part.replace(/`/g, "\\`");
+  const code = (part: string) => {
+    const fence = "`".repeat(Math.max(0, ...(part.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+    const pad = part.startsWith("`") || part.endsWith("`") ? " " : "";
+    return fence + pad + part + pad + fence;
+  };
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === "{") { if (depth++ === 0) { out += text.slice(start, i); start = i; } }
-    else if (text[i] === "}" && depth > 0 && --depth === 0) { out += "`" + text.slice(start, i + 1) + "`"; start = i + 1; }
+    if (text[i] === "{") { if (depth++ === 0) { out += prose(text.slice(start, i)); start = i; } }
+    else if (text[i] === "}" && depth > 0 && --depth === 0) { out += code(text.slice(start, i + 1)); start = i + 1; }
   }
-  return out + text.slice(start);
+  return out + prose(text.slice(start));
 }
 
 /** A raw HTTP message: a request line, a status line, or header lines. */

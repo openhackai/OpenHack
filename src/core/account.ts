@@ -64,6 +64,8 @@ export class OpenHackAccount {
   private readonly pollMs: number;
   private pending?: Pending;
   private lastError?: string;
+  /** Saving a sign-in and forgetting it run one at a time, so Cancel or Sign out always wins over a save in flight. */
+  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: AccountOptions = {}) {
     this.directory = dataHome(options.home);
@@ -164,11 +166,14 @@ export class OpenHackAccount {
         ...(text(user.email, 320) ? { email: text(user.email, 320) } : {}), ...(name ? { name } : {}),
         ...(organizationName && organizationId ? { organization: { id: organizationId, name: organizationName, slug: text(org!.slug, 255) ?? null } } : {}),
       };
-      try {
-        await privateDirectory(this.directory);
-        await atomicJson(this.file, saved, { durable: true });
-        this.pending = undefined;
-      } catch { this.fail(pending, "The sign-in could not be saved. Check the OpenHack data directory and try again."); }
+      await this.serial(async () => {
+        if (this.pending !== pending) return; // cancelled while the answer was on its way
+        try {
+          await privateDirectory(this.directory);
+          await atomicJson(this.file, saved, { durable: true });
+          if (this.pending === pending) this.pending = undefined;
+        } catch { this.fail(pending, "The sign-in could not be saved. Check the OpenHack data directory and try again."); }
+      });
       return;
     }
     if (status === 200 && data.status === "pending" || status === 429 || status >= 500) return this.schedule(pending);
@@ -191,8 +196,15 @@ export class OpenHackAccount {
   async signOut(): Promise<AccountView> {
     this.cancelPending();
     this.lastError = undefined;
-    await unlink(this.file).catch(error => { if (!isMissing(error)) throw error; });
+    // Queued behind any save in flight, so a sign-in approved just as Cancel was clicked is removed too.
+    await this.serial(() => unlink(this.file).catch(error => { if (!isMissing(error)) throw error; }));
     return this.view();
+  }
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.writes.then(work, work);
+    this.writes = next.catch(() => undefined);
+    return next;
   }
 
   /**

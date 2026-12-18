@@ -105,8 +105,10 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
-  // A hard stop: at the spend limit every running agent is stopped and its task goes back in the queue.
+  // At the spend limit no agent makes another request: each stops (its task back in the queue) before
+  // its next one. An answer already paid for is kept, so a task it completes is not run again.
   const stopAgents = new AbortController();
+  const beforeSpend = () => { if (spendStop) stopAgents.abort(); };
   const rateRetries = new Map<string, number>();
   const charge = (input: number, output: number, cached: number) => {
     const prices = limits.prices;
@@ -114,8 +116,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     spent += (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     if (!spendStop && spent >= limits.spendUsd) {
       spendStop = true;
-      stopAgents.abort();
-      event("coordinator", `Paused at this scan's $${limits.spendUsd} spend limit. Every agent stopped; Resume continues where it left off.`, "warning");
+      event("coordinator", `Paused at this scan's $${limits.spendUsd} spend limit. Agents stop before their next request; Resume continues where they left off.`, "warning");
     }
   };
   if (!Number.isInteger(execution.workers) || execution.workers < 1 || execution.workers > MAX_WORKERS) throw new Error(`Workers must be between 1 and ${MAX_WORKERS}.`);
@@ -289,7 +290,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       const allowTools = true;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
-        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
+        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { beforeSpend(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
         onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
@@ -465,7 +466,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     } else {
       report.phase = "Comparing findings";
       const groups = await compareFindings(report.findings, client, {
-        signal, beforeRequest: () => control.wait(signal),
+        signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
         onEvent: message => event("coordinator", message),
         onUsage: (input, output, cached = 0) => {
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);

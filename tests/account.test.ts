@@ -95,6 +95,33 @@ test("signing in waits for approval, saves the token owner-only and never shows 
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test("signing out while an approved sign-in is being saved leaves this machine signed out", async () => {
+  // Cancel can land at any point between the approval arriving and the token reaching disk.
+  for (const delay of [0, 1, 2, 5]) {
+    const home = await mkdtemp(join(tmpdir(), "openhack-account-"));
+    try {
+      const app = fakeApp();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).endsWith("/poll")) await gate;
+        return app.fetcher(input, init);
+      }) as typeof fetch;
+      const account = new OpenHackAccount({ home, baseUrl: APP, fetch: fetcher, pollSeconds: 0.01 });
+      app.state.approved = true;
+      await account.startSignIn();
+      await Bun.sleep(30); // the first poll is waiting on the gate
+      release();
+      if (delay) await Bun.sleep(delay); else await Promise.resolve();
+      await account.signOut();
+      await Bun.sleep(30);
+      expect((await account.view()).signedIn).toBe(false);
+      expect(await readdir(home)).not.toContain("account.json");
+      account.shutdown();
+    } finally { await rm(home, { recursive: true, force: true }); }
+  }
+});
+
 test("an expired or refused code ends the sign-in with a reason", async () => {
   const home = await mkdtemp(join(tmpdir(), "openhack-account-"));
   try {

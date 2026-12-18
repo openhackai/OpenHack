@@ -49,7 +49,7 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
 
-test("the spend limit stops every agent at once, pauses the scan, and Resume continues it", async () => {
+test("the spend limit stops every agent before its next request, pauses the scan, and Resume continues it", async () => {
   const root = await project(400);
   try {
     let calls = 0;
@@ -69,12 +69,39 @@ test("the spend limit stops every agent at once, pauses the scan, and Resume con
     expect(report.phase).toBe("Paused · spend limit reached");
     expect(report.execution!.tasks.some(t => t.state === "running")).toBe(false);
     expect(report.execution!.tasks.some(t => t.state === "queued")).toBe(true);
-    // Hard stop: the agents already working were stopped, not left to finish.
+    // The agents already working stopped instead of running on.
     expect(Date.now() - started).toBeLessThan(3000);
     const before = calls;
     report.paused = undefined; (report as { state: string }).state = "running";
     await scan({ report, store, client, steps: 8, workers: 6, signal: AbortSignal.timeout(15000), onChange() {} });
     expect(report.state).toBe("complete");
     expect(calls).toBeGreaterThan(before);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
+
+test("an answer that crossed the spend limit is kept, so its task is not paid for again on Resume", async () => {
+  const root = await project(40);
+  try {
+    const runs: string[] = [];
+    // Like the real clients: ask beforeRequest, pay (onUsage), then check the signal before returning.
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      await o.beforeRequest?.();
+      o.signal?.throwIfAborted();
+      runs.push(o.name);
+      o.onUsage?.(runs.length === 1 ? 3_000_000 : 1000, 0, 0); // the first answer alone costs $30, past the $25 limit
+      o.signal?.throwIfAborted();
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    const report = newReport(root, "test");
+    const store = new Store(root, join(root, ".openhack"));
+    await scan({ report, store, client, steps: 8, workers: 1, limits: { spendUsd: 25, prices: { input: 10, cachedInput: 1, output: 30 } }, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.paused).toEqual({ reason: "spend", limitUsd: 25 });
+    const first = runs[0]!;
+    expect(report.execution!.tasks.filter(t => t.state === "complete").length).toBeGreaterThan(0);
+    report.paused = undefined; (report as { state: string }).state = "running";
+    await scan({ report, store, client, steps: 8, workers: 1, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("complete");
+    // The task whose answer was already paid for ran once, not again after Resume.
+    expect(runs.filter(name => name === first)).toHaveLength(1);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
