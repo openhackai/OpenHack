@@ -42,11 +42,12 @@ export function pocWarnings(script: string): string[] {
   const hosts = new Set<string>();
   for (const match of script.matchAll(/\bhttps?:\/\/([^\s\/"'`$<>{}\\)]+)/gi)) {
     const host = match[1]!.replace(/^[^@]*@/, "").replace(/:\d+$/, "").toLowerCase();
-    if (host && !LOCAL_HOST.test(host)) hosts.add(host.replace(/[^a-z0-9.\-\[\]:]/g, "").slice(0, 80));
+    if (host && !LOCAL_HOST.test(host)) hosts.add(host.replace(/[^a-z0-9.\-\[\]:]/g, "").slice(0, 48));
   }
   if (hosts.size) warnings.push(`It contacts ${[...hosts].slice(0, 4).join(", ")}${hosts.size > 4 ? " and others" : ""}, named in the script itself rather than taken from BASE_URL.`);
   if (RISKY_COMMAND.test(script)) warnings.push("It runs downloaded code, or commands that change or delete things on this machine.");
-  return warnings;
+  // Each is stored with the finding, within the length the report allows.
+  return warnings.map(warning => warning.slice(0, 300));
 }
 
 export const proofPrompt = (candidate: Candidate) => `Write a proof of concept for this confirmed finding: ${JSON.stringify(candidate)}.

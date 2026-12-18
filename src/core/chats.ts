@@ -50,7 +50,14 @@ export class LocalChats {
   private async read(id: string): Promise<Chat> {
     try {
       await regularDirectory(this.dir);
-      return this.visible(chatSchema.parse(JSON.parse(await readRegular(this.file(id), 16 * 1024 * 1024))));
+      // An answer that finishes while its file is being read leaves a copy that still says pending, with
+      // nothing running: that would show as stopped. Read again, to get what the answer saved.
+      for (let attempt = 0; ; attempt++) {
+        const answering = this.running.get(id);
+        const chat = chatSchema.parse(JSON.parse(await readRegular(this.file(id), 16 * 1024 * 1024)));
+        if (attempt < 3 && answering && this.running.get(id) !== answering) continue;
+        return this.visible(chat);
+      }
     } catch (error) {
       if (isMissing(error)) throw new Error(`Chat ${id} not found.`);
       throw error;

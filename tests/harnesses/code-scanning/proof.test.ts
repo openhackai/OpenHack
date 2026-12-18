@@ -127,6 +127,10 @@ test("a proof of concept that names its own host or runs downloaded code is flag
   expect(warnings[0]).toContain("attacker.evil.io");
   expect(warnings[1]).toContain("downloaded code");
   expect(pocWarnings("rm -rf ~/project")).toHaveLength(1);
+  // However long the hosts, a warning fits what the report stores, so the scan still saves.
+  const long = Array.from({ length: 9 }, (_, i) => `curl https://${"a".repeat(200)}${i}.io/x`).join("\n");
+  expect(pocWarnings(long).every(warning => warning.length <= 300)).toBe(true);
+  expect((await run("validated", () => ({ ...written, script: long }))).report.state).toBe("complete");
   // The check's result is kept with the proof and travels with the finding.
   const { report } = await run("validated", () => ({ ...written, script: hostile }));
   expect(report.findings[0]!.poc).toMatchObject({ status: "written", warnings });
