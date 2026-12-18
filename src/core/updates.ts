@@ -120,8 +120,7 @@ export class Updater {
           signal: AbortSignal.timeout(8000),
         });
         if (!response.ok) { await response.body?.cancel(); throw new Error(`status ${response.status}`); }
-        const text = await response.text();
-        if (text.length > 2 * 1024 * 1024) throw new Error("oversized");
+        const text = await small(response, 2 * 1024 * 1024);
         const tag = z.object({ tag_name: z.string() }).parse(JSON.parse(text)).tag_name.replace(/^v/, "");
         if (!stable.test(tag)) throw new Error("not a stable release");
         this.latest = tag;
@@ -196,14 +195,14 @@ export class Updater {
       const actual = await this.download(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz`, archive);
       const listed = await this.fetcher(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz.sha256`, { signal: AbortSignal.timeout(30_000) });
       if (!listed.ok) { await listed.body?.cancel(); throw new Error("Could not download the release checksum."); }
-      const expected = /^([0-9a-f]{64})\s+(\S+)\s*$/.exec((await listed.text()).slice(0, 4096));
+      const expected = /^([0-9a-f]{64})\s+(\S+)\s*$/.exec(await small(listed, 4096));
       if (!expected || expected[2] !== `${name}.tar.gz`) throw new Error("The release checksum file is not valid.");
       if (expected[1] !== actual) throw new Error("The download did not match its published checksum.");
       // The checksum sits beside the download, so it only catches a damaged file. The signature is what
       // says OpenHack published it.
       const signed = await this.fetcher(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz.sig`, { signal: AbortSignal.timeout(30_000) });
       if (!signed.ok) { await signed.body?.cancel(); throw new Error(`This release has no OpenHack signature, so it was not installed. To update, run: ${INSTALL_COMMAND}`); }
-      if (!signedByOpenHack(`${name}.tar.gz`, actual, (await signed.text()).slice(0, 512), this.keys)) throw new Error("The download is not signed by OpenHack, so it was not installed.");
+      if (!signedByOpenHack(`${name}.tar.gz`, actual, await small(signed, 512), this.keys)) throw new Error("The download is not signed by OpenHack, so it was not installed.");
       this.state = "installing"; this.progress = undefined;
       // Only named members are read out of the archive; nothing is extracted by its own path.
       const staged = join(work, "openhack");
@@ -250,6 +249,28 @@ export class Updater {
     } finally { await file.close(); }
     return hash.digest("hex");
   }
+}
+
+/**
+ * Reads a short text file from a release and stops as soon as it is longer than it should be, so an
+ * oversized checksum or signature is never held in memory.
+ */
+async function small(response: Response, maxBytes: number): Promise<string> {
+  if (Number(response.headers.get("content-length")) > maxBytes) { await response.body?.cancel(); throw new Error("A release file is larger than expected."); }
+  if (!response.body) return "";
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) throw new Error("A release file is larger than expected.");
+      chunks.push(value);
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** Writes one archive member to a new file, using the system tar. */

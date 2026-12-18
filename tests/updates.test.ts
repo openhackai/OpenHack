@@ -18,7 +18,7 @@ const testKey = generateKeyPairSync("ed25519");
 const keys = [testKey.publicKey.export({ type: "spki", format: "der" }).toString("base64")];
 
 /** A release archive whose "executable" is a script that prints its version, and a fake GitHub that serves it. */
-async function release(version: string, options: { prints?: string; checksum?: string; signature?: "none" | "stranger" } = {}) {
+async function release(version: string, options: { prints?: string; checksum?: string; signature?: "none" | "stranger" | "endless" } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "openhack-update-")));
   roots.push(root);
   const name = `openhack-${version}-test-x64`;
@@ -30,12 +30,17 @@ async function release(version: string, options: { prints?: string; checksum?: s
   const archive = await readFile(join(root, "archive.tar.gz"));
   const sha = options.checksum ?? createHash("sha256").update(archive).digest("hex");
   const requests: string[] = [];
+  let served = 0;
   const fake = (async (input: RequestInfo | URL) => {
     const url = String(input);
     requests.push(url);
     if (url === "https://api.github.com/repos/openhackai/OpenHack/releases/latest") return Response.json({ tag_name: `v${version}` });
     if (url.endsWith(`/v${version}/${name}.tar.gz`)) return new Response(archive, { headers: { "content-length": String(archive.byteLength) } });
     if (url.endsWith(`/v${version}/${name}.tar.gz.sha256`)) return new Response(`${sha}  ${name}.tar.gz\n`);
+    if (url.endsWith(`/v${version}/${name}.tar.gz.sig`) && options.signature === "endless") {
+      // A file that never ends, with no length announced: it must be dropped after a few bytes.
+      return new Response(new ReadableStream<Uint8Array>({ pull(controller) { served += 65536; controller.enqueue(new Uint8Array(65536).fill(65)); } }));
+    }
     if (url.endsWith(`/v${version}/${name}.tar.gz.sig`) && options.signature !== "none") {
       const signer = options.signature === "stranger" ? generateKeyPairSync("ed25519").privateKey : testKey.privateKey;
       return new Response(`${sign(null, signedMessage(`${name}.tar.gz`, sha), signer).toString("base64")}\n`);
@@ -48,7 +53,7 @@ async function release(version: string, options: { prints?: string; checksum?: s
   await writeFile(execPath, "#!/bin/sh\necho old\n");
   await chmod(execPath, 0o755);
   const home = join(root, "home");
-  return { root, home, bin, execPath, fake, requests };
+  return { root, home, bin, execPath, fake, requests, served: () => served };
 }
 
 test("versions compare as numbers, and only stable releases count", () => {
@@ -102,6 +107,14 @@ test("a release OpenHack did not sign is not installed, even when its checksum m
   expect(signedByOpenHack("openhack-9.9.9-test-x64.tar.gz", digest, signature)).toBe(false);
   expect(signedByOpenHack("openhack-9.9.9-test-x64.tar.gz", digest, "not a signature", keys)).toBe(false);
   expect(RELEASE_KEYS.length).toBeGreaterThan(0);
+});
+
+test("an oversized signature file is dropped instead of being read into memory", async () => {
+  const app = await release("9.9.9", { signature: "endless" });
+  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  await expect(updater.install()).rejects.toThrow("A release file is larger than expected.");
+  expect(app.served()).toBeLessThan(1024 * 1024);
+  expect(await readFile(app.execPath, "utf8")).toContain("echo old");
 });
 
 test("a download that reports another version is not installed", async () => {
