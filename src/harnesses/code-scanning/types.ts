@@ -53,6 +53,8 @@ export const pocSchema = z.object({
   status: z.enum(["written", "unavailable"]), language: z.enum(pocLanguages).optional(),
   script: z.string().max(10000).optional(), prerequisites: z.string().max(1500).optional(),
   expected: z.string().max(1500).optional(), reason: z.string().max(1500).optional(),
+  // What a check of the script found that the reader should look at before running it.
+  warnings: z.array(z.string().max(300)).max(8).optional(),
 });
 export type ProofOfConcept = z.infer<typeof pocSchema>;
 const reviewedCandidateSchema = candidateSchema.extend({

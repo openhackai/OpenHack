@@ -729,6 +729,7 @@ export function FindingDetail({
             <h3>Proof of concept</h3>
             {finding.poc.status === "written" && finding.poc.script ? (
               <>
+                <FindingMarkdown file={finding.file}>{`Written by the model from this code. Read it before you run it.${finding.poc.warnings?.length ? `\n\n**Check first:**\n${finding.poc.warnings.map(warning => `- ${warning}`).join("\n")}` : ""}`}</FindingMarkdown>
                 {finding.poc.prerequisites && <FindingMarkdown file={finding.file}>{`**Before you run it:** ${finding.poc.prerequisites}`}</FindingMarkdown>}
                 <CodeSnippet source={finding.poc.script} language={POC_FILE[finding.poc.language ?? "bash"]} />
                 {finding.poc.expected && <FindingMarkdown file={finding.file}>{`**Expected result:** ${finding.poc.expected}`}</FindingMarkdown>}
