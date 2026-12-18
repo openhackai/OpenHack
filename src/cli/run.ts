@@ -14,7 +14,7 @@ import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
 import { version } from "../../package.json";
 import { Updater } from "../core/updates";
-import { prepareTelemetry, reportVersion } from "../core/telemetry";
+import { retireInstallId } from "../core/telemetry";
 
 export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace) {
   const {values, positionals} = parseCli(args);
@@ -32,10 +32,8 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   const requireArg = (index: number, description: string) => {
     const value = positionals[index]; if (value === undefined) throw new Error(`Missing ${description}. Use openhack --help.`); return value;
   };
-  // Makes the random ID the install and update event carries, the first time.
-  const prepare = async () => { await prepareTelemetry({home: workspace.home, setting: (await workspace.getConfiguration()).telemetry}); };
+  await retireInstallId(workspace.home);
   if (command === undefined) {
-    await prepare();
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
@@ -46,7 +44,6 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const action = positionals[1];
-    if (action !== "status" && action !== "stop") await prepare();
     if (action === "start") {
       const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
       return console.log(`OpenHack dashboard: ${dashboard.url}`);
@@ -83,8 +80,6 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     return;
   }
   if (command === "scan" || command === "resume") {
-    await prepare();
-    const reported = workspace.getConfiguration().then(settings => reportVersion({home: workspace.home, setting: settings.telemetry})).catch(() => {});
     const threshold = values["fail-on"] ? z.enum(severities).parse(values["fail-on"]) : undefined;
     const options = scanOptions(values);
     const progress = values.json ? undefined : startScanProgress(id => workspace.getScan(id));
@@ -105,7 +100,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
         const findings = await workspace.listFindings(result.root);
         if (findings.some(f => f.scanId === result.id && f.status === "open" && f.validation === "validated" && rank(f.severity) <= rank(threshold))) process.exitCode = 2;
       }
-    } finally { progress?.stop(); process.removeListener("SIGINT",cancel); process.removeListener("SIGTERM",cancel); await reported; await workspace.shutdown(); }
+    } finally { progress?.stop(); process.removeListener("SIGINT",cancel); process.removeListener("SIGTERM",cancel); await workspace.shutdown(); }
     return;
   }
   if (command === "scans" || command === "history") { const scans = await workspace.listScans(values.all ? undefined : positionals[1] ?? process.cwd()); return values.json ? json(scans) : printScans(scans); }

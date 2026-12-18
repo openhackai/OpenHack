@@ -13,7 +13,7 @@ const sourceBinary = binaryArg ? resolve(binaryArg.slice("--binary=".length)) : 
 const inheritedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
 const env = {
   ...inheritedEnv, PATH: join(root, "empty-path"), OPENHACK_HOME: join(root, "home"),
-  OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "",
+  OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", OPENHACK_NO_UPDATE_CHECK: "1", DO_NOT_TRACK: "1",
 };
 let port: number | undefined;
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
@@ -36,11 +36,18 @@ try {
   assert((await cli("version")).trim() === version, "Wrong standalone version.");
   assert((await cli("help", "scan")).includes("--claude-code"), "Missing command help.");
   assert((await cli("scans", "--json")).trim() === "[]", "Unexpected scan data.");
+  const statePath = join(env.OPENHACK_HOME, "telemetry.json");
+  assert(JSON.parse(await cli("config")).telemetry === false, "Install reporting must default to off.");
+  assert(JSON.parse(await cli("config", "set", "telemetry", "on")).telemetry === true, "Opt-in was not saved.");
+  assert(!(await Bun.file(statePath).exists()), "DO_NOT_TRACK must suppress the opt-in request.");
+  await cli("config", "set", "telemetry", "off");
+  await Bun.write(statePath, JSON.stringify({ id: crypto.randomUUID(), noticeAt: new Date().toISOString(), first: "installed" }));
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   port = probe.port!; await probe.stop(true);
   await cli("--no-open", "--port", String(port));
   const status = JSON.parse(await cli("dashboard", "status", "--port", String(port), "--json"));
   assert(status.state === "running", "Standalone dashboard did not start.");
+  assert(JSON.stringify(await Bun.file(statePath).json()) === '{"attempted":true}', "Startup did not retire the old install ID.");
   const url = `http://127.0.0.1:${port}`;
   const webDir = join(repo, "dist/web");
   for (const file of new Bun.Glob("**/*").scanSync({ cwd: webDir, onlyFiles: true })) {
