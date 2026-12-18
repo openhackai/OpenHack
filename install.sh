@@ -1,14 +1,13 @@
 #!/bin/sh
 # Install the standalone OpenHack release. No runtime, sudo, or shell-profile edits.
-# On macOS, pentests need Docker Desktop: if it is missing, this offers to install
-# it (OpenHack downloads it from docker.com, checks Docker signed it, and macOS
-# asks for your password). Set OPENHACK_SKIP_DOCKER=1 to skip that step.
+# Pentests need Docker: if it is missing, this prints where to get it. It never
+# downloads or installs Docker.
 set -eu
 
 fail() { printf 'OpenHack: %s\n' "$*" >&2; exit 1; }
 usage() {
-  printf '%s\n' 'Usage: install.sh [--version 2.0.0] [--install-dir /absolute/path]' \
-    'Defaults: version 2.0.0, installation in $HOME/.local/bin.'
+  printf '%s\n' 'Usage: install.sh [--version 2.1.0] [--install-dir /absolute/path]' \
+    'Defaults: version 2.1.0, installation in $HOME/.local/bin.'
 }
 cleanup() {
   [ -z "${work:-}" ] || rm -rf "$work"
@@ -19,30 +18,17 @@ docker_present() {
   command -v docker >/dev/null 2>&1 || command -v colima >/dev/null 2>&1 \
     || [ -d /Applications/Docker.app ] || [ -d /Applications/OrbStack.app ]
 }
-offer_docker() {
-  [ "$platform" = darwin ] || return 0
-  [ "${OPENHACK_SKIP_DOCKER:-}" != 1 ] || return 0
+docker_note() {
   docker_present && return 0
-  printf '\nPentests run in a Docker sandbox, and Docker Desktop is not installed.\n'
-  answer=n
-  # The script may be piped into sh, so ask on the terminal itself, when there is one.
-  if { : < /dev/tty; } 2>/dev/null; then
-    printf 'Install Docker Desktop now? It is about 600 MB and macOS will ask for your password. [Y/n] ' 2>/dev/null > /dev/tty || true
-    read -r answer < /dev/tty 2>/dev/null || answer=n
-  fi
-  case "$answer" in
-    ''|y|Y|yes|Yes|YES)
-      "$install_dir/openhack" docker install \
-        || printf '%s\n' 'Docker Desktop was not installed. Install it later from the Pentests page, or run: openhack docker install' ;;
-    *) printf '%s\n' 'Skipped. Install Docker later from the Pentests page, or run: openhack docker install' ;;
-  esac
+  printf '\nPentests run in a Docker sandbox, and Docker is not installed.\n'
+  printf '%s\n' 'Get Docker when you want to run one: https://docs.docker.com/get-started/get-docker/'
 }
 download() {
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
     --connect-timeout 15 --max-time 300 --retry 3 -fsSL "$1" -o "$2"
 }
 main() {
-  version=2.0.0
+  version=2.1.0
   install_dir=${HOME:?HOME must be set}/.local/bin
   work=
   pending=
@@ -56,7 +42,7 @@ main() {
   done
   # Release names become URL and archive path components; accept stable v2+ only.
   printf '%s\n' "$version" | awk -F. 'NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $1 < 2 {exit 1} END {if (NR != 1) exit 1}' \
-    || fail 'Use a stable version such as 2.0.0 (v2 or newer).'
+    || fail 'Use a stable version such as 2.1.0 (v2 or newer).'
   case "$install_dir" in /*) ;; *) fail '--install-dir must be an absolute path' ;; esac
   case "$(uname -s)" in
     Darwin) platform=darwin ;;
@@ -129,6 +115,6 @@ main() {
   esac
   printf '%s\n' 'License notices are in openhack-licenses beside the executable.'
   printf '%s\n' 'If upgrading, stop and restart the existing dashboard to use the new version.'
-  offer_docker
+  docker_note
 }
 main "$@"
