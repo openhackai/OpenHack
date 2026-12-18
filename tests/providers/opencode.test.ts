@@ -25,11 +25,17 @@ function opencodeOutput(value: unknown) {
   ].join("\n");
 }
 const signedIn = JSON.stringify([{id: "opencode", name: "OpenCode", connections: []}]);
-function runner(outputs: string[], requests: CliRequest[] = [], auth = signedIn): CliRunner {
+const denyAll = {action: "*", resource: "*", effect: "deny"};
+// What `opencode debug config|agents --standalone` print under the isolated env (v2.4.5).
+const isolatedConfig = (request: CliRequest) => JSON.stringify([{type: "directory", path: request.env.OPENCODE_CONFIG_DIR}, {type: "document", info: {permissions: [denyAll]}}]);
+const isolatedAgents = JSON.stringify([{id: "build", permissions: [{action: "*", resource: "*", effect: "allow"}, {action: "read", resource: "*.env", effect: "ask"}, denyAll, {action: "browser", resource: "*", effect: "deny"}]}, {id: "title", permissions: [denyAll]}]);
+interface Fakes { auth?: string; config?: (request: CliRequest) => string; agents?: string; deleted?: number }
+function runner(outputs: string[], requests: CliRequest[] = [], {auth = signedIn, config = isolatedConfig, agents = isolatedAgents, deleted = 0}: Fakes = {}): CliRunner {
   return async request => {
     requests.push(request);
     if (request.args[0] === "auth") return {exitCode: 0, stdout: auth, stderr: ""};
-    if (request.args[0] === "session") return {exitCode: 0, stdout: "", stderr: ""};
+    if (request.args[0] === "session") return {exitCode: deleted, stdout: "", stderr: "provider detail"};
+    if (request.args[0] === "debug") return {exitCode: 0, stdout: request.args[1] === "config" ? config(request) : agents, stderr: ""};
     const stdout = outputs.shift(); if (stdout === undefined) throw new Error("Unexpected request");
     for (const line of stdout.split("\n")) request.onStdoutLine?.(line);
     return {stdout, stderr: "", exitCode: 0};
@@ -51,7 +57,7 @@ test("opencode login probe: ready with a stored integration, not ready without o
   expect(requests[0]!.command).toBe("opencode");
   expect(requests[0]!.args).toEqual(["auth", "list", "--standalone", "--format", "json"]);
   expectIsolated(requests[0]!);
-  const none = await probeSubscriptionLogin("opencode", {runner: runner([], [], "[]")});
+  const none = await probeSubscriptionLogin("opencode", {runner: runner([], [], {auth: "[]"})});
   expect(none.ready).toBe(false);
   expect(none.message).toContain("opencode auth login");
   const missing = await probeSubscriptionLogin("opencode", {runner: async () => { throw new Error("spawn ENOENT"); }});
@@ -151,4 +157,39 @@ test("an unclosed code fence is invalid output, not a hang", async () => {
   const started = Date.now();
   await expect(new OpenCodeClient("default", undefined, {runner: runner([unclosed])}).run(options())).rejects.toThrow("invalid scanner output");
   expect(Date.now() - started).toBeLessThan(2_000);
+});
+
+test("isolation is confirmed by opencode itself, once per client, before the first request", async () => {
+  const requests: CliRequest[] = [];
+  const client = new OpenCodeClient("default", undefined, {runner: runner([opencodeOutput({response: {kind: "result", result: {summary: "A"}}}), opencodeOutput({response: {kind: "result", result: {summary: "B"}}})], requests)});
+  await client.run(options()); await client.run(options());
+  const debug = requests.filter(request => request.args[0] === "debug");
+  expect(debug.map(request => request.args)).toEqual([["debug", "config", "--standalone"], ["debug", "agents", "--standalone"]]);
+  for (const request of debug) expectIsolated(request);
+  expect(requests.findIndex(request => request.args[0] === "debug")).toBeLessThan(requests.findIndex(request => request.args[0] === "run"));
+});
+
+test("a run never starts when opencode loads another config source or an agent can still allow a tool", async () => {
+  const leaks: Fakes[] = [
+    {config: request => JSON.stringify([{type: "file", path: "/home/user/.config/opencode/opencode.json"}, ...JSON.parse(isolatedConfig(request))])},
+    {config: () => JSON.stringify([{type: "directory", path: "/home/user/.config/opencode"}, {type: "document", info: {permissions: [denyAll]}}])},
+    {config: () => "not json"},
+    {agents: JSON.stringify([{id: "build", permissions: [denyAll, {action: "shell", resource: "*", effect: "allow"}]}])},
+    {agents: JSON.stringify([{id: "build", permissions: [{action: "*", resource: "*", effect: "allow"}]}])},
+    {agents: "[]"},
+  ];
+  for (const leak of leaks) {
+    const requests: CliRequest[] = [];
+    await expect(new OpenCodeClient("default", undefined, {runner: runner([opencodeOutput({response: {kind: "result", result: {summary: "x"}}})], requests, leak)}).run(options())).rejects.toThrow("did not confirm");
+    expect(requests.some(request => request.args[0] === "run")).toBe(false);
+  }
+});
+
+test("a session that could not be deleted is reported with its retry command and no provider output", async () => {
+  const events: string[] = [];
+  const result = await new OpenCodeClient("default", undefined, {runner: runner([opencodeOutput({response: {kind: "result", result: {summary: "Checked"}}})], [], {deleted: 1})}).run(options({onEvent: event => { events.push(event); }}));
+  expect(result).toEqual({summary: "Checked"});
+  const warning = events.find(event => event.includes("ses_test"))!;
+  expect(warning).toContain("opencode session delete ses_test");
+  expect(warning).not.toContain("provider detail");
 });

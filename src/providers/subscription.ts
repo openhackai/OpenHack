@@ -7,7 +7,7 @@ import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope } from "./cli-protocol";
 import { anthropicOutputSchema } from "./anthropic";
-import { opencodeEnvironment, runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { opencodeEnvironment, runCli, subscriptionEnvironment, type CliRequest, type CliResult, type CliRunner } from "./cli-process";
 
 export type SubscriptionProvider = "codex" | "claude" | "opencode";
 const labels: Record<SubscriptionProvider, string> = {codex: "Codex", claude: "Claude Code", opencode: "OpenCode"};
@@ -55,13 +55,15 @@ export async function probeSubscriptionLogin(provider: SubscriptionProvider, opt
 
 abstract class SubscriptionClient implements AgentClient {
   protected abstract provider: SubscriptionProvider;
-  private readonly runner: CliRunner;
+  protected readonly runner: CliRunner;
   private readiness?: Promise<SubscriptionReadiness>;
   constructor(protected model: string, protected reasoning?: ReasoningEffort, private options: SubscriptionOptions = {}) {
     if (!model.trim() || model.length > 200) throw new Error("Select a valid subscription model.");
     this.runner = options.runner ?? runCli;
   }
   protected env(_directory: string): NodeJS.ProcessEnv { return subscriptionEnvironment(); }
+  /** One CLI invocation of a pass. Providers that need set-up or clean-up around it override this. */
+  protected request(request: CliRequest, _options: AgentOptions<unknown>): Promise<CliResult> { return this.runner(request); }
   protected abstract args(schemaFile: string, schema: string, instructionsFile: string, readiness: SubscriptionReadiness, instructions: string): string[];
   async run<T>(options: AgentOptions<T>): Promise<T> {
     const allowTools = options.allowTools !== false;
@@ -127,7 +129,7 @@ abstract class SubscriptionClient implements AgentClient {
         let envelope: Envelope<T>;
         try {
           const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line);
-          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: this.env(directory), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
+          const result = await this.request({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: this.env(directory), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine}, options as AgentOptions<unknown>);
           if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${labels[this.provider]} CLI: required scanner isolation flags are unsupported.`);
           if (result.exitCode !== 0) throw new Error(`${labels[this.provider]} exited before completing the request. Check subscription access and model availability.`);
           options.signal.throwIfAborted();
@@ -200,26 +202,57 @@ export class ClaudeCodeClient extends SubscriptionClient {
 }
 export class OpenCodeClient extends SubscriptionClient {
   protected provider = "opencode" as const;
-  constructor(model: string, reasoning?: ReasoningEffort, options: SubscriptionOptions = {}) {
-    const inner = options.runner ?? runCli;
-    // --archived only hides a session; delete it so scanned source does not stay in opencode's database, even when the run failed closed.
-    const runner: CliRunner = async request => {
-      if (request.args[0] !== "run") return inner(request);
-      let session: string | undefined;
-      try {
-        return await inner({...request, onStdoutLine: line => {
-          if (!session) try { const id = JSON.parse(line)?.sessionID; if (typeof id === "string" && /^ses_\w+$/.test(id)) session = id; } catch { /* The protocol monitor reports invalid lines. */ }
-          request.onStdoutLine?.(line);
-        }});
-      } finally {
-        if (session) await inner({command: "opencode", args: ["session", "delete", session, "--standalone"], cwd: request.cwd, env: request.env, signal: AbortSignal.timeout(15_000), timeoutMs: 15_000}).catch(() => {});
-      }
-    };
-    super(model, reasoning, {...options, runner});
-  }
+  private isolation?: Promise<void>;
   // ponytail: reasoning is ignored; opencode picks effort per model variant (provider/model#variant in the model id).
   protected override env(directory: string): NodeJS.ProcessEnv { return opencodeEnvironment(directory); }
   protected args(): string[] {
     return ["run", "--standalone", "--archived", "--format", "json", ...(this.model === "default" ? [] : ["--model", this.model])];
   }
+  protected override async request(request: CliRequest, options: AgentOptions<unknown>): Promise<CliResult> {
+    const pending = this.isolation ??= verifyOpenCodeIsolation(this.runner, request.signal);
+    try { await pending; } catch (error) { if (this.isolation === pending) this.isolation = undefined; throw error; }
+    let session: string | undefined;
+    try {
+      return await this.runner({...request, onStdoutLine: line => {
+        if (!session) try { const id = JSON.parse(line)?.sessionID; if (typeof id === "string" && /^ses_\w+$/.test(id)) session = id; } catch { /* The protocol monitor reports invalid lines. */ }
+        request.onStdoutLine?.(line);
+      }});
+    } finally {
+      // --archived only hides a session, and its prompt holds source. Delete it even when the run failed closed.
+      if (session) {
+        const removed = await this.runner({command: "opencode", args: ["session", "delete", session, "--standalone"], cwd: request.cwd, env: request.env, signal: AbortSignal.timeout(15_000), timeoutMs: 15_000}).then(result => result.exitCode === 0, () => false);
+        if (!removed) options.onEvent(`OpenCode could not delete session ${session}, which holds source from this scan. Remove it with: opencode session delete ${session}`);
+      }
+    }
+  }
+}
+
+/**
+ * The isolation rests on opencode env vars, so ask opencode what it actually loaded, as the Claude Code adapter requires
+ * its init event to confirm the tool set. Under the scan's env, the only config sources may be the empty folder and the
+ * deny-all document, and in every agent nothing but denials may follow a deny-all rule (opencode uses the last match).
+ * Anything else, including output this check does not understand, stops the scan before a request is sent.
+ */
+async function verifyOpenCodeIsolation(runner: CliRunner, signal: AbortSignal): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "openhack-opencode-check-"));
+  try {
+    const env = opencodeEnvironment(directory);
+    const ask = (what: "config" | "agents") => runner({command: "opencode", args: ["debug", what, "--standalone"], cwd: directory, env, signal, timeoutMs: 30_000})
+      .then(result => { if (result.exitCode !== 0) throw new Error(); return JSON.parse(result.stdout) as unknown; });
+    const [config, agents] = await Promise.all([ask("config"), ask("agents")]);
+    const denyAll = (rule: unknown) => z.object({action: z.literal("*"), resource: z.literal("*"), effect: z.literal("deny")}).safeParse(rule).success;
+    const sources = z.array(z.union([
+      z.object({type: z.literal("directory"), path: z.literal(env.OPENCODE_CONFIG_DIR!)}),
+      z.object({type: z.literal("document"), info: z.object({permissions: z.array(z.unknown()).length(1).refine(rules => denyAll(rules[0]))}).strict()}),
+    ])).safeParse(config);
+    const checked = z.array(z.object({permissions: z.array(z.object({effect: z.string()}).passthrough())}).passthrough()).min(1).safeParse(agents);
+    const confined = checked.success && checked.data.every(agent => {
+      const last = agent.permissions.findLastIndex(denyAll);
+      return last >= 0 && agent.permissions.slice(last).every(rule => rule.effect === "deny");
+    });
+    if (!sources.success || !confined) throw new Error();
+  } catch {
+    signal.throwIfAborted();
+    throw new Error("OpenCode did not confirm the required isolated configuration, so the scan was stopped. Update OpenHack, or use an OpenCode version it supports.");
+  } finally { await rm(directory, {recursive: true, force: true}); }
 }
