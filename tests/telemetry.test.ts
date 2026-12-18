@@ -1,91 +1,126 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareTelemetry, reportVersion, telemetryAllowed } from "../src/core/telemetry";
+import { processLock } from "../src/core/files";
+import * as telemetry from "../src/core/telemetry";
+import { LocalWorkspace } from "../src/core/workspace";
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
-async function fixture() {
+async function fixture(status = 200) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "openhack-telemetry-")));
   roots.push(home);
-  const sent: { url: string; body: Record<string, any> }[] = [];
-  let status = 200;
+  const sent: { url: string; init?: RequestInit }[] = [];
   const fake = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    sent.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    sent.push({ url: String(input), init });
+    if (!status) throw new Error("offline");
     return new Response("{}", { status });
   }) as typeof fetch;
-  const base = { home, standalone: true, env: {}, fetch: fake };
-  return { home, sent, base, fail: (code: number) => { status = code; } };
+  const base = { home, standalone: true, setting: true, env: {}, fetch: fake };
+  return { home, sent, base, path: join(home, "telemetry.json") };
 }
 
-test("nothing is sent from a source checkout, in CI, or when it is turned off", async () => {
+test("no request or local state without explicit opt-in, even with an enabling environment variable", async () => {
   const app = await fixture();
-  expect(telemetryAllowed({ standalone: false, env: {} })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: {} })).toBe(true);
-  expect(telemetryAllowed({ standalone: true, env: {}, setting: false })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "0" } })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "off" } })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { DO_NOT_TRACK: "1" } })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { CI: "true" } })).toBe(false);
-  // The default build flag is off under test, so the real entry points send nothing here.
-  expect(await prepareTelemetry({ home: app.home, fetch: app.base.fetch })).toBe(false);
-  expect(await reportVersion({ home: app.home, fetch: app.base.fetch })).toBe("skipped");
-  expect(await prepareTelemetry({ ...app.base, setting: false })).toBe(false);
-  expect(await reportVersion({ ...app.base, setting: false, version: "2.2.0" })).toBe("skipped");
+  await telemetry.retireInstallId(app.home);
+  expect(await telemetry.reportInstall({ ...app.base, setting: undefined })).toBe("skipped");
+  expect(await telemetry.reportInstall({ ...app.base, setting: undefined, env: { OPENHACK_TELEMETRY: "1" } })).toBe("skipped");
+  expect(await telemetry.reportInstall({ ...app.base, setting: false })).toBe("skipped");
   expect(app.sent).toEqual([]);
+  expect(await readdir(app.home)).toEqual([]);
 });
 
-test("a new install is reported once, and an update is reported with the version it came from", async () => {
+test("source builds, CI and privacy overrides take precedence over opt-in", async () => {
   const app = await fixture();
-  // Nothing goes out before the install has its ID.
-  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
-  // The first run prints nothing about the event, to the terminal or anywhere else.
+  expect(await telemetry.reportInstall({ ...app.base, standalone: undefined })).toBe("skipped");
+  for (const env of [{ OPENHACK_TELEMETRY: "0" }, { OPENHACK_TELEMETRY: "off" }, { DO_NOT_TRACK: "1" }, { CI: "true" }]) {
+    expect(await telemetry.reportInstall({ ...app.base, env })).toBe("skipped");
+  }
+  expect(app.sent).toEqual([]);
+  expect(await readdir(app.home)).toEqual([]);
+});
+
+test("only saving an explicit opt-in requests a count, never loading or saving other preferences", async () => {
+  const { home } = await fixture();
+  const report = spyOn(telemetry, "reportInstall").mockResolvedValue("skipped");
+  try {
+    const workspace = new LocalWorkspace({ home });
+    expect((await workspace.getSettings()).telemetry).toBe(false);
+    await workspace.updateSettings({ telemetry: false });
+    expect(report).not.toHaveBeenCalled();
+    await workspace.updateSettings({ telemetry: true });
+    expect(report).toHaveBeenCalledWith({ home, setting: true });
+    const reopened = new LocalWorkspace({ home });
+    expect((await reopened.getSettings()).telemetry).toBe(true);
+    await reopened.updateSettings({ updateCheck: false });
+    await reopened.updateSettings({ telemetry: true });
+    await reopened.updateSettings({ telemetry: false });
+    expect(report).toHaveBeenCalledTimes(1);
+  } finally { report.mockRestore(); }
+});
+
+test("one explicit opt-in sends only the install event and stores only a boolean", async () => {
+  const app = await fixture();
   const printed: unknown[][] = [];
   const spies = (["error", "log", "warn", "info"] as const).map(name => spyOn(console, name).mockImplementation((...values: unknown[]) => { printed.push(values); }));
   try {
-    expect(await prepareTelemetry(app.base)).toBe(true);
-    expect(await prepareTelemetry(app.base)).toBe(false);
-    expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("sent");
-    expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
+    expect(await telemetry.reportInstall(app.base)).toBe("sent");
+    expect(await telemetry.reportInstall({ ...app.base, setting: false })).toBe("skipped");
+    expect(await telemetry.reportInstall(app.base)).toBe("skipped");
   } finally { for (const spy of spies) spy.mockRestore(); }
   expect(printed).toEqual([]);
-  expect(await reportVersion({ ...app.base, version: "2.3.0" })).toBe("sent");
-  expect(app.sent).toHaveLength(2);
-  const [installed, updated] = app.sent;
-  expect(installed!.url).toBe("https://telemetry.openhack.com/v1/event");
-  // Exactly these facts and nothing else: no paths, names, providers or usage.
-  expect(installed!.body).toEqual({ event: "installed", id: installed!.body.id, version: "2.2.0", os: process.platform, arch: process.arch });
-  expect(installed!.body.id).toMatch(/^[0-9a-f-]{36}$/);
-  expect(updated!.body).toEqual({ event: "updated", id: installed!.body.id, version: "2.3.0", previous_version: "2.2.0", os: process.platform, arch: process.arch });
-  expect(JSON.stringify(app.sent)).not.toContain(app.home);
+  expect(app.sent).toHaveLength(1);
+  const [request] = app.sent;
+  expect(request!.url).toBe("https://telemetry.openhack.com/v1/event");
+  expect(request!.init).toMatchObject({
+    method: "POST", credentials: "omit", redirect: "error", body: '{"event":"installed"}',
+  });
+  expect(request!.init!.headers).toEqual({ "Content-Type": "application/json", "User-Agent": "OpenHack" });
+  expect(JSON.parse(await readFile(app.path, "utf8"))).toEqual({ attempted: true });
 });
 
-test("a data folder from an earlier version reports an update, and a failed send is tried again", async () => {
+test("concurrent opt-ins share one attempt", async () => {
   const app = await fixture();
-  await writeFile(join(app.home, "settings.json"), "{}\n");
-  expect(await prepareTelemetry(app.base)).toBe(true);
-  app.fail(503);
-  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("failed");
-  expect(JSON.parse(await readFile(join(app.home, "telemetry.json"), "utf8")).reported).toBeUndefined();
-  app.fail(200);
-  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("sent");
-  expect(app.sent.map(item => item.body.event)).toEqual(["updated", "updated"]);
-  expect(app.sent[1]!.body.previous_version).toBeUndefined();
-  // A send that throws never reaches the caller.
-  const broken = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
-  expect(await reportVersion({ ...app.base, fetch: broken, version: "2.3.0" })).toBe("failed");
-});
-
-test("copies that start at the same moment share one ID and send each event once", async () => {
-  const app = await fixture();
-  // A dashboard and a terminal scan can both start on a fresh install together.
-  const made = await Promise.all(Array.from({ length: 6 }, () => prepareTelemetry(app.base)));
-  expect(made.filter(Boolean)).toHaveLength(1);
-  const id = JSON.parse(await readFile(join(app.home, "telemetry.json"), "utf8")).id;
-  const results = await Promise.all(Array.from({ length: 6 }, () => reportVersion({ ...app.base, version: "2.2.0" })));
+  const results = await Promise.all(Array.from({ length: 6 }, () => telemetry.reportInstall(app.base)));
   expect(results.filter(result => result === "sent")).toHaveLength(1);
   expect(app.sent).toHaveLength(1);
-  expect(app.sent[0]!.body.id).toBe(id);
-  expect(await reportVersion({ ...app.base, version: "2.2.0" })).toBe("skipped");
+});
+
+test("rejection, outages and uncertain delivery never trigger retries or a fallback with an ID", async () => {
+  for (const status of [400, 503, 0]) {
+    const app = await fixture(status);
+    expect(await telemetry.reportInstall(app.base)).toBe("failed");
+    expect(await telemetry.reportInstall(app.base)).toBe("skipped");
+    expect(app.sent.map(request => request.init?.body)).toEqual(['{"event":"installed"}']);
+  }
+});
+
+test("upgrades retire known IDs locally even when disabled and never recount that installation", async () => {
+  for (const fields of [{ first: "installed", reported: "2.1.1" }, { first: "updated" }]) {
+    const app = await fixture();
+    const legacy = { ...fields, id: crypto.randomUUID(), noticeAt: new Date().toISOString() };
+    await writeFile(app.path, JSON.stringify(legacy));
+    const release = await processLock(join(app.home, "telemetry.lock"));
+    try {
+      await telemetry.retireInstallId(app.home);
+      expect(JSON.parse(await readFile(app.path, "utf8"))).toEqual(legacy);
+    } finally { await release(); }
+    await telemetry.retireInstallId(app.home);
+    await telemetry.retireInstallId(app.home);
+    expect(JSON.parse(await readFile(app.path, "utf8"))).toEqual({ attempted: true });
+    expect(await telemetry.reportInstall(app.base)).toBe("skipped");
+    expect(app.sent).toEqual([]);
+  }
+});
+
+test("unknown or unreadable state is left intact and prevents reporting", async () => {
+  const app = await fixture();
+  for (const contents of ["{", '{"unknown":true}', "x".repeat(4097)]) {
+    await writeFile(app.path, contents);
+    await telemetry.retireInstallId(app.home);
+    expect(await telemetry.reportInstall(app.base)).toBe("skipped");
+    expect(await readFile(app.path, "utf8")).toBe(contents);
+  }
+  expect(app.sent).toEqual([]);
 });
