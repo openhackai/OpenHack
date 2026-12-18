@@ -42,9 +42,10 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   status: { usage: "status <scan-id:finding-id> <open|resolved|dismissed> [--json]", description: "Update a finding's triage status. Use dashboard status for server status.", flags: ["json"], min: 2, max: 2 },
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
-  config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context or port.\nUse reasoning default to clear an override. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
+  config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, updateCheck or telemetry.\nUse reasoning default to clear an override. updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
   docker: { usage: "docker [status] [--json]", description: "Pentests run in a Docker sandbox.\nShows whether Docker is installed and running, and where to get it when it is missing.\nOpenHack does not install Docker for you.", flags: ["json"], min: 0, max: 1 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
+  update: { usage: "update [check] [--json]", description: "Download the newest OpenHack release, check it against its published checksum, and replace this copy.\nA running background dashboard is restarted on the new version. Refused while a scan or pentest is running.\ncheck: only say whether a newer version exists.\nTurn the automatic check off with: openhack config set updateCheck off", flags: ["json", "port"], min: 0, max: 1 },
 };
 
 /** Reject ignored options/extra arguments before touching storage or starting work. */
@@ -62,6 +63,10 @@ export function validateCli(positionals: string[], values: CliValues): void {
     if (action !== undefined && !["start", "stop", "status"].includes(action)) throw new Error("Use openhack dashboard start, stop, or status.");
     if (values["no-open"] && (action === "stop" || action === "status")) throw new Error("--no-open applies to starting the dashboard.");
     if (values.json && action !== "stop" && action !== "status") throw new Error("--json applies to dashboard status or stop.");
+  }
+  if (name === "update") {
+    if (positionals[1] !== undefined && positionals[1] !== "check") throw new Error("Use openhack update or openhack update check.");
+    if (values.json && positionals[1] !== "check") throw new Error("--json applies to openhack update check.");
   }
   if (name === "config" && count && (positionals[1] !== "set" || count !== 3)) throw new Error("Use openhack config or openhack config set <key> <value>.");
   if (name === "docker" && positionals[1] !== undefined && positionals[1] !== "status") throw new Error(positionals[1] === "install" ? `OpenHack does not install Docker. Get it from ${DOCKER_INSTALL_URL}, then run openhack docker status.` : "Use openhack docker status.");
@@ -90,6 +95,7 @@ Run openhack to open the local dashboard, starting it in the background if neede
   providers                   Check provider availability (alias: doctor)
   config [set <key> <value>]   Show or update settings (alias: settings)
   docker [status]              Check Docker for pentests
+  update [check]               Update OpenHack to the newest release
   help [command]              Show command-specific help
   version                     Print installed version
 
@@ -107,4 +113,5 @@ Use --json on reports and lists for automation. Global: --home DIRECTORY -h -v
 Data: ~/.openhack (or OPENHACK_HOME)
 Use saved API keys, OPENAI_API_KEY / ANTHROPIC_API_KEY, or existing CLI logins.
 Source excerpts are sent to the selected provider. No OpenHack account required.
+One anonymous event is sent on install and on update: openhack config set telemetry off
 `;

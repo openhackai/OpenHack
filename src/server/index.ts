@@ -18,6 +18,7 @@ import { FolderPickerError, pickNativeFolder, type FolderPicker } from "./folder
 import { openFindingSource, sourceEditors } from "./editors";
 import { timingSafeEqual } from "node:crypto";
 import { version } from "../../package.json";
+import type { Updater } from "../core/updates";
 
 export type DashboardWorkspace = Pick<LocalWorkspace,
   "getSettings" | "updateSettings" | "listScans" | "getScan" | "listFindings" | "listScanFindings" |
@@ -51,6 +52,8 @@ export interface DashboardOptions {
   /** Opens the native folder chooser; tests inject a fake. Defaults to the operating system dialog. */
   pickDirectory?: FolderPicker;
   lifecycle?: { home: string; instanceId: string; token: string; activeScans: () => number; shutdown: () => Promise<void> };
+  /** Checks for and installs new versions; absent where the dashboard is embedded in a test. */
+  updater?: Pick<Updater, "view" | "install" | "busy">;
 }
 
 class HttpError extends Error {
@@ -333,6 +336,22 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             return json({ account: path.endsWith("/sign-in") ? await account.startSignIn() : await account.signOut() });
           }
           if (!["/api/account", "/api/account/sign-in", "/api/account/sign-out"].includes(path)) throw new HttpError(404, "API route not found.");
+          throw new HttpError(405, "Method not allowed.");
+        }
+        if (path === "/api/update" || path.startsWith("/api/update/")) {
+          const updater = options.updater;
+          if (!updater) throw new HttpError(404, "Not found.");
+          if (path === "/api/update" && method === "GET") return json({ update: await updater.view() });
+          if ((path === "/api/update/check" || path === "/api/update/install") && method === "POST") {
+            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "This request expects an empty JSON object.");
+            if (path === "/api/update/check") return json({ update: await updater.view({ check: true }) });
+            if (updater.busy) return json({ update: await updater.view() }, 202);
+            // Updating restarts the dashboard, which would stop work in progress.
+            if ((options.lifecycle?.activeScans() ?? 0) > 0) throw new HttpError(409, "A scan or pentest is running. Update when it finishes.");
+            // The download runs on after this reply; the dashboard reads its progress from GET /api/update.
+            void updater.install().catch(() => {});
+            return json({ update: await updater.view() }, 202);
+          }
           throw new HttpError(405, "Method not allowed.");
         }
         if (path === "/api/settings") {

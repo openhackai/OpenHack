@@ -11,6 +11,8 @@ import { startDashboard } from "../server";
 import { standalone } from "../server/embedded";
 import { openBrowser } from "./browser";
 import { safe } from "./display";
+import { Updater } from "../core/updates";
+import { reportVersion } from "../core/telemetry";
 
 const runtimeSchema = z.object({
   version: z.literal(1), home: z.string(), port: z.number().int(), pid: z.number().int().positive(),
@@ -151,10 +153,22 @@ export async function runDashboard(workspace: LocalWorkspace, port: number, noOp
     return stopping;
   };
   const onSignal = () => { void stop().catch(() => console.error("OpenHack could not finish shutting down cleanly.")); };
+  // After an update the executable on disk is the new version: stop, then start it on the same port.
+  const restart = async () => {
+    await stop();
+    const child = await launchDetached(workspace.home, port);
+    child.unref();
+    // Nothing should keep this process alive once the server has stopped; leave if something does.
+    setTimeout(() => process.exit(0), 500).unref();
+  };
+  const updater = new Updater({
+    home: workspace.home, afterInstall: restart,
+    automatic: async () => process.env.OPENHACK_NO_UPDATE_CHECK !== "1" && (await workspace.getConfiguration()).updateCheck !== false,
+  });
   await privateDirectory(workspace.home);
   try {
     await withRuntimeLock(workspace.home, port, async () => {
-      server = startDashboard({ workspace, port, lifecycle: { home: workspace.home, instanceId: runtime.instanceId, token: runtime.token, activeScans: () => workspace.activeScanCount, shutdown: stop } });
+      server = startDashboard({ workspace, port, updater, lifecycle: { home: workspace.home, instanceId: runtime.instanceId, token: runtime.token, activeScans: () => workspace.activeScanCount, shutdown: stop } });
       try { await atomicJson(runtimePath(workspace.home, port), runtime); }
       catch (error) {
         try { await workspace.shutdown(); } finally { await server.stop(true); }
@@ -171,6 +185,8 @@ export async function runDashboard(workspace: LocalWorkspace, port: number, noOp
   }
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
+  // The install or update event, if this version has not been reported. It never delays or fails the dashboard.
+  void workspace.getConfiguration().then(settings => reportVersion({ home: workspace.home, setting: settings.telemetry })).catch(() => {});
   console.log(`OpenHack dashboard: ${url}\nData: ${safe(workspace.home)}\nPress Ctrl+C to stop.`);
   if (!noOpen) await openBrowser(url).catch(() => console.error(`Open ${url} in your browser.`));
   return server;
@@ -185,27 +201,10 @@ export async function startDashboardBackground(workspace: Pick<LocalWorkspace, "
     return current;
   }
   if (current.state === "occupied") throw new Error(current.detail);
-  const entrypoint = options.entrypoint ?? process.argv[1];
-  if (!entrypoint) throw new Error("Could not locate the OpenHack executable. Run openhack dashboard from a terminal.");
-  await privateDirectory(workspace.home);
   const logPath = join(workspace.home, `dashboard-${port}.log`);
-  const log = await open(logPath, constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   let exited: number | null | undefined;
-  let child: ChildProcess | undefined;
-  try {
-    const info = await log.stat();
-    if (!info.isFile() || info.nlink !== 1) throw new Error("Dashboard logs must be stored in a regular file without hard links.");
-    if (process.platform !== "win32") await log.chmod(0o600);
-    const launcher = standalone && !options.entrypoint ? [] : [resolve(entrypoint)];
-    child = spawn(process.execPath, [...launcher, "dashboard", "--port", String(port), "--home", workspace.home, "--no-open"], {
-      detached: true, stdio: ["ignore", log.fd, log.fd], env: process.env,
-    });
-    child.once("exit", code => { exited = code; });
-    const spawned = child;
-    await new Promise<void>((resolveSpawn, reject) => { spawned.once("spawn", resolveSpawn); spawned.once("error", reject); });
-    child.unref();
-  } catch (error) { if (child) await terminateLaunch(child); throw error; }
-  finally { await log.close(); }
+  const child = await launchDetached(workspace.home, port, options.entrypoint, code => { exited = code; });
+  child.unref();
   let started: DashboardStatus;
   try {
     const deadline = Date.now() + startupTimeoutMs;
@@ -222,6 +221,29 @@ export async function startDashboardBackground(workspace: Pick<LocalWorkspace, "
   } catch (error) { await terminateLaunch(child); throw error; }
   if (options.open !== false) await openDashboard(workspace, port);
   return started;
+}
+
+/** Starts `openhack dashboard` for this data folder in its own process group, writing to the dashboard log. */
+async function launchDetached(home: string, port: number, entrypoint?: string, onExit?: (code: number | null) => void): Promise<ChildProcess> {
+  const script = entrypoint ?? process.argv[1];
+  if (!standalone && !script) throw new Error("Could not locate the OpenHack executable. Run openhack dashboard from a terminal.");
+  await privateDirectory(home);
+  const log = await open(join(home, `dashboard-${port}.log`), constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  let child: ChildProcess | undefined;
+  try {
+    const info = await log.stat();
+    if (!info.isFile() || info.nlink !== 1) throw new Error("Dashboard logs must be stored in a regular file without hard links.");
+    if (process.platform !== "win32") await log.chmod(0o600);
+    const launcher = standalone && !entrypoint ? [] : [resolve(script!)];
+    child = spawn(process.execPath, [...launcher, "dashboard", "--port", String(port), "--home", home, "--no-open"], {
+      detached: true, stdio: ["ignore", log.fd, log.fd], env: process.env,
+    });
+    if (onExit) child.once("exit", onExit);
+    const spawned = child;
+    await new Promise<void>((resolveSpawn, reject) => { spawned.once("spawn", resolveSpawn); spawned.once("error", reject); });
+    return child;
+  } catch (error) { if (child) await terminateLaunch(child); throw error; }
+  finally { await log.close(); }
 }
 
 /** Only terminate the process group created by this failed launch, never a stored PID. */
