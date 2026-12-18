@@ -84,6 +84,9 @@ export function ProviderIcon({
       return <CodexMark {...props} />;
     case "morph":
       return <Mark viewBox="0 -3.333 36.666 36.666" d={MORPH} title="Morph" fill="#99D52A" {...props} />;
+    case "opencode":
+      // ponytail: a plain framed square, not OpenCode's artwork; swap in their mark if branding matters.
+      return <Mark viewBox="0 0 24 24" d="M4 3h16v18H4zm3 3v12h10V6z" title="OpenCode" fillRule="evenodd" {...props} />;
     case "claude-code":
       return (
         <Mark

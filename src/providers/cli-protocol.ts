@@ -21,9 +21,15 @@ function parsed(line: string): JsonRecord | undefined {
   catch { throw new Error("Subscription CLI returned an invalid JSON event."); }
 }
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
-export function inspectEvent(provider: "codex" | "claude", line: string): void {
+export function inspectEvent(provider: "codex" | "claude" | "opencode", line: string): void {
   const event = parsed(line); if (!event) return;
-  if (provider === "codex") {
+  if (provider === "opencode") {
+    // Every opencode tool is denied, so a tool part means isolation failed. Error text can carry provider detail; never echo it.
+    const kind = String(record(event.part)?.type ?? "");
+    if (String(event.type).includes("tool") || (kind && !["step-start", "text", "reasoning", "step-finish"].includes(kind))) throw new Error("OpenCode attempted a native tool action. The scan was stopped.");
+    if (event.type === "error") throw new Error("OpenCode could not complete this request. Check its login and model availability.");
+    if (!["step_start", "text", "reasoning", "step_finish"].includes(String(event.type))) throw new Error("OpenCode emitted an unsupported event; the scan was stopped.");
+  } else if (provider === "codex") {
     if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
     if (typeof event.type === "string" && event.type.startsWith("item.")) {
       const item = record(event.item);
@@ -138,11 +144,18 @@ export function createClaudeProtocolMonitor(toolSet: ToolSet = scanToolSet): (li
 }
 
 export interface CliAnswer<T> { envelope: Envelope<T>; input: number; output: number; cached: number }
-export function parseAnswer<T>(provider: "codex" | "claude", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet): CliAnswer<T> {
+export function parseAnswer<T>(provider: "codex" | "claude" | "opencode", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet): CliAnswer<T> {
   const events = output.split(/\r?\n/).filter(line => line.trim()).map(line => { inspectEvent(provider, line); return parsed(line)!; });
   let text: string | undefined, structured: unknown, input = 0, tokens = 0, cached = 0, completed = false;
   for (const event of events) {
-    if (provider === "codex") {
+    if (provider === "opencode") {
+      const body = record(event.part);
+      if (event.type === "text" && typeof body?.text === "string") text = body.text;
+      if (event.type === "step_finish") {
+        completed = true; const usage = record(body?.tokens), cache = record(usage?.cache);
+        input += numeric(usage?.input) + numeric(cache?.read) + numeric(cache?.write); tokens += numeric(usage?.output) + numeric(usage?.reasoning); cached += numeric(cache?.read);
+      }
+    } else if (provider === "codex") {
       const item = record(event.item);
       if (event.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") text = item.text;
       if (event.type === "turn.completed") {
@@ -163,7 +176,7 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
   onUsage?.(input, tokens, cached);
   const invalid = "Subscription CLI returned invalid scanner output; this pass is incomplete.";
   let value: unknown;
-  try { value = structured ?? JSON.parse(text ?? ""); }
+  try { value = structured ?? JSON.parse(provider === "opencode" ? unfence(text ?? "") : text ?? ""); }
   catch { throw new Error(invalid); }
   const checked = createEnvelopeSchema(taskSchema, toolSet).safeParse(value);
   if (!checked.success) throw new Error(`${invalid} ${validationIssues(checked.error.issues, taskSchema, toolSet)}`);
@@ -190,4 +203,6 @@ function validationIssues<T>(issues: readonly z.core.$ZodIssue[], taskSchema: z.
     return `${path}: ${issue.code}`;
   }).join("; ");
 }
+/** Models without a structured-output mode often wrap JSON in one ``` fence. */
+function unfence(text: string): string { return text.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/, "$1"); }
 function numeric(value: unknown): number { return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0; }
