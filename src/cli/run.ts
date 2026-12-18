@@ -14,7 +14,7 @@ import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
 import { version } from "../../package.json";
 import { Updater } from "../core/updates";
-import { announceTelemetry, reportVersion } from "../core/telemetry";
+import { prepareTelemetry, reportVersion } from "../core/telemetry";
 
 export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace) {
   const {values, positionals} = parseCli(args);
@@ -32,10 +32,10 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   const requireArg = (index: number, description: string) => {
     const value = positionals[index]; if (value === undefined) throw new Error(`Missing ${description}. Use openhack --help.`); return value;
   };
-  // The notice about the install and update event is shown once, before anything is sent.
-  const announce = async () => { await announceTelemetry({home: workspace.home, setting: (await workspace.getConfiguration()).telemetry}); };
+  // Makes the random ID the install and update event carries, the first time.
+  const prepare = async () => { await prepareTelemetry({home: workspace.home, setting: (await workspace.getConfiguration()).telemetry}); };
   if (command === undefined) {
-    await announce();
+    await prepare();
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
@@ -46,7 +46,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const action = positionals[1];
-    if (action !== "status" && action !== "stop") await announce();
+    if (action !== "status" && action !== "stop") await prepare();
     if (action === "start") {
       const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
       return console.log(`OpenHack dashboard: ${dashboard.url}`);
@@ -83,7 +83,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     return;
   }
   if (command === "scan" || command === "resume") {
-    await announce();
+    await prepare();
     const reported = workspace.getConfiguration().then(settings => reportVersion({home: workspace.home, setting: settings.telemetry})).catch(() => {});
     const threshold = values["fail-on"] ? z.enum(severities).parse(values["fail-on"]) : undefined;
     const options = scanOptions(values);
