@@ -205,15 +205,30 @@ Project code is read, not executed. Required source excerpts and paths are sent 
 
 ## Updating
 
-When a new standalone release is available, stop the dashboard, replace the executable with the matching new download, and restart it. Scan data remains in your workspace. There is no automatic updater yet.
-
-On macOS/Linux, you can rerun the installer with `--version` to select a published v2-or-newer release. Downloads are verified before replacing the executable; restart a running dashboard to use the new binary.
+OpenHack checks GitHub for a newer release a few times a day. When there is one, the dashboard shows a notice with an **Update** button, and Settings → Workspace has the same button. From a terminal:
 
 ```sh
-openhack dashboard stop
-# Replace the executable with the new download.
-openhack
+openhack update          # download, check and install the newest release
+openhack update check    # only say whether there is one
 ```
+
+An update downloads the release for your system from GitHub, checks it against its published SHA-256 and OpenHack's signature, confirms the new executable runs, and replaces the installed one. A running background dashboard restarts on the new version. Scan data stays in your workspace. An update is refused while a scan or pentest is running.
+
+The check asks GitHub for the latest release and sends nothing about you or your work. Turn it off in Settings, with `openhack config set updateCheck off`, or with `OPENHACK_NO_UPDATE_CHECK=1`; you can still update by hand.
+
+Version 2.0.0 has no updater. Run the installer again once to get one: `curl -fsSL https://install.openhack.com | sh`. A copy run from source is updated with git, and Windows downloads are replaced by hand.
+
+## Anonymous install and update event
+
+OpenHack sends one event when it is installed and one each time it is updated. That is the only telemetry. An event contains:
+
+- the OpenHack version, and on an update the version it replaced
+- the operating system and processor type (for example `darwin`, `arm64`)
+- a random ID made for this install, stored in `telemetry.json` in your data folder
+
+It does not contain anything about your projects, code, targets, findings, providers, models or how you use OpenHack. The event goes to OpenHack's own server (`telemetry.openhack.com`), not to an analytics company. The server stores the event and the time it arrived. It does not store your IP address or a location.
+
+A notice is printed the first time, before anything is sent. Turn it off in Settings → Workspace, with `openhack config set telemetry off`, or by setting `OPENHACK_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing is sent in CI or from a copy run from source. Set `OPENHACK_TELEMETRY_DEBUG=1` to print each event as it is sent.
 
 ## Development
 
@@ -269,7 +284,7 @@ bun run build:standalone --target=bun-linux-x64
 bun run package:standalone bun-linux-x64
 ```
 
-Cross-platform executables are written to `dist/standalone/<platform>/`; versioned archives and checksums go to `dist/releases/`. CI builds and smoke-tests each of the six targets on its corresponding operating system and architecture, including dashboard assets and start/reuse/stop behavior with no runtime on `PATH`.
+Cross-platform executables are written to `dist/standalone/<platform>/`; versioned archives and checksums go to `dist/releases/`. `bun run sign:release` signs each archive with the release key named by `OPENHACK_RELEASE_KEY_FILE`; the in-app updater installs only signed releases. CI builds and smoke-tests each of the six targets on its corresponding operating system and architecture, including dashboard assets and start/reuse/stop behavior with no runtime on `PATH`.
 
 The general build workflow uploads unsigned CI artifacts. The separate **Signed macOS builds** workflow runs manually from `main`: it signs with Developer ID, requires Apple notarization to succeed, tests the signed executable on its native architecture, and only then packages the archive and final checksums. It never publishes a release automatically. Windows publisher signing remains a separate release prerequisite. A successful cross-compile alone is not a native runtime test.
 

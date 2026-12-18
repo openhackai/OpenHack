@@ -13,6 +13,8 @@ import { startScanProgress } from "./scan-progress";
 import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
 import { version } from "../../package.json";
+import { Updater } from "../core/updates";
+import { announceTelemetry, reportVersion } from "../core/telemetry";
 
 export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace) {
   const {values, positionals} = parseCli(args);
@@ -30,7 +32,10 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   const requireArg = (index: number, description: string) => {
     const value = positionals[index]; if (value === undefined) throw new Error(`Missing ${description}. Use openhack --help.`); return value;
   };
+  // The notice about the install and update event is shown once, before anything is sent.
+  const announce = async () => { await announceTelemetry({home: workspace.home, setting: (await workspace.getConfiguration()).telemetry}); };
   if (command === undefined) {
+    await announce();
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
@@ -41,6 +46,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const action = positionals[1];
+    if (action !== "status" && action !== "stop") await announce();
     if (action === "start") {
       const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
       return console.log(`OpenHack dashboard: ${dashboard.url}`);
@@ -51,7 +57,34 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     }
     return runDashboard(workspace, port, values["no-open"]);
   }
+  if (command === "update") {
+    const updater = new Updater({home: workspace.home});
+    const view = await updater.view({check: true});
+    if (positionals[1] === "check" && values.json) return json(view);
+    if (!view.latest) throw new Error(view.error ?? "Could not check for updates. Check your connection and try again.");
+    if (!view.available) return console.log(`OpenHack ${view.current} is up to date.`);
+    if (positionals[1] === "check") return console.log(`OpenHack ${view.latest} is available. You have ${view.current}.\nRun: openhack update`);
+    const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? (await workspace.getConfiguration()).port);
+    const dashboard = await getDashboardStatus(workspace, port);
+    // Updating restarts the dashboard, which would stop work in progress.
+    if (dashboard.activeScans > 0) throw new Error("A scan or pentest is running. Update when it finishes.");
+    if (!view.canInstall) throw new Error(`${view.reason} To update, run: ${view.command}`);
+    console.log(`Downloading OpenHack ${view.latest}…`);
+    await updater.install();
+    console.log(`Updated OpenHack ${view.current} to ${view.latest}.`);
+    // Work may have started in the dashboard while this downloaded; restarting would stop it.
+    const now = await getDashboardStatus(workspace, port);
+    if (now.state === "running" && now.activeScans > 0) return console.log("A scan or pentest started in the dashboard meanwhile, so it was left running on the old version.\nWhen it finishes, run: openhack dashboard stop, then openhack");
+    if (now.state === "running") {
+      await stopDashboard(workspace, port);
+      const started = await startDashboardBackground(workspace, port, {open: false});
+      console.log(`Restarted the dashboard: ${started.url}`);
+    } else if (now.state === "unmanaged") console.log("Restart the dashboard to use the new version.");
+    return;
+  }
   if (command === "scan" || command === "resume") {
+    await announce();
+    const reported = workspace.getConfiguration().then(settings => reportVersion({home: workspace.home, setting: settings.telemetry})).catch(() => {});
     const threshold = values["fail-on"] ? z.enum(severities).parse(values["fail-on"]) : undefined;
     const options = scanOptions(values);
     const progress = values.json ? undefined : startScanProgress(id => workspace.getScan(id));
@@ -72,7 +105,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
         const findings = await workspace.listFindings(result.root);
         if (findings.some(f => f.scanId === result.id && f.status === "open" && f.validation === "validated" && rank(f.severity) <= rank(threshold))) process.exitCode = 2;
       }
-    } finally { progress?.stop(); process.removeListener("SIGINT",cancel); process.removeListener("SIGTERM",cancel); await workspace.shutdown(); }
+    } finally { progress?.stop(); process.removeListener("SIGINT",cancel); process.removeListener("SIGTERM",cancel); await reported; await workspace.shutdown(); }
     return;
   }
   if (command === "scans" || command === "history") { const scans = await workspace.listScans(values.all ? undefined : positionals[1] ?? process.cwd()); return values.json ? json(scans) : printScans(scans); }
@@ -102,7 +135,8 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   if (command === "config") {
     if (positionals[1] === "set") {
       const key = requireArg(2,"setting name"), raw = requireArg(3,"setting value");
-      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : raw;
+      const flag = /^(on|true|yes)$/i.test(raw) ? true : /^(off|false|no)$/i.test(raw) ? false : raw;
+      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck"].includes(key) ? flag : raw;
       const patch = settingsPatchSchema.parse({[key]:value});
       await workspace.updateSettings(patch);
     } else if (positionals[1]) throw new Error("Use openhack config or openhack config set <key> <value>.");

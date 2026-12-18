@@ -41,6 +41,11 @@ export const customEndpointsSchema = z.array(customEndpointSchema).max(MAX_CUSTO
  */
 export type ProviderRef = ProviderId | `custom:${string}`;
 export const customRef = (id: string): ProviderRef => `custom:${id}`;
+/**
+ * An early build had one custom endpoint, saved as provider `custom` with its key in the `custom` slot.
+ * It is read as an ordinary endpoint with this fixed id, so its settings and its key still find each other.
+ */
+export const LEGACY_CUSTOM_ID = "00000000-0000-4000-8000-00000000c057";
 export const isCustomRef = (ref: string): ref is `custom:${string}` => ref.startsWith("custom:");
 export const customRefId = (ref: string): string => ref.slice("custom:".length);
 /** The credential slot for an endpoint's key: `custom:<id>`. */

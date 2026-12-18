@@ -17,6 +17,8 @@ import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
+import { Checkbox } from "../components/controls/Checkbox";
+import { installUpdate, loadUpdate, useUpdate } from "../update";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -174,6 +176,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 
               {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
+              {tab === "workspace" && <UpdatesCard settings={settings} onChange={setSettings} />}
               {tab === "account" && <OpenHackAccountSettings />}
             </div>
           </div>
@@ -315,6 +318,72 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
         </div>
       </section>
     </>
+  );
+}
+
+/** The installed version, the update button, and the two things OpenHack sends on its own, each with an off switch. */
+function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange: (next: SettingsView) => void }) {
+  const { view, target, error, checking } = useUpdate();
+  const [saveError, setSaveError] = useState<string | null>(null);
+  useEffect(() => { void loadUpdate(); }, []);
+  async function save(patch: { updateCheck?: boolean; telemetry?: boolean }) {
+    setSaveError(null);
+    try {
+      const response = await request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
+      onChange(response.settings);
+      if (patch.updateCheck !== undefined) void loadUpdate();
+    } catch (failure) { setSaveError(errorMessage(failure)); }
+  }
+  const status = !view ? "" : target ? `Updating to ${target}…`
+    : view.available ? `Version ${view.latest} is available.`
+    : view.latest ? "You have the newest version." : "";
+  return (
+    <section className="settings-card">
+      <div className="settings-card-header">
+        <div>
+          <h2>Updates</h2>
+        </div>
+      </div>
+      <div className="settings-rows">
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <span className="settings-row-title">OpenHack {view?.current ?? ""}</span>
+            <span className="settings-row-desc" role="status">
+              {status}
+              {view?.available && !view.canInstall ? ` ${view.reason} Run ${view.command} in a terminal.` : ""}
+            </span>
+          </div>
+          <div className="settings-row-control settings-update-actions">
+            {view?.available && view.canInstall ? (
+              <Button className="button primary" disabled={!!target} onClick={() => void installUpdate()}>
+                {target ? <Spinner size={12} /> : null}
+                {target ? "Updating…" : `Update to ${view.latest}`}
+              </Button>
+            ) : (
+              <Button className="button" disabled={checking || !view} onClick={() => void loadUpdate(true)}>
+                {checking ? <Spinner size={12} /> : <RefreshCw size={12} />}
+                {checking ? "Checking…" : "Check for updates"}
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <label className="settings-row-title" htmlFor="settings-update-check">Check for updates automatically</label>
+            <span className="settings-row-desc">Asks GitHub for the newest OpenHack version a few times a day. Nothing about you or your work is sent.</span>
+          </div>
+          <Checkbox id="settings-update-check" checked={settings.updateCheck !== false} onCheckedChange={checked => void save({ updateCheck: checked })} />
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <label className="settings-row-title" htmlFor="settings-telemetry">Send an anonymous install and update event</label>
+            <span className="settings-row-desc">One event when OpenHack is installed and one when it is updated: the version, operating system and processor type, with a random ID. Nothing about your code, targets or findings.</span>
+          </div>
+          <Checkbox id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
+        </div>
+      </div>
+      <ErrorBanner message={saveError ?? error ?? (view?.state === "idle" ? view.error ?? null : null)} />
+    </section>
   );
 }
 

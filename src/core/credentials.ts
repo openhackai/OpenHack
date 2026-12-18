@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { atomicJson, dataHome, isMissing, privateDirectory, processLock, regularDirectory } from "./files";
+import { LEGACY_CUSTOM_ID } from "../shared/providers";
 
 export const credentialProviders = ["openai", "anthropic", "morph"] as const;
 /** A key slot: one of the fixed API providers, or `custom:<endpoint id>`. */
@@ -30,7 +31,10 @@ export async function readCredentials(home?: string): Promise<ApiCredentials> {
       const text = await file.readFile("utf8");
       try {
         const all = credentialsSchema.parse(JSON.parse(text));
-        // Keep only recognised slots; a legacy or orphaned key is dropped, not fatal.
+        // The key of the early single custom endpoint moves to that endpoint's slot.
+        const legacy = `custom:${LEGACY_CUSTOM_ID}`;
+        if (all.custom && !all[legacy]) all[legacy] = all.custom;
+        // Keep only recognised slots; an orphaned key is dropped, not fatal.
         return Object.fromEntries(Object.entries(all).filter(([key]) => slotName(key)));
       }
       catch { throw new Error("Saved credentials file is invalid. Reconfigure your API connections."); }

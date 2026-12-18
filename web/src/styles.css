@@ -2747,3 +2747,23 @@ button.sidebar-link {
 .new-scan-bar .page-title .icon-button {
   margin-left: -9px;
 }
+.update-notice {
+  max-width: 440px;
+}
+.update-notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.update-notice-error {
+  color: var(--red, var(--fg-2));
+}
+.update-notice-how {
+  color: var(--fg-3);
+  line-height: 18px;
+}
+.update-notice-how code {
+  font-size: 12px;
+  user-select: all;
+}
