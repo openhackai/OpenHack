@@ -4,7 +4,8 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { callCke, notHolyPrices } from "../providers/notholy";
+import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, NOTHOLY_BASE_URL, NOTHOLY_MCP_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -117,7 +118,11 @@ export class LocalWorkspace {
     const settings = settingsSchema.parse({...current, provider, model: chosen, ...(keepReasoning ? {} : {reasoning: undefined})});
     const credentials = await readCredentials(this.home);
     if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
-    return {client: this.clientFactory(settings, effectiveCredentials(credentials)), settings};
+    const effective = effectiveCredentials(credentials), ckeKey = provider === "notholy" ? effective.notholy : undefined;
+    return {
+      client: this.clientFactory(settings, effective), settings,
+      ...(ckeKey ? {cke: (name: string, args: Record<string, unknown>, signal: AbortSignal) => callCke(ckeKey, name, args, signal)} : {}),
+    };
   }
   /** The endpoint a custom provider ref points to, from the current settings. */
   private endpointForRef(ref: ProviderRef, settings: Settings): CustomEndpoint | undefined {
@@ -125,7 +130,7 @@ export class LocalWorkspace {
   }
   /** The saved key slot for a provider ref: the ref itself for the API providers, custom:<id> for endpoints. */
   private keyForRef(ref: ProviderRef, credentials: ApiCredentials): string | undefined {
-    if (ref === "openai" || ref === "anthropic" || ref === "morph") return credentials[ref];
+    if (ref === "openai" || ref === "anthropic" || ref === "morph" || ref === "notholy") return credentials[ref];
     if (isCustomRef(ref)) return credentials[customKeyName(customRefId(ref))];
     return undefined;
   }
@@ -153,7 +158,7 @@ export class LocalWorkspace {
   }
   /**
    * The model pentests run on: the default provider when it can run them (OpenAI,
-   * Morph or a custom endpoint), else the first of those that is connected.
+   * Morph, NotHoly or a custom endpoint), else the first of those that is connected.
    */
   private async pentestModel(choice?: {provider: string; name: string}): Promise<PentestModel> {
     const settings = await this.getConfiguration();
@@ -162,22 +167,22 @@ export class LocalWorkspace {
     const endpoints = settings.customEndpoints ?? [];
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
-    // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
-    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
-    const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
+    // Providers that can run pentests: OpenAI, Morph, NotHoly, and every custom endpoint.
+    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || ref === "notholy" || isCustomRef(ref);
+    const candidates: ProviderRef[] = ["openai", "morph", "notholy", ...endpoints.map(e => customRef(e.id))];
     let provider: ProviderRef | undefined;
     let model: string | undefined;
     if (choice) {
       // A pentest's own model: used as chosen, never swapped for another behind the user's back.
       const ref = choice.provider as ProviderRef;
-      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : choice.provider;
+      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : ref === "notholy" ? "NotHoly" : choice.provider;
       if (!canPentest(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name ?? "a provider"}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
       if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
       provider = ref;
       model = choice.name;
     } else {
       provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph, NotHoly or a custom OpenAI-compatible endpoint. Connect one in Settings."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
@@ -192,6 +197,10 @@ export class LocalWorkspace {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
       const prices = await morphCatalog().then(catalog => morphPrices(catalog, model)).catch(() => undefined);
       return {ok: true, label: "Morph", ref: provider, model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
+    }
+    if (provider === "notholy") {
+      const prices = await notHolyPrices(model);
+      return {ok: true, label: "NotHoly", ref: provider, model, api: "chat_completions", baseUrl: NOTHOLY_BASE_URL, ckeUrl: NOTHOLY_MCP_URL, key: credentials.notholy!, ...(prices ? {prices} : {})};
     }
     const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
     return {
@@ -312,7 +321,7 @@ export class LocalWorkspace {
   private async settingsView(settings: Settings): Promise<SettingsView> {
     const credentials = await readCredentials(this.home);
     const effective = effectiveCredentials(credentials);
-    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
+    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph" || settings.provider === "notholy") && !!effective[settings.provider];
     return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
   }
   /**
@@ -448,6 +457,7 @@ export class LocalWorkspace {
     const cli = settings.provider === "codex" || settings.provider === "claude-code";
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
+    else if (settings.provider === "notholy") prices = await notHolyPrices(settings.model);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
   }

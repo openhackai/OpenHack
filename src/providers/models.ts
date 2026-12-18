@@ -2,9 +2,10 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, NOTHOLY_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
+import { notHolyCatalog } from "./notholy";
 import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
 
 /** The provider refused the API key (HTTP 401). The message never echoes the response. */
@@ -31,6 +32,7 @@ export async function listProviderModels(provider: ProviderRef, options: ModelLi
     case "openai": return openAIModels(options.key, request, signal);
     case "anthropic": return anthropicModels(options.key, request, signal);
     case "morph": return morphModels(options.key, request, signal);
+    case "notholy": return notHolyModels(options.key, request, signal);
     case "codex": return codexModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   }
@@ -150,6 +152,15 @@ async function morphModels(key: string | undefined, request: NonNullable<ModelLi
     if (parent && !parent.model.tools) return [];
     return [{ id, label: parent ? `${parent.model.label} ${parent.suffix}` : id }];
   });
+}
+
+/** NotHoly's catalog is public, so the key is checked on its own: GET /v1/credits is free and answers 401 for a bad key. */
+async function notHolyModels(key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
+  if (!key) throw new Error("Connect a NotHoly API key to list its models.");
+  const check = await request(`${NOTHOLY_BASE_URL}/credits`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal });
+  await check.body?.cancel().catch(() => {});
+  if (check.status === 401) throw new KeyRejectedError("NotHoly rejected the API key. Check it and try again.");
+  return (await notHolyCatalog(request, signal)).map(({ id, label }) => ({ id, label }));
 }
 
 /** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */

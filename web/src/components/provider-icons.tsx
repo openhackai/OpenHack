@@ -7,7 +7,8 @@ import { brandMarks } from "./provider-brand-marks";
  * Official provider marks. Claude and Codex match company/app
  * public/assets/editor-logos (sourced from svgl.app); OpenAI and Anthropic
  * are the published brand marks; Morph is morphllm.com/favicon.svg in its
- * brand green. A custom endpoint uses the plug glyph.
+ * brand green; NotHoly is the mark in notholy.com/favicon.svg. A custom
+ * endpoint uses the plug glyph.
  */
 type Props = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -49,6 +50,9 @@ const CODEX =
 const MORPH =
   "M6.667 22.038C6.687 23.677 8.022 25 9.666 25h2.383c1.545 0 2.72 1.387 2.466 2.911-.201 1.205-1.244 2.089-2.466 2.089h-2.008c-1.466 0-2.718-1.06-2.959-2.507L6.666 25v-2.962zm4.965-22.038c1.371 0 2.554.93 2.895 2.234l.113.531c.34 1.305 1.523 2.235 2.894 2.235h1.598c1.371 0 2.554-.93 2.894-2.234l.114-.531C22.48.93 23.663 0 25.034 0h1.591c1.466 0 2.718 1.06 2.959 2.507l.048.287c.218 1.309 1.27 2.319 2.587 2.484l1.82.227c1.501.188 2.627 1.464 2.627 2.977v13.037c0 1.513-1.126 2.789-2.627 2.976l-1.82.228c-1.316.165-2.369 1.175-2.587 2.484l-.048.287c-.241 1.447-1.493 2.507-2.959 2.507h-2.008c-1.222 0-2.265-.884-2.466-2.089-.254-1.524.921-2.911 2.466-2.911H27c1.657 0 3-1.343 3-3V8c0-1.657-1.343-3-3-3h-2.334c-1.657 0-3 1.343-3 3v9c0 1.657-1.343 3-3 3h-.666c-1.657 0-3-1.343-3-3V8c0-1.657-1.343-3-3-3H9.666C8.01 5 6.666 6.343 6.666 8v17l-4.038-.505C1.127 24.308 0 23.032 0 21.519V8.481c0-1.513 1.127-2.789 2.628-2.976l1.82-.228c1.316-.165 2.368-1.175 2.586-2.484l.048-.287C7.323 1.06 8.575 0 10.041 0h1.591z";
 
+const NOTHOLY =
+  "M1216.05 5.93C1225.16 64.48 1247.2 87.25 1303.85 96.67Q1304.75 97.6 1303.85 98.53C1247.2 107.95 1225.16 130.72 1216.05 189.27Q1215.15 190.2 1214.25 189.27C1205.14 130.72 1183.1 107.95 1126.45 98.53Q1125.55 97.6 1126.45 96.67C1183.1 87.25 1205.14 64.48 1214.25 5.93Q1215.15 5 1216.05 5.93z";
+
 /** Codex in its brand colors (lobehub "codex-color": #B1A7FF → #7A9DFF → #3941FF). */
 function CodexMark(props: Props) {
   const gradient = useId();
@@ -84,6 +88,8 @@ export function ProviderIcon({
       return <CodexMark {...props} />;
     case "morph":
       return <Mark viewBox="0 -3.333 36.666 36.666" d={MORPH} title="Morph" fill="#99D52A" {...props} />;
+    case "notholy":
+      return <Mark viewBox="1122.55 5 185.2 185.2" d={NOTHOLY} title="NotHoly" fill="#F90B2B" {...props} />;
     case "claude-code":
       return (
         <Mark

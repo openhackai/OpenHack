@@ -65,6 +65,7 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | OpenAI API | OpenAI API key | Your API account |
 | Anthropic API | Anthropic API key | Your API account |
 | Morph | Morph API key | Your Morph account |
+| NotHoly | NotHoly API key | Your NotHoly account |
 | Custom endpoint | Any OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
@@ -80,7 +81,12 @@ openhack scan /path/to/project --anthropic
 
 export MORPH_API_KEY='your-api-key'
 openhack scan /path/to/project --provider morph
+
+export NOTHOLY_API_KEY='your-api-key'
+openhack scan /path/to/project --provider notholy
 ```
+
+[NotHoly](https://notholy.com) serves abliterated models: open-weight models whose refusal behavior was removed by editing their weights. The model list and prices are read live from its API. When a NotHoly model answers a Home chat or runs a pentest, it can also search NotHoly's Cybersecurity Knowledge Engine (CKE) for techniques, CVEs and tool references. The CKE is an MCP server that takes the same key, so there is nothing else to set up. Its queries go to NotHoly and may be billed per call, outside the spend limit. Code scans do not use it.
 
 A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID. Scans need a model that supports tool calling.
 
@@ -129,7 +135,7 @@ Only test systems you are authorized to test. Each engagement records who author
 What a pentest needs:
 
 - **Docker**, running (Docker Desktop, OrbStack or Colima). When one is installed but stopped, the Pentests page starts it. When none is installed, the page links to [Docker's install page](https://docs.docker.com/get-started/get-docker/); OpenHack does not download or install Docker for you.
-- **A model** from OpenAI, Morph or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
+- **A model** from OpenAI, Morph, NotHoly or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
 
 Nothing else is installed by hand. The pentest engine runs in its own container, so no Python is needed. Its three images (the engine, the agent's sandbox with a browser and testing tools, and the egress proxy) are downloaded before the first pentest and reused after that; a build that has not been published builds them locally instead.
 
@@ -141,7 +147,7 @@ Many apps send a code or a link by email before a new account can sign in. To te
 
 Signing in is optional, and nothing else in OpenHack needs it. Without it, pentests run as before and skip flows that need email. When signed in, the only things sent to OpenHack are the request for addresses (how many, and a label made from the target's host name) and the checks for new mail. Mail sent to those addresses is received by OpenHack and deleted after seven days. Your source code, findings, reports and model keys stay on your machine. Sign out in the same place; the sign-in is stored in `account.json` in the workspace, readable only by you.
 
-Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph publishes its prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
+Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph and NotHoly publish their prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
 
 ## Terminal commands
 

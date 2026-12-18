@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createToolSet, scanToolArgumentSchemas, scanTools, type ToolSet } from "../harnesses/code-scanning/tools";
 import type { Report } from "../harnesses/code-scanning/types";
 import type { LocalPentests } from "../harnesses/pentest/pentests";
+import { ckeTools } from "../providers/notholy";
 import { listDirectories } from "../server/directories";
 import type { FindingRecord, Settings, SettingsView, StartScanInput, TriagePatch, settingsPatchSchema } from "../shared/contracts";
 import { engagementInputSchema, scopeError, type EngagementInput, type EngagementPatch, type PentestFindingRecord } from "../shared/pentest";
@@ -55,7 +56,7 @@ const specs = [
   { name: "get_pentest_run", description: "One pentest run: state, phase, error, cost and its findings.", args: z.object({ pentest_id: id, run_id: id }) },
   { name: "get_pentest_setup", description: "Whether pentests can run here: Docker, the sandbox images and a pentest-capable model.", args: z.object({}) },
   { name: "get_settings", description: "Default provider and model, workers, steps, reasoning, port, custom instructions and each provider's status.", args: z.object({}) },
-  { name: "list_models", description: "Models a provider offers.", args: z.object({ provider: text(80).describe("openai, anthropic, morph, codex, claude-code or custom:<id>") }) },
+  { name: "list_models", description: "Models a provider offers.", args: z.object({ provider: text(80).describe("openai, anthropic, morph, notholy, codex, claude-code or custom:<id>") }) },
   { name: "list_folders", description: "Subfolders of a local folder, to find a project to scan. Empty path lists the home folder.", args: z.object({ path: text(4096) }) },
   // Acting immediately
   { name: "start_scan", description: "Start a code scan of a local folder. Empty provider and model use the defaults.", args: z.object({ path: text(4096).min(1), provider: text(80), model: text(200) }) },
@@ -97,12 +98,12 @@ export const confirmedTools = new Set<string>(["create_pentest", "update_pentest
 const sourceToolNames = new Set(Object.keys(scanToolArgumentSchemas));
 export const isSourceTool = (name: string) => sourceToolNames.has(name);
 
-/** The dashboard tools, plus the scan's read-only source tools when a project is selected. */
-export function chatToolSet(withSource: boolean): ToolSet {
+/** The dashboard tools, plus the scan's read-only source tools when a project is selected and the CKE when NotHoly answers. */
+export function chatToolSet(withSource: boolean, withCke = false): ToolSet {
   const source = withSource
     ? scanTools.map(tool => ({ name: tool.name, description: `Selected project source: ${tool.description}`, args: scanToolArgumentSchemas[tool.name as keyof typeof scanToolArgumentSchemas] as unknown as z.ZodObject<z.ZodRawShape> }))
     : [];
-  return createToolSet([...specs.map(spec => ({ name: spec.name, description: spec.description, args: spec.args as unknown as z.ZodObject<z.ZodRawShape> })), ...source]);
+  return createToolSet([...specs.map(spec => ({ name: spec.name, description: spec.description, args: spec.args as unknown as z.ZodObject<z.ZodRawShape> })), ...source, ...(withCke ? ckeTools : [])]);
 }
 
 /* ── Links and compact views ────────────────────────────────────────────── */

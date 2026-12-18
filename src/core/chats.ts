@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AgentClient } from "../harnesses/code-scanning/openai";
 import { inventory, useTool } from "../harnesses/code-scanning/project";
 import { buildSourceGraph } from "../harnesses/code-scanning/source-graph";
+import { isCkeTool } from "../providers/notholy";
 import { chatAskSchema, chatDecisionSchema, chatSchema, type Chat, type ChatAction, type ChatAsk, type ChatMessage, type ChatSummary } from "../shared/chat";
 import type { Settings } from "../shared/contracts";
 import { chatOverview, chatToolSet, confirmedTools, isSourceTool, performAction, prepareAction, runChatTool, type ChatActions, type ChatScope } from "./chat-tools";
@@ -13,10 +14,13 @@ import { atomicJson, isMissing, privateDirectory, readRegular, regularDirectory 
 const idSchema = z.string().regex(/^[a-zA-Z0-9-]+$/, "Invalid chat ID.");
 const answerSchema = z.object({ answer: z.string().min(1).max(60000) });
 
+/** Calls a CKE tool (NotHoly's knowledge base); present only when NotHoly answers the message. */
+type CkeCall = (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<string>;
+
 export interface ChatDependencies {
   home: string;
   /** Provider client for a message: the chosen provider, and its model or the given one. */
-  client(provider: ChatAsk["provider"], model?: string): Promise<{ client: AgentClient; settings: Settings }>;
+  client(provider: ChatAsk["provider"], model?: string): Promise<{ client: AgentClient; settings: Settings; cke?: CkeCall }>;
   /** Everything the dashboard can do, for the chat's tools. */
   actions: ChatActions;
 }
@@ -195,12 +199,12 @@ export class LocalChats {
     try {
       const root = ask.root === null ? null : await realpath(resolve(ask.root)).catch(() => { throw new Error("That project folder is invalid or no longer available."); });
       if (root && !(await this.deps.actions.listScans()).some(scan => scan.root === root)) throw new Error("A project must be scanned at least once before you can ask about it.");
-      const { client, settings } = await this.deps.client(ask.provider, ask.model);
+      const { client, settings, cke } = await this.deps.client(ask.provider, ask.model);
       const history = chat.messages.filter(m => m.content.trim() || m.actions?.length).map(m => ({ role: m.role, content: withActions(m) }));
       const answer: ChatMessage = { id: newId(), role: "assistant", content: "", at: now(), state: "pending", steps: [], provider: settings.provider, model: settings.model };
       chat.messages.push({ id: newId(), role: "user", content: ask.message, at: now(), root }, answer);
       await this.save(chat);
-      entry.done = this.answer(chat, answer, { client, settings, root, question: ask.message, history, signal: controller.signal })
+      entry.done = this.answer(chat, answer, { client, settings, cke, root, question: ask.message, history, signal: controller.signal })
         .finally(() => { if (this.running.get(chat.id) === entry) this.running.delete(chat.id); });
       return structuredClone(chat);
     } catch (error) {
@@ -209,7 +213,7 @@ export class LocalChats {
     }
   }
 
-  private async answer(chat: Chat, message: ChatMessage, run: { client: AgentClient; settings: Settings; root: string | null; question: string; history: { role: string; content: string }[]; signal: AbortSignal }): Promise<void> {
+  private async answer(chat: Chat, message: ChatMessage, run: { client: AgentClient; settings: Settings; cke?: CkeCall; root: string | null; question: string; history: { role: string; content: string }[]; signal: AbortSignal }): Promise<void> {
     let lastSave = 0;
     const step = (text: string) => {
       message.steps = [...(message.steps ?? []), text];
@@ -233,7 +237,7 @@ export class LocalChats {
       const result = await run.client.run({
         name: "OpenHack chat",
         system: CHAT_SYSTEM,
-        tools: chatToolSet(!!project),
+        tools: chatToolSet(!!project, !!run.cke),
         prompt: chatPrompt({ root: run.root, scope, overview, files: project ? [...project.files.keys()] : [], history: run.history, question: run.question }),
         schema: answerSchema,
         // API providers return the Markdown answer as text; the CLIs keep their JSON envelope.
@@ -249,6 +253,10 @@ export class LocalChats {
           }
           return (async () => {
             try {
+              if (run.cke && isCkeTool(name)) {
+                step(name === "cke_search" ? `Searched the CKE for “${String(args.query)}”` : "Read a CKE document");
+                return await run.cke(name, args, run.signal);
+              }
               if (confirmedTools.has(name)) {
                 const prepared = await prepareAction(actions, name, args, scope);
                 const action: ChatAction = { id: newId(), ...prepared, state: "pending" };
