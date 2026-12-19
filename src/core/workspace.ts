@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -163,7 +163,7 @@ export class LocalWorkspace {
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
     // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
-    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
+    const canPentest = canRunPentests;
     const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
     let provider: ProviderRef | undefined;
     let model: string | undefined;
@@ -177,7 +177,11 @@ export class LocalWorkspace {
       model = choice.name;
     } else {
       provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      if (!provider) {
+        const blocked = statuses.filter(status => status.ready && !canPentest(status.id)).map(status => providerLabel(status.id, endpoints));
+        const note = blocked.length ? ` ${blocked.join(", ")} cannot run pentests.` : "";
+        return {ok: false, detail: `Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings.${note}`};
+      }
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
