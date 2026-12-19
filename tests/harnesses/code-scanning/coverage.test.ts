@@ -349,7 +349,8 @@ test("a defect described before an omitted review retry is carried into recovery
       const reviews=reviewed(o.prompt);
       expect(reviews.length).toBe(2);
       if(attempt===1)return o.schema.parse({findings:[],reviews:[{...reviews[0]!,defect:"unreported",reason:earlierReason}]});
-      return o.schema.parse({findings:[],reviews:reviews.map(r=>({...r,defect:"none"}))});
+      expect(o.prompt).toContain(earlierReason);
+      return o.schema.parse({findings:[],reviews:reviews.map((r,i)=>({...r,defect:"none",outstanding:i===0?"unreported":"none"}))});
     }};
     await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
     const e=report.execution!;
@@ -380,7 +381,8 @@ test("an earlier unreported defect is kept when a retry reports a different defe
       const reviews=reviewed(o.prompt);
       expect(reviews.length).toBe(2);
       if(attempt===1)return o.schema.parse({findings:[],reviews:[{...reviews[0]!,defect:"unreported",reason:earlierReason}]});
-      return o.schema.parse({findings:[],reviews:reviews.map((r,i)=>({...r,defect:i===0?"reported":"none",reason:i===0?"Reported a different defect in a.ts.":r.reason}))});
+      expect(o.prompt).toContain(earlierReason);
+      return o.schema.parse({findings:[],reviews:reviews.map((r,i)=>({...r,defect:i===0?"reported":"none",outstanding:i===0?"unreported":"none",reason:i===0?"Reported a different defect in a.ts.":r.reason}))});
     }};
     await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
     const e=report.execution!;
@@ -405,8 +407,9 @@ test("a resumed recovery can clear its earlier unreported defect by reporting it
       if(o.name==="Recon")return o.schema.parse(recon);
       if(["Advocacy","Validation","Judgment"].includes(o.name))return o.schema.parse({verdict:"rejected",severity:"medium",reason:"Fixture"});
       if(o.name.startsWith("Recover ")){
+        if(recoveryReports)expect(o.prompt).toContain("Recovery described an unfiled defect.");
         return o.schema.parse(recoveryReports
-          ?{findings:[finding],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported"}))}
+          ?{findings:[finding],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported",outstanding:"accounted"}))}
           :{findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:"Recovery described an unfiled defect."}))});
       }
       return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:"Initial review described an unfiled defect."}))});
@@ -421,6 +424,40 @@ test("a resumed recovery can clear its earlier unreported defect by reporting it
     expect(report.execution!.tasks.filter(t=>t.recovered).length).toBe(3);
     expect(report.execution!.tasks.filter(t=>t.recoveryOf).every(t=>t.state==="complete" && t.reviews?.[0]?.defect==="reported")).toBe(true);
     expect(report.findings.map(f=>f.title)).toEqual(["Unchecked order lookup"]);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("a resumed recovery cannot clear an earlier defect it did not account for", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-resume-other-defect-"));
+  try {
+    await writeFile(join(root,"orders.ts"),"export async function GET(id: string) {\n  return db.order.findUnique({ where: { id } });\n}\n");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    const earlierReason="Recovery described a missing rate limit.";
+    let resumed=false, recoverPrompts=0;
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover ")){
+        if(resumed){
+          recoverPrompts++;
+          expect(o.prompt).toContain(earlierReason);
+          return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported",outstanding:"unreported",reason:"Reported a different defect."}))});
+        }
+        return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:earlierReason}))});
+      }
+      return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:"Initial review described an unfiled defect."}))});
+    }};
+    const run=()=>scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    await run();
+    expect(report.state).toBe("partial");
+    resumed=true;
+    await run();
+    expect(report.state).toBe("partial");
+    expect(recoverPrompts).toBe(3);
+    const recoveries=report.execution!.tasks.filter(t=>t.recoveryOf);
+    expect(recoveries.every(t=>t.state==="limited" && t.reviews?.[0]?.defect==="unreported")).toBe(true);
+    expect(recoveries.every(t=>t.reviews?.[0]?.reason.includes(earlierReason))).toBe(true);
+    expect(report.execution!.tasks.filter(t=>t.recovered).length).toBe(0);
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
