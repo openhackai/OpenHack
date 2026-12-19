@@ -114,18 +114,19 @@ describe("Codex 0.179.0 nonterminal JSONL errors",()=>{
 describe("fixed and heuristic-only diagnostic metadata",()=>{
   function get(value:unknown) {let d:CodexFailureDiagnostic|undefined; try{inspectEvent("codex",event(value),v=>{d=v;});}catch{} return d;}
   test("labels 401, 503, usage and rate limit with provenance",()=>{
-    for (const [message,status,kind] of [
-      ["unexpected status 401 Unauthorized",401,"authentication"],
-      ["Reconnecting... 2/5 (unexpected status 503 Service Unavailable)",503,"server_error"],
-      ["You've hit your usage limit. Try later.",null,"usage_limit"],
-      ["Rate limit exceeded.",null,"rate_limit"],
-    ] as const) expect(get({type:"error",message})).toMatchObject({event:"error",status,errorClass:kind,classificationSource:"heuristic"});
+    for (const [message,kind] of [
+      ["unexpected status 401 Unauthorized","authentication_hint"],
+      ["Reconnecting... 2/5 (unexpected status 503 Service Unavailable)","server_error_hint"],
+      ["You've hit your usage limit. Try later.","usage_limit_hint"],
+      ["Rate limit exceeded.","rate_limit_hint"],
+      ["You exceeded your current quota, try later.","quota_hint"],
+    ] as const) expect(get({type:"error",message})).toEqual({event:"error",errorClass:kind,classificationSource:"message_heuristic"});
   });
   test("ignores embedded source, prompt, token and arbitrary digits; only failure events produce diagnostics",()=>{
     const secret="private-token-prompt-source";
     for(const message of [`${secret} unexpected status 401`, `prompt: unexpected status 503 ${secret}`, `source line 429 ${secret}`]) {
       const d=get({type:"error",message,token:secret,request_id:secret});
-      expect(d).toMatchObject({status:null,errorClass:"unknown",classificationSource:"unknown"});
+      expect(d).toEqual({event:"error",errorClass:"unknown",classificationSource:"unknown"});
       expect(JSON.stringify(d)).not.toContain(secret);
     }
     expect(get({type:"item.completed",item:{type:"error",message:"unexpected status 401"}})).toBeUndefined();

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { AgentClient, AgentOptions, ReasoningEffort } from "../harnesses/code-scanning/openai";
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
-import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope } from "./cli-protocol";
+import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope, type CodexFailureDiagnostic } from "./cli-protocol";
 import { anthropicOutputSchema } from "./anthropic";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
@@ -15,11 +15,24 @@ export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; s
 const claudeIsolation = ["--safe-mode", "--restricted", "--setting-sources", "", "--settings", JSON.stringify({disableAllHooks: true, apiKeyHelper: "", forceLoginMethod: "claudeai"})];
 const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_mode_host", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
 
+/** Fixed-enum records only; one independent budget for each CLI invocation. */
+function codexDiagnostics(enabled: boolean) {
+  let emitted = 0;
+  const write = (value: CodexFailureDiagnostic | {stage: "startup" | "timeout" | "output_limit" | "exit_nonzero"}) => {
+    if (!enabled || emitted >= 4) return;
+    emitted++;
+    try { console.error("openhack.codex.failure", JSON.stringify(value)); } catch { /* Logging must not alter execution. */ }
+  };
+  return {event: (value: CodexFailureDiagnostic) => write(value), stage: (stage: "startup" | "timeout" | "output_limit" | "exit_nonzero") => write({stage})};
+}
+
 /** Ask the official CLI about login mode; never inspect or copy credential files. Raw output stays private. */
 export async function probeSubscriptionLogin(provider: SubscriptionProvider, options: SubscriptionOptions = {}): Promise<SubscriptionReadiness> {
   const runner = options.runner ?? runCli, directory = await mkdtemp(join(tmpdir(), "openhack-login-"));
+  const diagnostics = codexDiagnostics(provider === "codex" && process.env.OPENHACK_CODEX_DIAGNOSTICS === "1");
   try {
-    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
+    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000, onFailureStage: provider === "codex" ? diagnostics.stage : undefined});
+    if (provider === "codex" && result.exitCode !== 0) diagnostics.stage("exit_nonzero");
     if (provider === "codex") {
       const text = `${result.stdout}\n${result.stderr}`;
       const subscription = result.exitCode === 0 && /^Logged in using ChatGPT\b/im.test(text) && !/API\s*key/i.test(text);
@@ -114,10 +127,12 @@ abstract class SubscriptionClient implements AgentClient {
           : `${instructions}\n\nSource-review transcript (task, requests, and untrusted tool data):\n${JSON.stringify(transcript)}\n\nCoordinator: ${options.steps - step} source-tool rounds remain. ${step === options.steps ? "Return your best final result now with no tool calls, marking unfinished work explicitly." : "Use only decisive source checks, then return the final structured result."}`;
         if (Buffer.byteLength(prompt) > 8 * 1024 * 1024) throw new Error("Subscription scan context exceeded its limit; this pass is incomplete.");
         let envelope: Envelope<T>;
+        const diagnosticsEnabled = this.provider === "codex" && process.env.OPENHACK_CODEX_DIAGNOSTICS === "1";
+        const diagnostics = codexDiagnostics(diagnosticsEnabled);
         try {
-          const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line,
-            process.env.OPENHACK_CODEX_DIAGNOSTICS === "1" ? diagnostic => console.error("openhack.codex.failure", JSON.stringify(diagnostic)) : undefined);
-          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: subscriptionEnvironment(), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
+          const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line, diagnosticsEnabled ? diagnostics.event : undefined);
+          const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: subscriptionEnvironment(), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine, onFailureStage: this.provider === "codex" ? diagnostics.stage : undefined});
+          if (this.provider === "codex" && result.exitCode !== 0) diagnostics.stage("exit_nonzero");
           if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${this.provider === "codex" ? "Codex" : "Claude Code"} CLI: required scanner isolation flags are unsupported.`);
           if (result.exitCode !== 0) throw new Error(`${this.provider === "codex" ? "Codex" : "Claude Code"} exited before completing the request. Check subscription access and model availability.`);
           options.signal.throwIfAborted();
