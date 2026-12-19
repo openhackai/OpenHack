@@ -50,10 +50,11 @@ function resolveCommand(command: string, env: NodeJS.ProcessEnv): string {
     if (existsSync(cmdShim)) {
       try {
         const content = require("node:fs").readFileSync(cmdShim, "utf8");
-        const match = content.match(/"([^"]*\.exe)"/);
-        if (match) {
-          const resolved = match[1].replace(/%dp0%/g, dir + "\\");
-          if (existsSync(resolved)) return resolved;
+        const matches = [...content.matchAll(/"([^"]*\.exe)"/g)];
+        for (const match of matches) {
+          const raw = match[1].replace(/%dp0%/g, dir + "\\");
+          if (/[\\/]node(\.exe)?$/i.test(raw)) continue;
+          if (existsSync(raw)) return raw;
         }
       } catch {}
     }
