@@ -175,15 +175,35 @@ Progress goes to stderr; `--json` writes the final report to stdout. Scan exit c
 
 Ctrl+C saves a checkpoint for a terminal scan. Use Stop for a dashboard scan. Resume requires the same source snapshot; after changing the source, start a new scan. `openhack dashboard stop` checkpoints scans owned by that dashboard before shutting it down.
 
+### Dashboard network access
+
+The dashboard defaults to `http://127.0.0.1:6969`. Use `--host ADDRESS` with `openhack`, `openhack dashboard`, or `openhack dashboard start` to select a bind address. `--host` takes precedence over `OPENHACK_HOST`, followed by the last saved binding for that workspace and port. Use a local IPv4 or IPv6 address, `localhost`, `0.0.0.0` for all IPv4 interfaces, or `::` for all IPv6 interfaces.
+
+Non-loopback bindings require HTTPS and a dashboard password. Supply PEM file paths when you first configure the binding.
+
+```sh
+OPENHACK_DASHBOARD_TLS_CERT=/path/to/server.pem \
+OPENHACK_DASHBOARD_TLS_KEY=/path/to/server-key.pem \
+OPENHACK_DASHBOARD_TLS_CA=/path/to/ca.pem \
+openhack dashboard start --host 192.168.1.25 --no-open
+```
+
+Open `https://192.168.1.25:6969` using the server's actual IP. The certificate must list that IP in its subject alternative names, and the browser must trust its issuer. `OPENHACK_DASHBOARD_TLS_CA` is needed when the local CLI does not already trust the issuer. For wildcard binds, use an interface IP in the browser and also include the CLI's health-check IP in the certificate (`127.0.0.1` for `0.0.0.0`, or `::1` for `::`).
+
+Use the username `openhack` and the generated `tls.password` in `~/.openhack/dashboard-6969.binding.json`. The file is owner-only on Unix and contains the saved host, certificate paths, and password. Background starts and update restarts reuse these settings. To go back to loopback, run `openhack dashboard stop` and then `openhack dashboard start --host 127.0.0.1`.
+
+Every remote dashboard request, including requests for assets and API reads, requires authentication. The server accepts only configured host addresses, rejects requests from other origins, and requires JSON plus the dashboard client header for changes.
+
 ## Data and source handling
 
-OpenHack listens on loopback and stores its workspace under `~/.openhack`:
+OpenHack stores its workspace under `~/.openhack`.
 
 ```text
 settings.json
 credentials.json
 account.json              # the optional OpenHack sign-in, when you use it
 dashboard-<port>.json
+dashboard-<port>.binding.json  # saved dashboard binding and remote password, when configured
 dashboard-<port>.log
 projects/<project-hash>/
   project.json
@@ -254,7 +274,7 @@ Development uses the same workspace unless you override `OPENHACK_HOME`. To repl
 Validation does not call paid model APIs:
 
 ```sh
-bun run check          # Types, deterministic tests, production build
+bun run check          # Types, deterministic tests (including TLS via openssl), production build
 bun run test:package   # Extracted package and dashboard lifecycle
 bun audit
 ```

@@ -1,21 +1,24 @@
-/** Only the dashboard served by this loopback process may issue browser requests. */
-export function localRequestError(request: Request, port: number, devOrigins: readonly string[] = []): string | undefined {
-  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-  if (port === 80) {
-    hosts.add("127.0.0.1");
-    hosts.add("localhost");
-  }
-  const host = request.headers.get("host") ?? new URL(request.url).host;
-  if (!hosts.has(host.toLowerCase())) return "This dashboard only accepts requests addressed to localhost.";
+import { timingSafeEqual } from "node:crypto";
+
+/** Only the configured dashboard authority may issue browser requests. */
+export function localRequestError(request: Request, hosts: ReadonlySet<string>, protocol: "http" | "https", devOrigins: readonly string[]): string | undefined {
+  const host = (request.headers.get("host") ?? new URL(request.url).host).toLowerCase();
+  if (!hosts.has(host)) return "This dashboard only accepts requests addressed to its configured host.";
 
   const origin = request.headers.get("origin");
-  if (origin && ![...hosts].some(value => origin === `http://${value}`) && !devOrigins.includes(origin)) {
+  if (origin && origin !== new URL(`${protocol}://${host}`).origin && !devOrigins.includes(origin)) {
     return "Requests from another website are not allowed.";
   }
   if (request.headers.get("sec-fetch-site") === "cross-site" && !(origin && devOrigins.includes(origin))) {
     return "Requests from another website are not allowed.";
   }
   return undefined;
+}
+
+export function matchesSecret(supplied: string | null, expected: string): boolean {
+  const value = Buffer.from(supplied ?? "");
+  const secret = Buffer.from(expected);
+  return value.length === secret.length && timingSafeEqual(value, secret);
 }
 
 export function mutationRequestError(request: Request): string | undefined {

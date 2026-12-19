@@ -10,7 +10,7 @@ export function parseCli(args: string[]) {
     json: { type: "boolean" }, "no-open": { type: "boolean" }, all: { type: "boolean" },
     openai: { type: "boolean" }, anthropic: { type: "boolean" },
     codex: { type: "boolean" }, "claude-code": { type: "boolean" },
-    provider: { type: "string" }, port: { type: "string" }, home: { type: "string" }, model: { type: "string" },
+    provider: { type: "string" }, port: { type: "string" }, host: { type: "string" }, home: { type: "string" }, model: { type: "string" },
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
     context: { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
     severity: { type: "string" },
@@ -34,7 +34,7 @@ const aliases: Record<string, string> = { history: "scans", list: "findings", se
 export const commandName = (name?: string): string | undefined => name === undefined ? undefined : aliases[name] ?? name;
 const commands: Record<string, { usage: string; description: string; flags: string[]; min: number; max: number }> = {
   scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "fail-on", "json"], min: 0, max: 1 },
-  dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "no-open", "json"], min: 0, max: 1 },
+  dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nHost: --host ADDRESS overrides OPENHACK_HOST. Default: 127.0.0.1. Non-loopback requires HTTPS and authentication.\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "host", "no-open", "json"], min: 0, max: 1 },
   scans: { usage: "scans [directory] [--all] [--json]", description: "List scans for the current directory. Supply a path for another project,\nor --all for all projects. Alias: history.", flags: ["all", "json"], min: 0, max: 1 },
   findings: { usage: "findings [directory] [--all] [--severity LEVEL] [--state STATE] [--json]", description: "List current findings for the current directory, a supplied path, or --all projects.\nSeverity: critical, high, medium, low. State: open, resolved, dismissed.\nAlias: list.", flags: ["all", "severity", "state", "json"], min: 0, max: 1 },
   show: { usage: "show <scan-id> [--json]", description: "Show a saved scan from any project.", flags: ["json"], min: 1, max: 1 },
@@ -51,7 +51,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
 /** Reject ignored options/extra arguments before touching storage or starting work. */
 export function validateCli(positionals: string[], values: CliValues): void {
   const name = commandName(positionals[0]);
-  const definition = name === undefined ? { flags: ["port", "no-open"], min: 0, max: 0, usage: "[--port PORT] [--no-open]" } : commands[name];
+  const definition = name === undefined ? { flags: ["port", "host", "no-open"], min: 0, max: 0, usage: "[--port PORT] [--host ADDRESS] [--no-open]" } : commands[name];
   if (!definition) throw new Error(`Unknown command: ${safe(name)}. Use openhack help.`);
   const allowed = new Set(["home", "help", "version", ...definition.flags]);
   for (const key of Object.keys(values)) if (!allowed.has(key)) throw new Error(`--${safe(key)} is not supported here. Use openhack help ${name ?? ""}.`);
@@ -83,6 +83,7 @@ export const help = `OpenHack — local source scanning and findings
 Usage: openhack [command] [options]
 
 Run openhack to open the local dashboard, starting it in the background if needed.
+Dashboard binding: --host ADDRESS or OPENHACK_HOST (default 127.0.0.1).
 
   scan [directory]             Scan the current directory or a supplied project
   scans [directory]            Scan history for this directory (--all for all)

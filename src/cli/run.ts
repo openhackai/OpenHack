@@ -3,6 +3,7 @@ import { providerStatuses } from "../providers";
 import { providerDefinitions } from "../shared/providers";
 import { LocalWorkspace } from "../core/workspace";
 import { runDashboard, startDashboardBackground, getDashboardStatus, stopDashboard } from "./dashboard";
+import { selectedDashboardHost } from "./dashboard-binding";
 import { readCredentials } from "../core/credentials";
 import { rank, severities, statuses } from "../harnesses/code-scanning/types";
 import { settingsPatchSchema } from "../shared/contracts";
@@ -38,7 +39,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     await prepare();
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
-    const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
+    const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"], host: selectedDashboardHost(values.host)});
     console.log(`OpenHack dashboard: ${dashboard.url}`);
     return;
   }
@@ -48,14 +49,14 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const action = positionals[1];
     if (action !== "status" && action !== "stop") await prepare();
     if (action === "start") {
-      const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
+      const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"], host: selectedDashboardHost(values.host)});
       return console.log(`OpenHack dashboard: ${dashboard.url}`);
     }
     if (action === "status" || action === "stop") {
-      const status = await (action === "stop" ? stopDashboard(workspace, port) : getDashboardStatus(workspace, port));
+      const status = await (action === "stop" ? stopDashboard(workspace, port, selectedDashboardHost(values.host)) : getDashboardStatus(workspace, port, selectedDashboardHost(values.host)));
       return values.json ? json(status) : console.log(`Dashboard: ${status.state} · ${status.url}${status.detail ? `\n${safe(status.detail)}` : ""}`);
     }
-    return runDashboard(workspace, port, values["no-open"]);
+    return runDashboard(workspace, port, values["no-open"], selectedDashboardHost(values.host));
   }
   if (command === "update") {
     const updater = new Updater({home: workspace.home});
@@ -67,6 +68,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? (await workspace.getConfiguration()).port);
     const dashboard = await getDashboardStatus(workspace, port);
     // Updating restarts the dashboard, which would stop work in progress.
+    if (dashboard.state === "occupied") throw new Error(dashboard.detail);
     if (dashboard.activeScans > 0) throw new Error("A scan or pentest is running. Update when it finishes.");
     if (!view.canInstall) throw new Error(`${view.reason} To update, run: ${view.command}`);
     console.log(`Downloading OpenHack ${view.latest}…`);
