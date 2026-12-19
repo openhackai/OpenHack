@@ -19,14 +19,15 @@ describe("safe Codex failure diagnostics", () => {
   test("classifies error and turn.failed using bounded fields only", () => {
     for (const type of ["error", "turn.failed"] as const) {
       const {diagnostics, failure} = inspect({type, error: {status: 429, code: "rate_limit_exceeded", message: "secret-token prompt target source"}, prompt: "secret-token"});
-      expect(diagnostics).toEqual([{event: type, status: 429, errorClass: "rate_limit"}]);
-      expect(String(failure)).toContain("could not complete");
+      expect(diagnostics).toEqual([{event: type, status: 429, statusSource: "structured", errorClass: "rate_limit", classificationSource: "structured"}]);
+      if (type === "turn.failed") expect(String(failure)).toContain("could not complete");
+      else expect(failure).toBeUndefined();
       expect(JSON.stringify(diagnostics)).not.toContain("secret-token");
     }
   });
   test("recognizes a narrowly formatted status and fixed class from message without copying it", () => {
     const {diagnostics} = inspect({type: "turn.failed", error: {message: "unexpected status 429: usage limit exceeded; sensitive-prompt"}});
-    expect(diagnostics).toEqual([{event: "turn.failed", status: 429, errorClass: "rate_limit"}]);
+    expect(diagnostics).toEqual([{event: "turn.failed", status: 429, statusSource: "heuristic", errorClass: "throttled", classificationSource: "heuristic"}]);
     expect(JSON.stringify(diagnostics)).not.toContain("sensitive-prompt");
   });
   test("rejects untrusted string fields and does not report nonfailure events", () => {
@@ -36,7 +37,7 @@ describe("safe Codex failure diagnostics", () => {
       {type: "turn.completed", error: {status: 429}},
     ]) expect(inspect(event).diagnostics).toEqual([]);
     const {diagnostics} = inspect({type: "error", status: "429", error: {status: "429", code: "sk-sensitive-token", message: "source line 429 secret-token"}, request_id: "secret-token"});
-    expect(diagnostics).toEqual([{event: "error", status: null, errorClass: "unknown"}]);
+    expect(diagnostics).toEqual([{event: "error", status: null, statusSource: "unknown", errorClass: "unknown", classificationSource: "unknown"}]);
     expect(JSON.stringify(diagnostics)).not.toContain("secret-token");
   });
   test("reporting failure cannot change provider behavior", () => {
@@ -60,7 +61,7 @@ describe("safe Codex failure diagnostics", () => {
         await expect(client.run({name:"test", prompt:"secret prompt", schema:z.object({answer:z.string()}), signal:new AbortController().signal, steps:0, onTool() {}, onEvent() {}, onUsage() {}})).rejects.toThrow("Codex could not complete");
         expect(lines.length).toBe(enabled ? 1 : 0);
       }
-      expect(lines[0]).toBe('openhack.codex.failure {"event":"turn.failed","status":429,"errorClass":"rate_limit"}');
+      expect(lines[0]).toBe('openhack.codex.failure {"event":"turn.failed","status":429,"statusSource":"structured","errorClass":"throttled","classificationSource":"heuristic"}');
       expect(lines.join(" ")).not.toContain("secret-token");
       expect(lines.join(" ")).not.toContain("secret prompt");
     } finally {
@@ -86,13 +87,13 @@ describe("safe Codex failure diagnostics", () => {
   test("real subprocess stream captures only failure metadata and still stops the child", async () => {
     const dir = await mkdtemp(join(tmpdir(), "openhack-diagnostic-test-"));
     try {
-      const event = JSON.stringify({type:"error", error:{status_code:503, code:"server_error", message:"secret-token prompt source"}});
+      const event = JSON.stringify({type:"turn.failed", error:{status_code:503, code:"server_error", message:"secret-token prompt source"}});
       await writeFile(join(dir, "codex"), `#!/bin/sh\nprintf '%s\\n' '${event}'\nexec /bin/sleep 15\n`, {mode: 0o700});
       const diagnostics: CodexFailureDiagnostic[] = [];
       const start = Date.now();
       await expect(runCli({command:"codex", args:[], cwd:dir, env:{PATH:dir}, signal:new AbortController().signal, onStdoutLine: line => inspectEvent("codex", line, item => diagnostics.push(item))})).rejects.toThrow("Codex could not complete");
       expect(Date.now()-start).toBeLessThan(10000);
-      expect(diagnostics).toEqual([{event:"error", status:503, errorClass:"server_error"}]);
+      expect(diagnostics).toEqual([{event:"turn.failed", status:503, statusSource:"structured", errorClass:"server_error", classificationSource:"structured"}]);
       expect(JSON.stringify(diagnostics)).not.toContain("secret-token");
     } finally { await rm(dir, {recursive:true, force:true}); }
   });

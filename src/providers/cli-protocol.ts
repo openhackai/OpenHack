@@ -23,34 +23,21 @@ function parsed(line: string): JsonRecord | undefined {
 
 export interface CodexFailureDiagnostic {
   event: "error" | "turn.failed";
-  status: number | null;
-  errorClass: "rate_limit" | "authentication" | "permission" | "server_error" | "unknown";
+  errorClass: "rate_limit_hint" | "usage_limit_hint" | "quota_hint" | "authentication_hint" | "server_error_hint" | "unknown";
+  classificationSource: "message_heuristic" | "unknown";
 }
 
-/** Produce only fixed labels and a bounded status; never retain arbitrary provider text or IDs. */
+/** Codex 0.179.0's JSONL does not expose a typed status: never export numbers or arbitrary text. */
 function codexFailureDiagnostic(event: JsonRecord): CodexFailureDiagnostic {
   const nested = record(event.error);
-  // Accept only numeric aliases; a non-numeric early alias must not hide a valid later one.
-  let status: number | null = null;
-  for (const candidate of [nested?.status, nested?.status_code, nested?.http_status, event.status, event.status_code, event.http_status]) {
-    if (typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) { status = candidate; break; }
-  }
   const message = (typeof nested?.message === "string" ? nested.message : typeof event.message === "string" ? event.message : "").slice(0, 4096);
-  if (status === null) {
-    const match = /\b(?:unexpected status|http status|status code)\s*[:=]?\s*([1-5]\d\d)\b/i.exec(message);
-    if (match) status = Number(match[1]);
-  }
-  const code = nested?.code ?? event.code;
   let errorClass: CodexFailureDiagnostic["errorClass"] = "unknown";
-  // A known structured code outranks message text; only unknown/missing codes use the heuristic.
-  if (code === "rate_limit_exceeded") errorClass = "rate_limit";
-  else if (code === "authentication_error") errorClass = "authentication";
-  else if (code === "permission_denied") errorClass = "permission";
-  else if (code === "server_error") errorClass = "server_error";
-  else if (code === undefined || code === null) {
-    if (/\b(?:rate limit|usage limit|quota exceeded|too many requests)\b/i.test(message)) errorClass = "rate_limit";
-  }
-  return {event: event.type as CodexFailureDiagnostic["event"], status, errorClass};
+  if (/^(?:You've|You have) hit your usage limit(?:[.!]|$)/.test(message)) errorClass = "usage_limit_hint";
+  else if (/^Rate limit (?:exceeded|reached)(?:[.!]|$)/.test(message)) errorClass = "rate_limit_hint";
+  else if (/^You exceeded your current quota(?:[,.!]|$)/.test(message)) errorClass = "quota_hint";
+  else if (/^(?:unexpected status |Reconnecting\.\.\. [1-9]\d{0,2}\/[1-9]\d{0,2} \(unexpected status )401 Unauthorized(?:[: )]|$)/.test(message)) errorClass = "authentication_hint";
+  else if (/^(?:unexpected status |Reconnecting\.\.\. [1-9]\d{0,2}\/[1-9]\d{0,2} \(unexpected status )503 Service Unavailable(?:[: )]|$)/.test(message)) errorClass = "server_error_hint";
+  return {event: event.type as CodexFailureDiagnostic["event"], errorClass, classificationSource: errorClass === "unknown" ? "unknown" : "message_heuristic"};
 }
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
 export function inspectEvent(provider: "codex" | "claude", line: string, onCodexFailure?: (diagnostic: CodexFailureDiagnostic) => void): void {
@@ -67,7 +54,9 @@ export function inspectEvent(provider: "codex" | "claude", line: string, onCodex
       if (onCodexFailure) {
         try { onCodexFailure(codexFailureDiagnostic(event)); } catch { /* Diagnostics must not change failure behavior. */ }
       }
-      throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+      // In Codex 0.179.0 a top-level error can precede a successful retry.
+      // The final response must still complete and pass the schema check.
+      if (event.type === "turn.failed") throw new Error("Codex could not complete this request. Check subscription access and model availability.");
     }
   } else {
     if (!["system", "assistant", "user", "result", "rate_limit_event"].includes(String(event.type))) throw new Error("Claude Code emitted an unsupported event; the scan was stopped.");
@@ -181,6 +170,8 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
   for (const event of events) {
     if (provider === "codex") {
       const item = record(event.item);
+      if (event.type === "turn.started") { completed = false; text = undefined; }
+      if (event.type === "error") { if (completed) text = undefined; completed = false; }
       if (event.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") text = item.text;
       if (event.type === "turn.completed") {
         completed = true; const usage = record(event.usage);
