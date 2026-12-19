@@ -392,6 +392,38 @@ test("an earlier unreported defect is kept when a retry reports a different defe
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
+test("a resumed recovery can clear its earlier unreported defect by reporting it", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-resume-recovery-"));
+  try {
+    await writeFile(join(root,"orders.ts"),"export async function GET(id: string) {\n  return db.order.findUnique({ where: { id } });\n}\n");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    let recoveryReports=false;
+    const finding={title:"Unchecked order lookup",severity:"medium" as const,cwe:"CWE-639",file:"orders.ts",line:2,endLine:2,
+      evidence:"return db.order.findUnique({ where: { id } });",summary:"No ownership check",dataFlow:"id to findUnique",impact:"Read an order",remediation:"Scope by owner"};
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(["Advocacy","Validation","Judgment"].includes(o.name))return o.schema.parse({verdict:"rejected",severity:"medium",reason:"Fixture"});
+      if(o.name.startsWith("Recover ")){
+        return o.schema.parse(recoveryReports
+          ?{findings:[finding],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported"}))}
+          :{findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:"Recovery described an unfiled defect."}))});
+      }
+      return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"unreported",reason:"Initial review described an unfiled defect."}))});
+    }};
+    const run=()=>scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    await run();
+    expect(report.state).toBe("partial");
+    expect(report.execution!.tasks.filter(t=>t.recoveryOf && t.state==="limited").length).toBe(3);
+    recoveryReports=true;
+    await run();
+    expect(report.state).toBe("complete");
+    expect(report.execution!.tasks.filter(t=>t.recovered).length).toBe(3);
+    expect(report.execution!.tasks.filter(t=>t.recoveryOf).every(t=>t.state==="complete" && t.reviews?.[0]?.defect==="reported")).toBe(true);
+    expect(report.findings.map(f=>f.title)).toEqual(["Unchecked order lookup"]);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
 test("recovery succeeds after an assignment exhausts its omitted-review retries", async () => {
   const root=await mkdtemp(join(tmpdir(),"openhack-review-recover-"));
   try {
