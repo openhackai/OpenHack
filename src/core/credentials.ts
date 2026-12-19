@@ -5,13 +5,13 @@ import { z } from "zod";
 import { atomicJson, dataHome, isMissing, privateDirectory, processLock, regularDirectory } from "./files";
 import { LEGACY_CUSTOM_ID } from "../shared/providers";
 
-export const credentialProviders = ["openai", "anthropic", "morph"] as const;
+export const credentialProviders = ["openai", "anthropic", "morph", "notholy"] as const;
 /** A key slot: one of the fixed API providers, or `custom:<endpoint id>`. */
 export type CredentialProvider = typeof credentialProviders[number] | `custom:${string}`;
 /** Saved keys, keyed by slot. Custom endpoints appear as `custom:<id>`. */
-export type ApiCredentials = { openai?: string; anthropic?: string; morph?: string } & Record<string, string | undefined>;
+export type ApiCredentials = { openai?: string; anthropic?: string; morph?: string; notholy?: string } & Record<string, string | undefined>;
 /** The environment variable that overrides each saved key. Custom endpoints have none. */
-export const credentialVariables: Record<string, string> = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", morph: "MORPH_API_KEY" };
+export const credentialVariables: Record<string, string> = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", morph: "MORPH_API_KEY", notholy: "NOTHOLY_API_KEY" };
 const slotSchema = z.string().refine(value => (credentialProviders as readonly string[]).includes(value) || /^custom:[a-f0-9-]{36}$/.test(value), "Unknown credential slot.");
 const keySchema = z.string().trim().min(1).max(8192).regex(/^[^\s\u0000-\u001f\u007f]+$/);
 const slotName = (key: string) => (credentialProviders as readonly string[]).includes(key) || /^custom:[a-f0-9-]{36}$/.test(key);
@@ -49,6 +49,7 @@ export function effectiveCredentials(saved: ApiCredentials = {}, env: NodeJS.Pro
     openai: env.OPENAI_API_KEY?.trim() || saved.openai,
     anthropic: env.ANTHROPIC_API_KEY?.trim() || saved.anthropic,
     morph: env.MORPH_API_KEY?.trim() || saved.morph,
+    notholy: env.NOTHOLY_API_KEY?.trim() || saved.notholy,
   };
 }
 

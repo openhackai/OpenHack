@@ -80,6 +80,34 @@ test("a Home chat answers with the scan provider, reads source, and keeps histor
   expect((await fetch(`${app.url}/api/chats/${chat.id}`)).status).toBe(404);
 });
 
+test("a Home chat can search the CKE only when NotHoly answers", async () => {
+  const offered: boolean[] = [];
+  const client: AgentClient = { async run<T>(options: AgentOptions<T>) {
+    const cke = !!options.tools!.argumentSchema("cke_search");
+    offered.push(cke);
+    return options.schema.parse({ answer: cke ? String(await options.onTool("cke_search", { query: "ssrf", limit: 3 })) : "No CKE." });
+  } };
+  const app = await fixture(client);
+  const key = process.env.NOTHOLY_API_KEY, realFetch = globalThis.fetch;
+  process.env.NOTHOLY_API_KEY = "fixture-notholy-key";
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.notholy.com/mcp");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-notholy-key");
+    return Response.json({ result: { content: [{ type: "text", text: "SSRF Prevention Cheat Sheet" }] } });
+  }) as typeof fetch;
+  try {
+    const asked = await app.workspace.createChat({ message: "How is SSRF fixed?", provider: "notholy", root: null });
+    const answered = await settled(app.workspace, asked.id);
+    expect(answered.messages[1]).toMatchObject({ state: "complete", content: "SSRF Prevention Cheat Sheet", steps: ["Searched the CKE for “ssrf”"] });
+    const other = await app.workspace.createChat({ message: "How is SSRF fixed?", provider: "openai", root: null });
+    expect((await settled(app.workspace, other.id)).messages[1]!.content).toBe("No CKE.");
+    expect(offered).toEqual([true, false]);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (key === undefined) delete process.env.NOTHOLY_API_KEY; else process.env.NOTHOLY_API_KEY = key;
+  }
+});
+
 test("a Home chat only reads projects that were scanned, and can be stopped", async () => {
   const client: AgentClient = { async run<T>(options: AgentOptions<T>) {
     await new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true }));

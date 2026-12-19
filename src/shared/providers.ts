@@ -1,17 +1,22 @@
 import { z } from "zod";
 
-export const providerIds = ["openai", "anthropic", "morph", "codex", "claude-code"] as const;
+export const providerIds = ["openai", "anthropic", "morph", "notholy", "codex", "claude-code"] as const;
 export type ProviderId = typeof providerIds[number];
 export const providerDefinitions: Record<ProviderId, {label: string; defaultModel: string; description: string; pentests: boolean}> = {
   openai: {label: "OpenAI API", defaultModel: "gpt-5-mini", description: "Uses your OpenAI API key. Billed to your OpenAI API account.", pentests: true},
   anthropic: {label: "Anthropic API", defaultModel: "claude-sonnet-4-6", description: "Uses your Anthropic API key. Billed to your Anthropic API account.", pentests: false},
   morph: {label: "Morph", defaultModel: "morph-glm53-744b", description: "Uses your Morph API key. Open models served by Morph, billed to your Morph account.", pentests: true},
+  notholy: {label: "NotHoly", defaultModel: "notholy-vector", description: "Uses your NotHoly API key. Abliterated open-weight models served by NotHoly, billed to your NotHoly account. Chats and pentests can also search its security knowledge base (CKE).", pentests: true},
   codex: {label: "Codex", defaultModel: "gpt-6-sol", description: "Uses your installed Codex CLI and its existing login. ChatGPT plan limits or API billing apply based on that login.", pentests: false},
   "claude-code": {label: "Claude Code", defaultModel: "claude-opus-4-8", description: "Uses your installed Claude Code CLI and its Claude login. Your plan's usage limits apply.", pentests: false},
 };
 
 /** Morph's OpenAI-compatible API. */
 export const MORPH_BASE_URL = "https://api.morphllm.com/v1";
+
+/** NotHoly's OpenAI-compatible API, and the MCP server for its knowledge base (same key). */
+export const NOTHOLY_BASE_URL = "https://api.notholy.com/v1";
+export const NOTHOLY_MCP_URL = "https://api.notholy.com/mcp";
 
 /**
  * A custom endpoint: where it is, which OpenAI API it speaks, and how it takes

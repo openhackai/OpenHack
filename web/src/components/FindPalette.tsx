@@ -33,7 +33,7 @@ const PAGES: { page: Page; label: string; icon: ReactNode }[] = [
 
 /** Settings sections, each a deep link into the Settings page's tabs. */
 const SETTINGS: { label: string; href: string; keywords: string; icon: ReactNode }[] = [
-  { label: "Provider settings", href: routeHash("settings"), keywords: "provider model api key claude codex openai anthropic morph custom endpoint default", icon: <IconNavSettings size={16} /> },
+  { label: "Provider settings", href: routeHash("settings"), keywords: "provider model api key claude codex openai anthropic morph notholy custom endpoint default", icon: <IconNavSettings size={16} /> },
   { label: "System instructions", href: routeHash("settings", "instructions"), keywords: "system instructions prompt heading", icon: <File size={16} /> },
   { label: "Limits", href: routeHash("settings", "limits"), keywords: "limits max agents workers spend budget cost pentest time request rate", icon: <IconNavSettings size={16} /> },
   { label: "Workspace settings", href: routeHash("settings", "workspace"), keywords: "workspace port home folder data location restart", icon: <IconNavSettings size={16} /> },
