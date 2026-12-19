@@ -366,7 +366,33 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, sourceReviewSchema);
           taskSignal.throwIfAborted();
           const keys = new Set((task.segments ?? []).map(segmentKey));
-          task.reviews = result.reviews.filter(review => keys.has(review.key));
+          const previousReviews = new Map<string, NonNullable<AgentTask["reviews"]>[number]>();
+          for (const key of keys) {
+            const matches = (task.reviews ?? []).filter(review => review.key === key);
+            if (matches.length === 1) previousReviews.set(key, matches[0]!);
+          }
+          const currentReviews = result.reviews.filter(review => keys.has(review.key));
+          const mergedReviews: NonNullable<AgentTask["reviews"]> = [];
+          for (const key of keys) {
+            const matches = currentReviews.filter(review => review.key === key);
+            const latest = matches.length === 1 ? matches[0] : undefined;
+            const earlier = previousReviews.get(key);
+            const carriedDefect = earlier?.status === "reviewed" && earlier.defect === "unreported";
+            const latestReported = latest?.status === "reviewed" && latest.defect === "reported";
+            // A retry must not erase a defect a previous attempt described but
+            // never filed, even if the retry now claims there is nothing to report.
+            if (carriedDefect && !latestReported) {
+              const reason = latest?.status === "reviewed" && latest.defect === "unreported" && latest.reason !== earlier!.reason
+                ? `${earlier!.reason}\nRetry assessment: ${latest.reason}`.slice(0, 1500)
+                : earlier!.reason;
+              mergedReviews.push({ ...earlier!, reason });
+            } else if (latest) {
+              mergedReviews.push(latest);
+            } else if (earlier) {
+              mergedReviews.push(earlier);
+            }
+          }
+          task.reviews = mergedReviews;
           for (const submitted of result.findings) {
             const f = canonicalizeEvidence(submitted, project!);
             const reason = checkEvidence(f, project!);
@@ -394,7 +420,6 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           if (missingReviews.length && retries < 3) {
             reviewRetries.set(task.id, retries + 1);
             task.state = "queued";
-            task.reviews = undefined;
             event(task.id, `The response omitted review entries for ${missingReviews.length} source objective(s); retrying this assignment (${retries + 1}/3).`, "warning");
             return;
           }
