@@ -378,14 +378,14 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             const latest = matches.length === 1 ? matches[0] : undefined;
             const earlier = previousReviews.get(key);
             const carriedDefect = earlier?.status === "reviewed" && earlier.defect === "unreported";
-            const latestReported = latest?.status === "reviewed" && latest.defect === "reported";
             // A retry must not erase a defect a previous attempt described but
-            // never filed, even if the retry now claims there is nothing to report.
-            if (carriedDefect && !latestReported) {
-              const reason = latest?.status === "reviewed" && latest.defect === "unreported" && latest.reason !== earlier!.reason
-                ? `${earlier!.reason}\nRetry assessment: ${latest.reason}`.slice(0, 1500)
-                : earlier!.reason;
-              mergedReviews.push({ ...earlier!, reason });
+            // never filed, even if the retry now claims there is nothing to report
+            // or reports a different defect in the same segment.
+            if (carriedDefect) {
+              const retryAssessment = latest?.status === "reviewed" && latest.defect !== "none" && latest.reason !== earlier!.reason
+                ? `\nRetry assessment: ${latest.reason}`
+                : "";
+              mergedReviews.push({ ...earlier!, defect: "unreported", reason: `${earlier!.reason}${retryAssessment}`.slice(0, 1500) });
             } else if (latest) {
               mergedReviews.push(latest);
             } else if (earlier) {

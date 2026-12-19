@@ -362,6 +362,36 @@ test("a defect described before an omitted review retry is carried into recovery
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
+test("an earlier unreported defect is kept when a retry reports a different defect", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-different-defect-"));
+  try {
+    await writeFile(join(root,"a.ts"),"export const a = true;");
+    await writeFile(join(root,"b.ts"),"export const b = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>(), recoverPrompts:string[]=[];
+    const earlierReason="The a.ts review described a missing rate limit.";
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover ")){
+        recoverPrompts.push(o.prompt);
+        return o.schema.parse({findings:[],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported"}))});
+      }
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      const reviews=reviewed(o.prompt);
+      expect(reviews.length).toBe(2);
+      if(attempt===1)return o.schema.parse({findings:[],reviews:[{...reviews[0]!,defect:"unreported",reason:earlierReason}]});
+      return o.schema.parse({findings:[],reviews:reviews.map((r,i)=>({...r,defect:i===0?"reported":"none",reason:i===0?"Reported a different defect in a.ts.":r.reason}))});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("complete");
+    expect(e.tasks.filter(t=>t.recoveryOf).length).toBe(3);
+    expect(recoverPrompts.length).toBe(3);
+    for(const prompt of recoverPrompts)expect(prompt).toContain(earlierReason);
+    expect(e.events.some(ev=>ev.text.includes("1 described defect(s) were not filed"))).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
 test("recovery succeeds after an assignment exhausts its omitted-review retries", async () => {
   const root=await mkdtemp(join(tmpdir(),"openhack-review-recover-"));
   try {
