@@ -27,10 +27,15 @@ export const huntSchema = z.object({ findings: z.array(candidateSchema).max(12) 
  * defect sends the segment to a recovery agent that files it.
  */
 export const reviewDefects = ["none", "reported", "unreported"] as const;
-const segmentReviewSchema = z.object({ key: z.string(), status: z.enum(["reviewed", "unreviewed"]), reason: z.string().min(1).max(1500) });
+const segmentReviewSchema = z.object({
+  key: z.string().describe("Exact REVIEW KEY supplied for the source segment."),
+  status: z.enum(["reviewed", "unreviewed"]),
+  reason: z.string().min(1).max(1500),
+});
 /** What a research agent returns. `defect` is required of the model. */
 export const sourceReviewSchema = huntSchema.extend({
-  reviews: z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects) })).max(32),
+  reviews: z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects) })).max(32)
+    .describe("Exactly one entry for every assigned REVIEW KEY, even when findings is empty."),
 });
 /** Reviews as stored; checkpoints written before `defect` existed lack it. */
 const storedReviewsSchema = z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects).optional() })).max(32);

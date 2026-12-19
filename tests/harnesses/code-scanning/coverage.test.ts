@@ -209,6 +209,147 @@ test("recovery replaces a parent budget warning with the remaining source blocke
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
+test("omitted review entries retry the same assignment instead of stopping the scan", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-retry-"));
+  try {
+    await writeFile(join(root,"app.ts"),"export const safe = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover "))throw new Error("No recovery agent should be needed for an omitted review entry.");
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      return o.schema.parse({findings:[],reviews:attempt===1?[]:reviewed(o.prompt)});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("complete");
+    expect(e.tasks.filter(t=>t.recoveryOf)).toEqual([]);
+    expect(e.tasks.filter(t=>t.role==="research").every(t=>t.state==="complete")).toBe(true);
+    expect(e.events.some(ev=>ev.actor!=="coordinator" && ev.text.includes("omitted review entries") && ev.text.includes("retrying"))).toBe(true);
+    expect(coverageSummary(report).completed).toBe(3);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("omitted review entries stop retrying and fall back to recovery", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-retry-limit-"));
+  try {
+    await writeFile(join(root,"app.ts"),"export const safe = true;");
+    const report=newReport(root,"test"); let researchCalls=0;
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      researchCalls++;
+      return o.schema.parse({findings:[],reviews:[]});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("partial");
+    expect(e.tasks.filter(t=>t.recoveryOf).length).toBe(3);
+    // Three original assignments, each retried three times, then one recovery per assignment with the same bound.
+    expect(researchCalls).toBe(3 * 4 * 2);
+    expect(e.events.filter(ev=>ev.text.includes("retrying this assignment")).length).toBe(3 * 3 * 2);
+    expect(coverageSummary(report).reasons.join(" ")).toContain("3 agent(s) left source objectives unreviewed");
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("a partially omitted review response retries and completes every objective", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-partial-"));
+  try {
+    await writeFile(join(root,"a.ts"),"export const a = true;");
+    await writeFile(join(root,"b.ts"),"export const b = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover "))throw new Error("No recovery agent should be needed.");
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      const reviews=reviewed(o.prompt);
+      expect(reviews.length).toBe(2);
+      return o.schema.parse({findings:[],reviews:attempt===1?reviews.slice(0,1):reviews});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("complete");
+    expect(e.tasks.filter(t=>t.recoveryOf)).toEqual([]);
+    expect(e.tasks.filter(t=>t.role==="research").every(t=>t.state==="complete" && t.reviews?.length===2)).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("unknown or duplicate review keys are retried as omitted reviews", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-keys-"));
+  try {
+    await writeFile(join(root,"app.ts"),"export const safe = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover "))throw new Error("No recovery agent should be needed.");
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      const reviews=reviewed(o.prompt);
+      const first=o.name.startsWith("Access")?[{...reviews[0]!,key:"not-assigned.ts@0:1"}]
+        :o.name.startsWith("Input")?[...reviews,...reviews]:[];
+      return o.schema.parse({findings:[],reviews:attempt===1?first:reviews});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("complete");
+    expect(e.tasks.filter(t=>t.recoveryOf)).toEqual([]);
+    expect(e.events.filter(ev=>ev.text.includes("omitted review entries")).length).toBe(3);
+    expect(e.tasks.filter(t=>t.role==="research").every(t=>t.reviews?.length===1)).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("retrying an omitted review response keeps findings reported in the first attempt", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-findings-"));
+  try {
+    await writeFile(join(root,"orders.ts"),"export async function GET(id: string) {\n  return db.order.findUnique({ where: { id } });\n}\n");
+    const report=newReport(root,"test"), attempts=new Map<string,number>();
+    const finding={title:"Unchecked order lookup",severity:"medium" as const,cwe:"CWE-639",file:"orders.ts",line:2,endLine:2,
+      evidence:"return db.order.findUnique({ where: { id } });",summary:"No ownership check",dataFlow:"id to findUnique",impact:"Read an order",remediation:"Scope by owner"};
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(["Advocacy","Validation","Judgment"].includes(o.name))return o.schema.parse({verdict:"rejected",severity:"medium",reason:"Fixture"});
+      if(o.name.startsWith("Recover "))throw new Error("No recovery agent should be needed.");
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      return o.schema.parse({findings:[finding],reviews:attempt===1?[]:reviewed(o.prompt).map(r=>({...r,defect:"reported"}))});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!, research=e.tasks.filter(t=>t.role==="research");
+    expect(report.state).toBe("complete");
+    expect(report.findings).toHaveLength(1);
+    expect(research.length).toBe(3);
+    for(const task of research){
+      expect(task.state).toBe("complete");
+      expect(task.findingIds).toHaveLength(1);
+      expect(task.reviews).toHaveLength(1);
+    }
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("recovery succeeds after an assignment exhausts its omitted-review retries", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-recover-"));
+  try {
+    await writeFile(join(root,"app.ts"),"export const safe = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover "))return o.schema.parse({findings:[],reviews:reviewed(o.prompt)});
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      return o.schema.parse({findings:[],reviews:[]});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("complete");
+    expect(e.tasks.filter(t=>t.recoveryOf).length).toBe(3);
+    expect(e.tasks.filter(t=>t.recovered).length).toBe(3);
+    expect(e.tasks.filter(t=>t.role==="research" && !t.recoveryOf).every(t=>t.state==="complete" && t.recovered)).toBe(true);
+    expect(coverageSummary(report).completed).toBe(3);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
 test("production entry points take priority over test files containing api/lib paths", async () => {
   const { sourcePriority } = await import("../../../src/harnesses/code-scanning/coverage");
   expect(sourcePriority("app/api/route.ts")).toBeLessThan(sourcePriority("__tests__/api/route.test.ts"));
