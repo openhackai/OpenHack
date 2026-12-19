@@ -115,7 +115,8 @@ abstract class SubscriptionClient implements AgentClient {
         if (Buffer.byteLength(prompt) > 8 * 1024 * 1024) throw new Error("Subscription scan context exceeded its limit; this pass is incomplete.");
         let envelope: Envelope<T>;
         try {
-          const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line);
+          const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line,
+            process.env.OPENHACK_CODEX_DIAGNOSTICS === "1" ? diagnostic => console.error("openhack.codex.failure", JSON.stringify(diagnostic)) : undefined);
           const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: subscriptionEnvironment(), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
           if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${this.provider === "codex" ? "Codex" : "Claude Code"} CLI: required scanner isolation flags are unsupported.`);
           if (result.exitCode !== 0) throw new Error(`${this.provider === "codex" ? "Codex" : "Claude Code"} exited before completing the request. Check subscription access and model availability.`);
