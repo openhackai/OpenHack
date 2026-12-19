@@ -86,7 +86,7 @@ export NOTHOLY_API_KEY='your-api-key'
 openhack scan /path/to/project --provider notholy
 ```
 
-[NotHoly](https://notholy.com) serves abliterated models: open-weight models whose refusal behavior was removed by editing their weights. The model list and prices are read live from its API. When a NotHoly model answers a Home chat or runs a pentest, it can also search NotHoly's Cybersecurity Knowledge Engine (CKE) for techniques, CVEs and tool references. The CKE is an MCP server that takes the same key, so there is nothing else to set up. Its queries go to NotHoly and may be billed per call, outside the spend limit. Code scans do not use it.
+[NotHoly](https://notholy.com) serves abliterated models: open-weight models whose refusal behavior was removed by editing their weights. The model list and prices are read live from its API. When a NotHoly model answers a Home chat or runs a pentest, it can also search NotHoly's Cybersecurity Knowledge Engine (CKE) for techniques, CVEs and tool references. The CKE is an MCP server that takes the same key, so there is nothing else to set up. Its queries go to NotHoly and may be billed per call, outside the spend limit; a pentest run makes at most 100. Code scans do not use it.
 
 A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID. Scans need a model that supports tool calling.
 
