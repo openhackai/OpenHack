@@ -295,12 +295,12 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
       <section className="settings-card">
         <div className="settings-card-header">
           <div>
-            <h2>Code scans</h2>
+            <h2>Code scans and pentests</h2>
             <p>Ceilings, not targets: a scan starts only the agents it has work for and slows down on its own when the provider rate-limits.</p>
           </div>
         </div>
         <div className="settings-rows">
-          <LimitRow title="Max agents at once" desc="From 1 to 100. Codex and Claude Code run at most 8, since each agent is a program on this machine." value={settings.workers} min={1} max={100} onSave={(workers) => scan({ workers })} />
+          <LimitRow title="Max agents at once" desc="From 1 to 100. A pentest runs with this many testers at once, capped at 8. Codex and Claude Code run at most 8, since each agent is a program on this machine." value={settings.workers} min={1} max={100} onSave={(workers) => scan({ workers })} />
           <LimitRow title="Max spend per scan" desc="From $1 to $1,000. The scan stops starting agents at this amount; Resume continues it. Applies where the model's prices are known (Morph, and listed OpenAI models); Codex and Claude Code use your plan." value={settings.maxScanUsd ?? SCAN_SPEND_FALLBACK} min={1} max={1000} step={5} digits={2} suffix="USD" onSave={(maxScanUsd) => scan({ maxScanUsd })} />
         </div>
       </section>
