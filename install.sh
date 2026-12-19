@@ -6,8 +6,8 @@ set -eu
 
 fail() { printf 'OpenHack: %s\n' "$*" >&2; exit 1; }
 usage() {
-  printf '%s\n' 'Usage: install.sh [--version 2.1.0] [--install-dir /absolute/path]' \
-    'Defaults: version 2.1.0, installation in $HOME/.local/bin.'
+  printf '%s\n' 'Usage: install.sh [--version 2.1.1] [--install-dir /absolute/path]' \
+    'Defaults: version 2.1.1, installation in $HOME/.local/bin.'
 }
 cleanup() {
   [ -z "${work:-}" ] || rm -rf "$work"
@@ -28,7 +28,7 @@ download() {
     --connect-timeout 15 --max-time 300 --retry 3 -fsSL "$1" -o "$2"
 }
 main() {
-  version=2.1.0
+  version=2.1.1
   install_dir=${HOME:?HOME must be set}/.local/bin
   work=
   pending=
@@ -42,7 +42,7 @@ main() {
   done
   # Release names become URL and archive path components; accept stable v2+ only.
   printf '%s\n' "$version" | awk -F. 'NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $1 < 2 {exit 1} END {if (NR != 1) exit 1}' \
-    || fail 'Use a stable version such as 2.1.0 (v2 or newer).'
+    || fail 'Use a stable version such as 2.1.1 (v2 or newer).'
   case "$install_dir" in /*) ;; *) fail '--install-dir must be an absolute path' ;; esac
   case "$(uname -s)" in
     Darwin) platform=darwin ;;
