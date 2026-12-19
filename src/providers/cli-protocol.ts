@@ -30,8 +30,11 @@ export interface CodexFailureDiagnostic {
 /** Produce only fixed labels and a bounded status; never retain arbitrary provider text or IDs. */
 function codexFailureDiagnostic(event: JsonRecord): CodexFailureDiagnostic {
   const nested = record(event.error);
-  const statusValue = nested?.status ?? nested?.status_code ?? nested?.http_status ?? event.status ?? event.status_code ?? event.http_status;
-  let status = typeof statusValue === "number" && Number.isInteger(statusValue) && statusValue >= 100 && statusValue <= 599 ? statusValue : null;
+  // Accept only numeric aliases; a non-numeric early alias must not hide a valid later one.
+  let status: number | null = null;
+  for (const candidate of [nested?.status, nested?.status_code, nested?.http_status, event.status, event.status_code, event.http_status]) {
+    if (typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) { status = candidate; break; }
+  }
   const message = (typeof nested?.message === "string" ? nested.message : typeof event.message === "string" ? event.message : "").slice(0, 4096);
   if (status === null) {
     const match = /\b(?:unexpected status|http status|status code)\s*[:=]?\s*([1-5]\d\d)\b/i.exec(message);
@@ -39,10 +42,14 @@ function codexFailureDiagnostic(event: JsonRecord): CodexFailureDiagnostic {
   }
   const code = nested?.code ?? event.code;
   let errorClass: CodexFailureDiagnostic["errorClass"] = "unknown";
-  if (code === "rate_limit_exceeded" || /\b(?:rate limit|usage limit|quota exceeded|too many requests)\b/i.test(message)) errorClass = "rate_limit";
+  // A known structured code outranks message text; only unknown/missing codes use the heuristic.
+  if (code === "rate_limit_exceeded") errorClass = "rate_limit";
   else if (code === "authentication_error") errorClass = "authentication";
   else if (code === "permission_denied") errorClass = "permission";
   else if (code === "server_error") errorClass = "server_error";
+  else if (code === undefined || code === null) {
+    if (/\b(?:rate limit|usage limit|quota exceeded|too many requests)\b/i.test(message)) errorClass = "rate_limit";
+  }
   return {event: event.type as CodexFailureDiagnostic["event"], status, errorClass};
 }
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
