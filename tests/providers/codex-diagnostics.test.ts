@@ -69,6 +69,20 @@ describe("safe Codex failure diagnostics", () => {
       else process.env.OPENHACK_CODEX_DIAGNOSTICS = previous;
     }
   });
+  test("a known structured code outranks conflicting message text", () => {
+    for (const [code, expected] of [["authentication_error", "authentication"], ["permission_denied", "permission"], ["server_error", "server_error"], ["rate_limit_exceeded", "rate_limit"]] as const) {
+      const {diagnostics} = inspect({type: "turn.failed", error: {code, message: "too many requests: quota exceeded"}});
+      expect(diagnostics).toEqual([{event: "turn.failed", status: null, errorClass: expected}]);
+    }
+    const {diagnostics} = inspect({type: "error", error: {code: "opaque-provider-code", message: "too many requests"}});
+    expect(diagnostics).toEqual([{event: "error", status: null, errorClass: "unknown"}]);
+  });
+  test("a non-numeric early alias cannot hide a valid numeric status", () => {
+    expect(inspect({type: "error", error: {status: "failed", status_code: 503}}).diagnostics).toEqual([{event: "error", status: 503, errorClass: "unknown"}]);
+    expect(inspect({type: "error", status: "failed", error: {status_code: 401}}).diagnostics).toEqual([{event: "error", status: 401, errorClass: "unknown"}]);
+    expect(inspect({type: "error", error: {status: "503", http_status: 429}}).diagnostics).toEqual([{event: "error", status: 429, errorClass: "unknown"}]);
+    expect(inspect({type: "error", error: {status: 600, status_code: 99}}).diagnostics).toEqual([{event: "error", status: null, errorClass: "unknown"}]);
+  });
   test("real subprocess stream captures only failure metadata and still stops the child", async () => {
     const dir = await mkdtemp(join(tmpdir(), "openhack-diagnostic-test-"));
     try {
