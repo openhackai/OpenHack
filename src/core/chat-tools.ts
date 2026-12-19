@@ -64,7 +64,7 @@ const specs = [
   { name: "update_finding", description: "Triage a finding: set its status and/or replace its note.", args: z.object({
     key: id.max(400), status: z.enum(["unchanged", "open", "resolved", "dismissed"]), note: text(10000), set_note: z.boolean().describe("true to replace the note with `note`"),
   }) },
-  { name: "update_settings", description: "Change settings. Empty strings and 0 leave a field unchanged. The port takes effect after a restart. workers is the most agents a scan runs at once; max_scan_usd the most one scan run may spend; the pentest_ values are the limits new pentests start with (time is the whole run).", args: z.object({
+  { name: "update_settings", description: "Change settings. Empty strings and 0 leave a field unchanged. The port takes effect after a restart. workers is the most agents a scan or testers a pentest runs at once (a pentest caps at 8); max_scan_usd the most one scan run may spend; the pentest_ values are the limits new pentests start with (time is the whole run).", args: z.object({
     provider: text(80), model: text(200), workers: z.number().int().min(0).max(100), max_scan_usd: z.number().min(0).max(1000),
     pentest_max_minutes: z.number().min(0).max(480), pentest_max_usd: z.number().min(0).max(1000), pentest_max_requests_per_second: z.number().min(0).max(100),
     reasoning: z.enum(["unchanged", "default", "none", "minimal", "low", "medium", "high", "xhigh"]),

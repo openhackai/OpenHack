@@ -13,7 +13,7 @@ export const settingsSchema = z.object({
   models: z.record(z.string(), modelSchema).optional(),
   /** Saved custom OpenAI-compatible endpoints; each is the provider ref `custom:<id>`. */
   customEndpoints: customEndpointsSchema.optional(),
-  /** The most agents a scan runs at once; the scanner starts only as many as it has work for. */
+  /** The most agents a code scan or testers a pentest runs at once (a pentest caps at the engine's 8). */
   workers: z.number().int().min(1).max(100),
   /** The most a scan may spend on the model per run, where the model's prices are known. */
   maxScanUsd: z.number().min(1).max(1000).optional(),
