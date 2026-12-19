@@ -28,6 +28,19 @@ OpenHack must stay fully usable with no account: scanning, pentesting, findings 
 - **Install and update event** (`src/core/telemetry.ts`). The only telemetry: one event on install and one per update, carrying the version, the previous version, the operating system, the processor type and a random per-install ID. Never add another event or another property, and never send paths, targets, providers, models, findings or usage. It is documented in the README and in `openhack --help`, and is off with `telemetry` set to false, `OPENHACK_TELEMETRY=0`, `DO_NOT_TRACK`, in CI and in source checkouts, and a failure never blocks anything. It goes to OpenHack's own collector, which stores the event and its arrival time and no address; the collector and its dashboard are private and are not part of this repository, and no credential for either belongs here.
 - Tests use a fake app (`tests/account.test.ts`) and a fake mailbox (`engine/tests/test_mailbox.py`); automated tests must not call the OpenHack app, GitHub or the analytics host.
 
+## Pentest safeguards
+
+These exist so a pentest is only run with permission and so a target's owner can recognise and block it. Do not remove, weaken, bypass or make optional any of them, and do not add a setting, flag, environment variable or code path that turns one off. A change that touches one must keep it at least as strict. If a task seems to need one relaxed, stop and ask the maintainers.
+
+- **Authorization confirmation.** An engagement cannot be saved or run without `authorization.confirmed: true` (`src/shared/pentest.ts`), and the engine refuses to start without it and a named authorizer (`engine/src/ph4/engagement.py`).
+- **Consent screens.** The dashboard states the conditions in red where consent is given and asks again when the target or scope changes (`NewPentest.tsx`, `PentestForm.tsx`). Every way of starting or resuming a run from the dashboard goes through the second ask, `PentestConsentDialog` (`web/src/pages/pentests/PentestConsent.tsx`): its box starts unticked each time and the run starts only from it. A new way to start or resume a run must go through it too. The Assistant's pentest actions stay behind their approval cards (`confirmedTools` in `src/core/chat-tools.ts`).
+- **Traffic marker.** Every request a pentest sends carries `X-OpenHack-Engagement: <engagement id>` (`engine/src/ph4/marker.py`). The egress proxy sets it on plain HTTP and replaces any value the tester set (`engine/docker/egress_proxy.py`); the sandbox's curl, Python, ffuf and browser send it inside HTTPS. Keep the header name, keep it on every client the sandbox has, and give any tool added to the sandbox image the same marking.
+- **Scope and pacing.** The sandbox's only exit is the proxy, which refuses hosts outside the engagement's scope, refuses internal addresses a name later resolves to, and paces requests. Bare wildcard scopes are rejected.
+- **Non-destructive default.** `rules.destructive` is false unless the owner sets it, and the shell guard (`guardrails.refuse_damage`) applies to every caller.
+- **The record.** Who confirmed authorization, the scope and the engagement id are stored with every run.
+
+Tests cover each of these (`engine/tests/test_marker.py`, `test_guardrails.py`, the engagement and proxy tests). Do not delete or loosen those tests to make a change pass.
+
 ## CLI and UI contract
 
 - `openhack` opens the local dashboard, starting it in the background when needed.
