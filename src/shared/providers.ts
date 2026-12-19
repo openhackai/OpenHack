@@ -6,7 +6,7 @@ export const providerDefinitions: Record<ProviderId, {label: string; defaultMode
   openai: {label: "OpenAI API", defaultModel: "gpt-5-mini", description: "Uses your OpenAI API key. Billed to your OpenAI API account.", pentests: true},
   anthropic: {label: "Anthropic API", defaultModel: "claude-sonnet-4-6", description: "Uses your Anthropic API key. Billed to your Anthropic API account.", pentests: false},
   morph: {label: "Morph", defaultModel: "morph-glm53-744b", description: "Uses your Morph API key. Open models served by Morph, billed to your Morph account.", pentests: true},
-  notholy: {label: "NotHoly", defaultModel: "notholy-vector-1214", description: "Uses your NotHoly API key. Abliterated open-weight models served by NotHoly, billed to your NotHoly account. Chats and pentests can also search its security knowledge base (CKE).", pentests: true},
+  notholy: {label: "NotHoly", defaultModel: "notholy-vector", description: "Uses your NotHoly API key. Abliterated open-weight models served by NotHoly, billed to your NotHoly account. Chats and pentests can also search its security knowledge base (CKE).", pentests: true},
   codex: {label: "Codex", defaultModel: "gpt-6-sol", description: "Uses your installed Codex CLI and its existing login. ChatGPT plan limits or API billing apply based on that login.", pentests: false},
   "claude-code": {label: "Claude Code", defaultModel: "claude-opus-4-8", description: "Uses your installed Claude Code CLI and its Claude login. Your plan's usage limits apply.", pentests: false},
 };
