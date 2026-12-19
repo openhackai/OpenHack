@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { delimiter, join } from "node:path";
 import { existsSync } from "node:fs";
 
