@@ -52,7 +52,7 @@ test("local startup, timeout, output cap, and exit diagnostics have only fixed s
       const probe=async(timeoutMs:number)=>probeSubscriptionLogin("codex",{runner:request=>runCli({...request,cwd:dir,env:{PATH:dir},timeoutMs})});
       await probe(200);
       await writeFile(join(dir,"codex"),"#!/bin/sh\nexec /bin/sleep 10\n",{mode:0o700}); await probe(100);
-      await writeFile(join(dir,"codex"),"#!/bin/sh\n/usr/bin/python3 -c 'import sys; sys.stderr.write(\"private-token-345\"*(1024*1024))'\n",{mode:0o700}); await probe(5000);
+      await writeFile(join(dir,"codex"),"#!/bin/sh\n" + Bun.which("python3") + " -c 'import sys; sys.stderr.write(\"private-token-345\"*(1024*1024))'\n",{mode:0o700}); await probe(5000);
       const client=new CodexClient("test",undefined,{runner:async request=>request.args.includes("status") ? {stdout:"Logged in using ChatGPT",stderr:"",exitCode:0} : {stdout:"",stderr:"private-token-456",exitCode:567}});
       await expect(client.run(options())).rejects.toThrow("exited before completing");
       expect(lines).toEqual(['openhack.codex.failure {"stage":"startup"}','openhack.codex.failure {"stage":"timeout"}','openhack.codex.failure {"stage":"output_limit"}','openhack.codex.failure {"stage":"exit_nonzero"}']);
