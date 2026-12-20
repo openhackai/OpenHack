@@ -1,6 +1,6 @@
 import { projectOptions } from "../project-options";
 import { Button } from "../components/controls/Button";
-import { Checkbox } from "../components/controls/Checkbox";
+import { Switch } from "../components/controls/Switch";
 import { Select } from "../components/controls/Select";
 import { GitHub, Globe, RefreshCw } from "../components/nucleo-icons";
 import { routeHash } from "../App";
@@ -49,7 +49,7 @@ export function FindingsPage({
       </div>
       <div className="actions">
         <label className="checkbox-label">
-          <Checkbox
+          <Switch
             checked={includeRejected}
             onCheckedChange={setIncludeRejected}
             aria-label="Include rejected findings"

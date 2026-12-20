@@ -17,7 +17,7 @@ import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
-import { Checkbox } from "../components/controls/Checkbox";
+import { Switch } from "../components/controls/Switch";
 import { installUpdate, loadUpdate, useUpdate } from "../update";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
@@ -372,14 +372,14 @@ function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange:
             <label className="settings-row-title" htmlFor="settings-update-check">Check for updates automatically</label>
             <span className="settings-row-desc">Asks GitHub for the newest OpenHack version a few times a day. Nothing about you or your work is sent.</span>
           </div>
-          <Checkbox id="settings-update-check" checked={settings.updateCheck !== false} onCheckedChange={checked => void save({ updateCheck: checked })} />
+          <Switch id="settings-update-check" checked={settings.updateCheck !== false} onCheckedChange={checked => void save({ updateCheck: checked })} />
         </div>
         <div className="settings-row">
           <div className="settings-row-text">
             <label className="settings-row-title" htmlFor="settings-telemetry">Send an anonymous install and update event</label>
             <span className="settings-row-desc">One event when OpenHack is installed and one when it is updated: the version, operating system and processor type, with a random ID. Nothing about your code, targets or findings.</span>
           </div>
-          <Checkbox id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
+          <Switch id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
         </div>
       </div>
       <ErrorBanner message={saveError ?? error ?? (view?.state === "idle" ? view.error ?? null : null)} />

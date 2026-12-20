@@ -35,8 +35,9 @@
   --raised-2: #f7f7f7;
   --menu: #fff;
   --menu-hover: rgb(0 0 0 / 6%);
-  --primary-bg: #191919;
+  --primary-bg: #000;
   --primary-fg: #fff;
+  --primary-hover-opacity: 1;
   --danger: #d70000;
   --danger-line: #ffd1d1;
   --success: #1a7f37;
@@ -82,6 +83,7 @@
   --menu-hover: #181818;
   --primary-bg: #f9f9f9;
   --primary-fg: #111;
+  --primary-hover-opacity: 0.9;
   --danger: #ff4d4f;
   --danger-line: #451418;
   --success: #3fb950;
@@ -638,6 +640,10 @@ button.sidebar-link {
   border-color: transparent;
   color: var(--primary-fg);
   font-weight: 600;
+}
+:root:not([data-theme="dark"]) :is(.button.primary, .status-button-primary, .composer-send):disabled {
+  --primary-fg: #8a8a8a;
+  opacity: 1;
 }
 .icon-button {
   display: inline-flex;
@@ -1410,7 +1416,7 @@ button.sidebar-link {
   .button.primary:not(:disabled):hover {
     background: var(--primary-bg);
     color: var(--primary-fg);
-    opacity: 0.9;
+    opacity: var(--primary-hover-opacity);
   }
   .table-scroll tbody tr:hover {
     background: color-mix(in srgb, var(--hover) 60%, transparent);
@@ -2528,7 +2534,7 @@ button.sidebar-link {
   color: var(--primary-fg);
   transition: opacity 120ms ease;
 }
-.status-button-primary:hover { opacity: 0.9; }
+.status-button-primary:hover { opacity: var(--primary-hover-opacity); }
 .status-button-secondary {
   padding-left: 12px;
   border: 1px solid var(--line-3);

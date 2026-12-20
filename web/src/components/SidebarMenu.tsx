@@ -1,7 +1,7 @@
-import { File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
+import { FileContent, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
 
 const LINKS = [
-  { href: "https://openhack.com/docs", label: "Docs", Icon: File },
+  { href: "https://openhack.com/docs", label: "Docs", Icon: FileContent },
   { href: "https://github.com/openhackai/OpenHack", label: "GitHub", Icon: GitHub },
 ] as const;
 

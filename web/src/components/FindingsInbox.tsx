@@ -1,5 +1,5 @@
 import { Button } from "./controls/Button";
-import { Checkbox } from "./controls/Checkbox";
+import { Switch } from "./controls/Switch";
 import { Select } from "./controls/Select";
 import { Textarea } from "./controls/Textarea";
 import { Tooltip } from "./controls/Tooltip";
@@ -401,7 +401,7 @@ export function FindingsInbox({
           </div>
           <div className="inbox-filters-end">
             <label className="checkbox-label inbox-validated">
-              <Checkbox
+              <Switch
                 checked={validatedOnly}
                 onCheckedChange={(checked) => setValidatedParam(checked ? "1" : "")}
                 aria-label="Show only validated findings"
