@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -153,7 +153,7 @@ export class LocalWorkspace {
   }
   /**
    * The model pentests run on: the default provider when it can run them (OpenAI,
-   * Morph or a custom endpoint), else the first of those that is connected.
+   * Anthropic, Morph or a custom endpoint), else the first of those that is connected.
    */
   private async pentestModel(choice?: {provider: string; name: string}): Promise<PentestModel> {
     const settings = await this.getConfiguration();
@@ -162,22 +162,22 @@ export class LocalWorkspace {
     const endpoints = settings.customEndpoints ?? [];
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
-    // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
-    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
-    const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
+    // Providers that can run pentests: the API providers that speak an OpenAI wire protocol
+    // (OpenAI, Anthropic through its OpenAI-compatible endpoint, Morph) and every custom endpoint.
+    const candidates: ProviderRef[] = ["openai", "anthropic", "morph", ...endpoints.map(e => customRef(e.id))];
     let provider: ProviderRef | undefined;
     let model: string | undefined;
     if (choice) {
       // A pentest's own model: used as chosen, never swapped for another behind the user's back.
       const ref = choice.provider as ProviderRef;
-      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : choice.provider;
-      if (!canPentest(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name ?? "a provider"}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      const name = providerLabel(ref, endpoints);
+      if (!canRunPentests(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
       if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
       provider = ref;
       model = choice.name;
     } else {
-      provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      provider = canRunPentests(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
+      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Anthropic, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
@@ -187,6 +187,12 @@ export class LocalWorkspace {
       const program = process.env.OPENHACK_OPENAI_CYBER_PROGRAM?.trim();
       const accessProgram = program && /^[a-z_]{1,40}$/.test(program) ? program : undefined;
       return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high", ...(accessProgram ? {accessProgram} : {})};
+    }
+    if (provider === "anthropic") {
+      // The engine reaches Anthropic through its OpenAI-compatible Chat Completions endpoint. That layer
+      // ignores reasoning_effort (thinking is on by default on Claude 5+), so none is sent; the engine's
+      // chat_completions adapter already falls back to an in-prompt schema when structured output is refused.
+      return {ok: true, label: "the Anthropic API", ref: provider, model, api: "chat_completions", baseUrl: ANTHROPIC_BASE_URL, key: credentials.anthropic!};
     }
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.

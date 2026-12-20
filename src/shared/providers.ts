@@ -4,7 +4,7 @@ export const providerIds = ["openai", "anthropic", "morph", "codex", "claude-cod
 export type ProviderId = typeof providerIds[number];
 export const providerDefinitions: Record<ProviderId, {label: string; defaultModel: string; description: string; pentests: boolean}> = {
   openai: {label: "OpenAI API", defaultModel: "gpt-5-mini", description: "Uses your OpenAI API key. Billed to your OpenAI API account.", pentests: true},
-  anthropic: {label: "Anthropic API", defaultModel: "claude-sonnet-4-6", description: "Uses your Anthropic API key. Billed to your Anthropic API account.", pentests: false},
+  anthropic: {label: "Anthropic API", defaultModel: "claude-sonnet-4-6", description: "Uses your Anthropic API key. Billed to your Anthropic API account.", pentests: true},
   morph: {label: "Morph", defaultModel: "morph-glm53-744b", description: "Uses your Morph API key. Open models served by Morph, billed to your Morph account.", pentests: true},
   codex: {label: "Codex", defaultModel: "gpt-6-sol", description: "Uses your installed Codex CLI and its existing login. ChatGPT plan limits or API billing apply based on that login.", pentests: false},
   "claude-code": {label: "Claude Code", defaultModel: "claude-opus-4-8", description: "Uses your installed Claude Code CLI and its Claude login. Your plan's usage limits apply.", pentests: false},
@@ -12,6 +12,13 @@ export const providerDefinitions: Record<ProviderId, {label: string; defaultMode
 
 /** Morph's OpenAI-compatible API. */
 export const MORPH_BASE_URL = "https://api.morphllm.com/v1";
+
+/**
+ * Anthropic's OpenAI-compatible Chat Completions endpoint. Pentests reach Anthropic
+ * through this, since the engine speaks OpenAI wire protocols; the native Messages API
+ * is used for scanning (src/providers/anthropic.ts), not here.
+ */
+export const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1/";
 
 /**
  * A custom endpoint: where it is, which OpenAI API it speaks, and how it takes
@@ -50,6 +57,17 @@ export const isCustomRef = (ref: string): ref is `custom:${string}` => ref.start
 export const customRefId = (ref: string): string => ref.slice("custom:".length);
 /** The credential slot for an endpoint's key: `custom:<id>`. */
 export const customKeyName = (id: string): string => `custom:${id}`;
+
+/**
+ * Whether a provider ref can run pentests. The engine speaks the OpenAI Responses API
+ * and OpenAI-compatible Chat Completions, so a provider qualifies when it is reachable
+ * that way: the base providers that carry an API key and declare `pentests` (OpenAI,
+ * Anthropic through its OpenAI-compatible endpoint, and Morph), and every custom
+ * OpenAI-compatible endpoint. The Codex and Claude Code CLIs drive a subscription login
+ * with no API endpoint to hand the sandboxed engine, so they stay out for now.
+ */
+export const canRunPentests = (ref: string): boolean =>
+  isCustomRef(ref) || (providerDefinitions as Record<string, { pentests?: boolean }>)[ref]?.pentests === true;
 
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */
 export function providerLabel(ref: string, customEndpoints: { id: string; name: string }[] = []): string {
