@@ -135,7 +135,32 @@ describe("local workspace", () => {
     expect((await stat(join(storage.dir, "scans", `${next.id}.json`))).mode & 0o777).toBe(0o600);
     expect((await stat(home)).mode & 0o777).toBe(0o700);
   });
-  test("only source-review workers receive review-entry output instructions", async () => {
+  test("role models run their agents on their own model, and a resume rebuilds them", async () => {
+  const {home, project} = await fixture();
+  const calls: {name: string; model: string}[] = [];
+  const recorder = (settings: {model: string}): AgentClient => ({async run(options) { calls.push({name: options.name, model: settings.model}); return client.run(options); }});
+  const app = new LocalWorkspace({home, clientFactory: recorder}); workspaces.push(app);
+  const started = await app.startScan({path: project, model: "base-model", roleModels: {research: {provider: "openai", model: "research-model"}}});
+  expect((await app.waitForScan(started.id)).state).toBe("complete");
+  const fixed = ["Recon", "Advocacy", "Validation", "Judgment", "Proof of concept"];
+  const reviews = calls.filter(call => !fixed.includes(call.name));
+  expect(reviews.length).toBeGreaterThan(0);
+  expect(reviews.every(call => call.model === "research-model")).toBe(true);
+  expect(calls.filter(call => fixed.includes(call.name)).every(call => call.model === "base-model")).toBe(true);
+  expect(calls.some(call => call.name === "Judgment")).toBe(true);
+  expect((await app.getScan(started.id)).execution?.roleModels).toEqual({research: {provider: "openai", model: "research-model"}});
+
+  const resumable = newReport(project, "base-model");
+  initializeExecution(resumable, {steps: 2, roleModels: {research: {provider: "openai", model: "research-model"}}});
+  await new Store(project, home).save(resumable);
+  calls.length = 0;
+  await app.resumeScan(resumable.id);
+  expect((await app.waitForScan(resumable.id)).state).toBe("complete");
+  const resumedReviews = calls.filter(call => !fixed.includes(call.name));
+  expect(resumedReviews.length).toBeGreaterThan(0);
+  expect(resumedReviews.every(call => call.model === "research-model")).toBe(true);
+});
+test("only source-review workers receive review-entry output instructions", async () => {
     const {home, project} = await fixture();
     const prompts: {name: string; prompt: string}[] = [];
     const app = workspace(home, {async run(options) {

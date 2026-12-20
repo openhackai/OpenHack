@@ -11,7 +11,7 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 /** A scan's spend limit when Settings has none. */
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
-import { stateFor, type Report } from "../harnesses/code-scanning/types";
+import { scanRoles, stateFor, type Report, type RoleModels, type ScanRole } from "../harnesses/code-scanning/types";
 import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
@@ -407,6 +407,18 @@ export class LocalWorkspace {
     const triage = await new Store(report.root, this.home).update([findingId], valid);
     return {...finding, ...stateFor(findingId, triage), key: `${scanId}:${findingId}`, scanId, project: report.project, root: report.root};
   }
+  /** One client per role model, checked and built the same way as the base client. */
+  private async roleClients(settings: Settings, roleModels: RoleModels | undefined, credentials: ApiCredentials): Promise<Partial<Record<ScanRole, AgentClient>>> {
+    const clients: Partial<Record<ScanRole, AgentClient>> = {};
+    for (const role of scanRoles) {
+      const entry = roleModels?.[role];
+      if (!entry) continue;
+      const roleSettings = settingsSchema.parse({...settings, provider: entry.provider, model: entry.model, reasoning: entry.reasoning});
+      if (this.checkProvider) await requireProvider(roleSettings.provider, credentials, roleSettings.customEndpoints ?? []);
+      clients[role] = this.clientFactory(roleSettings, effectiveCredentials(credentials));
+    }
+    return clients;
+  }
   async startScan(input: StartScanInput): Promise<Report> {
     const valid = startScanSchema.parse(input);
     return this.exclusive(async () => {
@@ -425,11 +437,12 @@ export class LocalWorkspace {
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      const roleClients = await this.roleClients(settings, valid.roleModels, credentials);
       const report = newReport(root, settings.model);
       report.provider = settings.provider;
-      initializeExecution(report, settings);
+      initializeExecution(report, {...settings, roleModels: valid.roleModels});
       await new Store(root, this.home).save(report);
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      this.launch(report, settings, client, await this.scanLimits(settings, valid.roleModels), roleClients);
       return structuredClone(report);
     });
   }
@@ -446,12 +459,13 @@ export class LocalWorkspace {
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      const roleClients = await this.roleClients(settings, report.execution.roleModels, credentials);
       report.execution.steps = settings.steps;
       // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
       report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
       if (!valid.auto) report.autoResumeSpentUsd = 0;
       report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
-      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true);
+      this.launch(report, settings, client, {...await this.scanLimits(settings, report.execution.roleModels), autoResume: valid.auto === true}, roleClients, valid.auto === true);
       return structuredClone(report);
     });
   }
@@ -459,19 +473,21 @@ export class LocalWorkspace {
    * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
    * get at most 8 at once; the spend limit applies where the model's prices are known.
    */
-  private async scanLimits(settings: Settings): Promise<ScanLimits> {
-    const cli = settings.provider === "codex" || settings.provider === "claude-code";
+  private async scanLimits(settings: Settings, roleModels?: RoleModels): Promise<ScanLimits> {
+    // Role models are not priced, so the spend limit uses the base model's prices.
+    const providers = [settings.provider, ...scanRoles.map(role => roleModels?.[role]?.provider)];
+    const cli = providers.some(provider => provider === "codex" || provider === "claude-code");
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), ...this.limitsOverride};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, roleClients: Partial<Record<ScanRole, AgentClient>> = {}, automatic = false): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
     this.active.set(report.id, entry);
-    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, onChange() {}})
+    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, roleClients, onChange() {}})
       .catch(error => {
         // Lock acquisition can fail before the scanner's own error handler. Never overwrite another owner's report.
         report.state = "failed"; report.phase = "Scan could not start";

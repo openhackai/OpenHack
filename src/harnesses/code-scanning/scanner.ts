@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type RoleModels, type ScanRole } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -110,8 +110,8 @@ export class ScanControl {
     signal.throwIfAborted();
   }
 }
-export function initializeExecution(report: Report, options: { workers?: number; steps: number; context?: string; reasoning?: ReasoningEffort }) {
-  report.execution ??= { version: 1, workers: options.workers ?? 4, steps: options.steps, context: options.context ?? "", reasoning: options.reasoning,
+export function initializeExecution(report: Report, options: { workers?: number; steps: number; context?: string; reasoning?: ReasoningEffort; roleModels?: RoleModels }) {
+  report.execution ??= { version: 1, workers: options.workers ?? 4, steps: options.steps, context: options.context ?? "", reasoning: options.reasoning, roleModels: options.roleModels,
     paused: false, elapsed: 0, cached: 0, tasks: [], events: [], planVersion: 2 };
   return report.execution;
 }
@@ -152,10 +152,11 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 });
 
-export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
+export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits; roleClients?: Partial<Record<ScanRole, AgentClient>> }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
   const limits = options.limits ?? {};
+  const clientFor = (role: ScanRole) => options.roleClients?.[role] ?? client;
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = limits.autoResume ? (report.autoResumeSpentUsd ?? 0) : 0;
@@ -358,7 +359,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
+      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => clientFor(task.role).run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
@@ -593,7 +594,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       let groups: Awaited<ReturnType<typeof compareFindings>> | undefined;
       let comparisonRetries = 0;
       for (;;) {
-        try { groups = await compareFindings(report.findings, client, comparison); break; }
+        try { groups = await compareFindings(report.findings, clientFor("consolidate"), comparison); break; }
         catch (error) {
           signal.throwIfAborted();
           if (error instanceof ProviderStopError) throw error;

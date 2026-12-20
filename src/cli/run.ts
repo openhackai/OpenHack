@@ -92,7 +92,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const cancel = () => { stopping = true; progress?.cancel(); if (id) void workspace.cancelScan(id).catch(() => {}); };
     process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
     try {
-      if (command === "resume" && [values.provider, values.model, values.workers, values.reasoning, values.context].some(value => value !== undefined)) throw new Error("Resumed scans keep their saved configuration. Only --steps can be changed.");
+      if (command === "resume" && [values.provider, values.model, values.workers, values.reasoning, values.context, values["role-models"]].some(value => value !== undefined)) throw new Error("Resumed scans keep their saved configuration. Only --steps can be changed.");
       const scan = command === "scan" ? await workspace.startScan({path: positionals[1] ?? process.cwd(), ...options}) : await workspace.resumeScan(requireArg(1,"scan ID"), {steps: options.steps});
       id = scan.id;
       if (stopping) await workspace.cancelScan(id);

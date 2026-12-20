@@ -78,12 +78,20 @@ export const agentTaskSchema = z.object({
 });
 export type AgentTask = z.infer<typeof agentTaskSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
+export const scanRoles = ["planner", "research", "advocate", "validator", "judge", "proof", "consolidate"] as const;
+export type ScanRole = (typeof scanRoles)[number];
+const roleModelSchema = z.object({
+  provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)),
+  model: z.string().min(1), reasoning: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).optional(),
+}).strict();
+export const roleModelsSchema = z.partialRecord(z.enum(scanRoles), roleModelSchema);
+export type RoleModels = z.infer<typeof roleModelsSchema>;
 export const executionSchema = z.object({
   version: z.literal(1), workers: z.number().int().min(1).max(MAX_WORKERS), steps: z.number().int().min(1).max(30),
   context: z.string(), reasoning: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).optional(),
   sourceHash: z.string().optional(), paused: z.boolean(), elapsed: z.number(), cached: z.number(),
   tasks: z.array(agentTaskSchema), events: z.array(agentEventSchema),
-  planVersion: z.literal(2).optional(),
+  planVersion: z.literal(2).optional(), roleModels: roleModelsSchema.optional(),
 });
 export const reportSchema = z.object({
   provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)).optional(),
