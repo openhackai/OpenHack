@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { SettingsResponse, SettingsView } from "../../../src/shared/contracts";
-import { customEndpointSchema, customKeyName, type CustomEndpoint, type ProviderStatus } from "../../../src/shared/providers";
+import { customEndpointSchema, customKeyName, MIN_CONTEXT_TOKENS, type CustomEndpoint, type ProviderStatus } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
 import { Button, Dialog, DialogTitle, Input, Select } from "./controls";
 import { X } from "./nucleo-icons";
@@ -52,7 +52,10 @@ export function CustomEndpointDialog({
     event.preventDefault();
     event.stopPropagation();
     const id = existing?.id ?? crypto.randomUUID();
-    const parsed = customEndpointSchema.safeParse({ ...draft, id, header: draft.auth === "header" ? draft.header : "" });
+    const parsed = customEndpointSchema.safeParse({
+      ...draft, id, header: draft.auth === "header" ? draft.header : "",
+      contextTokens: draft.api === "chat_completions" ? draft.contextTokens : undefined,
+    });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Check the endpoint settings.");
       return;
@@ -169,6 +172,24 @@ export function CustomEndpointDialog({
             disabled={busy}
           />
           <small>Saved on this machine in the workspace's credentials.json file with owner-only permissions.</small>
+        </label>
+      )}
+      {draft.api === "chat_completions" && (
+        <label className="field">
+          <span>Context limit for pentests (optional)</span>
+          <Input
+            type="number"
+            value={draft.contextTokens ?? ""}
+            onChange={(event) => set("contextTokens", event.target.value === "" ? undefined : Number(event.target.value))}
+            min={MIN_CONTEXT_TOKENS}
+            step={1000}
+            placeholder="No limit"
+            disabled={busy}
+          />
+          <small>
+            Tokens each tester may use, reply included. Older command output is shortened to stay within it. Set it for a model server with a small
+            context window; testers run at the same time, so divide a window they share.
+          </small>
         </label>
       )}
       <ErrorBanner message={error} />

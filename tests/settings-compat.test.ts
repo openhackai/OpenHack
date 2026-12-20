@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalWorkspace } from "../src/core/workspace";
 import { readCredentials } from "../src/core/credentials";
-import { LEGACY_CUSTOM_ID } from "../src/shared/providers";
+import { customEndpointSchema, LEGACY_CUSTOM_ID } from "../src/shared/providers";
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -117,4 +117,22 @@ test("an endpoint with no model yet says so by name instead of calling the reque
   // With a model it is saved as before.
   const saved = await workspace.updateSettings({ provider: `custom:${id}` as never, model: "team-model" });
   expect(saved.model).toBe("team-model");
+});
+
+test("an endpoint's context limit reaches a Chat Completions pentest only, and is off unless set", async () => {
+  const id = "123e4567-e89b-12d3-a456-426614174000";
+  const model = async (extra: object) => {
+    const directory = await home({ provider: `custom:${id}`, model: "local-model", customEndpoints: [{ id, name: "Model server", baseUrl: "http://127.0.0.1:9/v1", api: "chat_completions", auth: "none", header: "", ...extra }], workers: 8, steps: 20, context: "", port: 6969 });
+    const workspace = new LocalWorkspace({ home: directory });
+    return (workspace as unknown as { pentestModel(): Promise<{ ok: boolean; contextTokens?: number }> }).pentestModel();
+  };
+  expect(await model({ contextTokens: 64_000 })).toMatchObject({ ok: true, contextTokens: 64_000 });
+  expect(await model({})).not.toHaveProperty("contextTokens");
+  expect(await model({ contextTokens: 64_000, api: "responses" })).not.toHaveProperty("contextTokens");
+});
+
+test("a context limit too small to work in is refused", () => {
+  const endpoint = { id: "123e4567-e89b-12d3-a456-426614174000", name: "Model server", baseUrl: "http://127.0.0.1:9/v1", api: "chat_completions", auth: "none", header: "" };
+  expect(customEndpointSchema.safeParse({ ...endpoint, contextTokens: 32_000 }).success).toBe(true);
+  for (const contextTokens of [0, 8_000, 64_000.5]) expect(customEndpointSchema.safeParse({ ...endpoint, contextTokens }).success).toBe(false);
 });
