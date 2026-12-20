@@ -1,0 +1,50 @@
+name: Signed Windows builds
+
+# Manual, main-only: uses the Authenticode certificate secrets. Configure
+# WINDOWS_CERTIFICATE_PFX_BASE64 and WINDOWS_CERTIFICATE_PASSWORD before dispatching.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    # Never expose release credentials to pull-request or unmerged branch code.
+    if: github.ref == 'refs/heads/main'
+    name: Signed ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, platform: windows-x64, target: bun-windows-x64 }
+          - { os: windows-11-arm, platform: windows-arm64, target: bun-windows-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build:standalone --target=${{ matrix.target }}
+      - name: Sign and verify the executable
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $timestamp = $env:WINDOWS_TIMESTAMP_URL
+          if (-not $timestamp) { $timestamp = "http://timestamp.digicert.com" }
+          ./scripts/windows/sign.ps1 -Binary "dist/standalone/${{ matrix.platform }}/openhack.exe" -TimestampUrl $timestamp
+      - name: Test the signed executable
+        run: bun run test:standalone --binary=dist/standalone/${{ matrix.platform }}/openhack.exe
+      - name: Package the signed executable
+        run: bun run package:standalone ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openhack-signed-${{ matrix.platform }}
+          path: dist/releases/*
+          if-no-files-found: error

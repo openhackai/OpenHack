@@ -3,6 +3,7 @@ import { constants, type Dirent } from "node:fs";
 import { relative, resolve, extname, basename, sep, isAbsolute } from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { readSnapshotBytes } from "./source-reader";
+import { redactSecrets } from "./redact";
 
 const excludedDirs = new Set([".git", ".openhack", ".codex", ".claude", ".ssh", ".aws", ".azure", ".gnupg", "node_modules", "vendor", ".next", "dist", "build", "out", "coverage", ".venv", "venv", "__pycache__", ".cache", ".terraform"]);
 const extensions = new Set(".ts .tsx .js .jsx .mjs .cjs .py .go .rs .rb .php .java .kt .kts .cs .c .h .cpp .hpp .swift .scala .ex .exs .erl .sh .bash .zsh .sql .prisma .graphql .gql .vue .svelte .html .json .yaml .yml .toml .xml .tf .md .conf .config .ini .gradle .r .dart .lua .pl".split(" "));
@@ -33,7 +34,7 @@ export async function inventory(path: string, signal?: AbortSignal): Promise<Pro
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || current.dev !== opened.dev || current.ino !== opened.ino || await realpath(full) !== target) throw new Error("Source changed while being read");
       const controls = bytes.reduce((n, c) => n + (c < 32 && c !== 9 && c !== 10 && c !== 13 ? 1 : 0), 0);
       if (controls > Math.max(3, bytes.length * 0.01)) throw new Error("Binary source");
-      try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+      try { return redactSecrets(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
       catch { throw new Error("Source is not valid UTF-8"); }
     } finally { await handle.close(); }
   }

@@ -204,3 +204,26 @@ test("nothing new starts in the dashboard while an update is installing", async 
   updater.busy = false;
   expect((await fetch(`${base}/scans`, { method: "POST", headers, body: JSON.stringify({ path: "/fixture" }) })).status).not.toBe(409);
 });
+
+
+test("a mirror can replace the release feed, and an insecure one is refused", async () => {
+  const saved = { latest: process.env.OPENHACK_LATEST_URL, download: process.env.OPENHACK_DOWNLOAD_URL };
+  try {
+    process.env.OPENHACK_LATEST_URL = "http://127.0.0.1:9000/releases/latest";
+    process.env.OPENHACK_DOWNLOAD_URL = "https://mirror.example/openhack/releases/";
+    const requested: string[] = [];
+    const updater = new Updater({ home: join(tmpdir(), `oh-feed-${Date.now()}`), version: "2.1.0", standalone: true, target: "test-x64",
+      fetch: (async (input: RequestInfo | URL) => { requested.push(String(input)); return Response.json({ tag_name: "v2.1.0" }); }) as typeof fetch });
+    await updater.view();
+    expect(requested[0]).toBe("http://127.0.0.1:9000/releases/latest");
+
+    process.env.OPENHACK_LATEST_URL = "http://mirror.example/releases/latest";
+    const refused = new Updater({ home: join(tmpdir(), `oh-feed-${Date.now()}-b`), version: "2.1.0", standalone: true, target: "test-x64",
+      fetch: (async () => { throw new Error("must not be called"); }) as unknown as typeof fetch });
+    const view = await refused.view();
+    expect(view.available).toBe(false);
+  } finally {
+    if (saved.latest === undefined) delete process.env.OPENHACK_LATEST_URL; else process.env.OPENHACK_LATEST_URL = saved.latest;
+    if (saved.download === undefined) delete process.env.OPENHACK_DOWNLOAD_URL; else process.env.OPENHACK_DOWNLOAD_URL = saved.download;
+  }
+});

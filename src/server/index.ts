@@ -52,6 +52,8 @@ export interface DashboardOptions {
   /** Opens the native folder chooser; tests inject a fake. Defaults to the operating system dialog. */
   pickDirectory?: FolderPicker;
   lifecycle?: { home: string; instanceId: string; token: string; activeScans: () => number; shutdown: () => Promise<void> };
+  /** Per-instance bearer token required on /api/* (except /api/health) and embedded into the served dashboard page. */
+  apiToken?: string;
   /** Checks for and installs new versions; absent where the dashboard is embedded in a test. */
   updater?: Pick<Updater, "view" | "install" | "busy">;
 }
@@ -136,6 +138,13 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         const url = new URL(request.url);
         const path = url.pathname;
         const method = request.method;
+        if (options.apiToken && path.startsWith("/api/") && path !== "/api/health" && path !== "/api/shutdown" && method !== "OPTIONS") {
+          const supplied = Buffer.from(request.headers.get("x-openhack-token") ?? "");
+          const expected = Buffer.from(options.apiToken);
+          if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+            throw new HttpError(401, "This dashboard requires its local session token. Reload the dashboard page.");
+          }
+        }
         if (path === "/api/health" && method === "GET") {
           const home = options.lifecycle?.home ?? (await workspace.getSettings()).home;
           return json({ app: "openhack", version, home, ...(options.lifecycle ? {instanceId: options.lifecycle.instanceId, activeScans: options.lifecycle.activeScans()} : {}) });
@@ -419,6 +428,12 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         const asset = Bun.file(file);
         headers.set("Content-Type", asset.type || "application/octet-stream");
         if (extname(file) !== ".html" && path.startsWith("/assets/")) headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        if (options.apiToken && extname(file) === ".html" && method !== "HEAD") {
+          const html = await asset.text();
+          const meta = `<meta name="openhack-token" content="${options.apiToken}">`;
+          const body = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, match => `${match}${meta}`) : `${meta}${html}`;
+          return new Response(body, { headers });
+        }
         return new Response(method === "HEAD" ? null : asset, { headers });
       } catch (value) {
         const error = value instanceof Error ? value : new Error("The local request failed.");

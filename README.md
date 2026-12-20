@@ -143,7 +143,7 @@ A scan with useful results and unfinished work is marked **Partial**. Its findin
 
 ## Pentests
 
-A pentest tests a running web app from the outside, as an attacker would, inside a Docker sandbox whose only exit is a proxy that allows the hosts in scope. It maps the app, tests it, has each finding validated independently, and writes and runs a proof of concept for each one.
+A pentest tests a running web app from the outside, as an attacker would, inside a Docker sandbox whose only exit is a proxy that allows the hosts in scope. The engine container does not receive the host's Docker socket: it talks to a per-run socket proxy that forwards only the calls a run needs, restricted to that run's own containers and networks. It maps the app, tests it, has each finding validated independently, and writes and runs a proof of concept for each one.
 
 Every request a pentest sends carries the header `X-OpenHack-Engagement: <the pentest's ID>`, so the owner of a target can recognise the test's traffic and block it. The ID is the one in the pentest's address in the dashboard. The proxy sets the header on plain HTTP; inside HTTPS the sandbox's own tools (curl, Python, ffuf, sqlmap, the browser) send it. In the browser this makes cross-origin requests ask the other origin's permission first, as any custom header does.
 
@@ -152,9 +152,9 @@ Only test systems you are authorized to test. Each engagement records who author
 What a pentest needs:
 
 - **Docker**, running (Docker Desktop, OrbStack or Colima). When one is installed but stopped, the Pentests page starts it. When none is installed, the page links to [Docker's install page](https://docs.docker.com/get-started/get-docker/); OpenHack does not download or install Docker for you.
-- **A model** from OpenAI, Morph or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
+- **A model** from OpenAI, Anthropic, Morph or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
 
-Nothing else is installed by hand. The pentest engine runs in its own container, so no Python is needed. Its three images (the engine, the agent's sandbox with a browser and testing tools, and the egress proxy) are downloaded before the first pentest and reused after that; a build that has not been published builds them locally instead.
+Nothing else is installed by hand. The pentest engine runs in its own container, so no Python is needed. Its four images (the engine, the agent's sandbox with a browser and testing tools, the egress proxy, and the per-run Docker socket proxy) are downloaded before the first pentest and reused after that; a build that has not been published builds them locally instead.
 
 ### Email verification (optional OpenHack sign-in)
 
@@ -163,6 +163,8 @@ This feature is off by default while the hosted mailbox is being set up; start O
 Many apps send a code or a link by email before a new account can sign in. To test those, a pentest needs an inbox of its own. In **Settings → OpenHack account**, choose **Sign in with OpenHack** and approve the code in your browser. From then on each run is given a few receive-only addresses at `inbox.openhack.com`. The tester uses them to register accounts and reads the confirmation codes and links that arrive.
 
 Signing in is optional, and nothing else in OpenHack needs it. Without it, pentests run as before and skip flows that need email. When signed in, the only things sent to OpenHack are the request for addresses (how many, and a label made from the target's host name) and the checks for new mail. Mail sent to those addresses is received by OpenHack and deleted after seven days. Your source code, findings, reports and model keys stay on your machine. Sign out in the same place; the sign-in is stored in `account.json` in the workspace, readable only by you.
+
+Non-destructive engagements also get a proxy-side guard: `DELETE` and URLs containing destructive words (delete, purge, reset, logout, shutdown, and similar) are refused for plain HTTP, and for HTTPS too when `OPENHACK_INSPECT_HTTPS=1` is set before starting OpenHack (the sandbox then trusts a per-run CA). Inspect mode needs `openssl` on the host and is off by default; `OPENHACK_SAFE_MODE=0` disables the request guard. Set `rules.destructive: true` in an engagement to allow those requests.
 
 Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph publishes its prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
 
@@ -208,7 +210,7 @@ Ctrl+C saves a checkpoint for a terminal scan. Use Stop for a dashboard scan. Re
 
 ## Data and source handling
 
-OpenHack listens on loopback and stores its workspace under `~/.openhack`:
+OpenHack listens on loopback and stores its workspace under `~/.openhack`. A dashboard started by `openhack` also requires its per-instance `X-OpenHack-Token` on `/api/*` (embedded into the dashboard page it serves), so a blind local request cannot read findings or start work; `/api/health` stays public for the CLI.
 
 ```text
 settings.json
@@ -233,9 +235,9 @@ pentest/                  # the pentest engine, extracted by standalone executab
 
 Use `OPENHACK_HOME` or `--home DIRECTORY` to choose a different workspace. Reports include source evidence, coverage, configuration, usage, activity, and checkpoints. Triage carries forward across scans of the same project; older reports remain available in scan history.
 
-Saved API keys are local plaintext in `credentials.json`, with owner-only file permissions where supported. They are not returned by the dashboard API or included in reports. An API key in the environment takes precedence over a saved key. Provider login tokens remain managed by the provider CLI.
+Saved API keys are stored in `credentials.json` with owner-only file permissions where supported, unless OS keychain storage is enabled with `OPENHACK_KEYCHAIN=1` (uses `security` on macOS or `secret-tool` on Linux; falls back to the file if the tool is unavailable). They are not returned by the dashboard API or included in reports. An API key in the environment takes precedence over a saved key. Provider login tokens remain managed by the provider CLI.
 
-Source collection honors `.gitignore` and `.openhackignore`, skips symlinks and common credential/dependency/build paths, and records exclusions and incomplete coverage. Add sensitive paths to `.openhackignore` before scanning.
+Source collection honors `.gitignore` and `.openhackignore`, skips symlinks and common credential/dependency/build paths, and records exclusions and incomplete coverage. High-confidence credentials (private keys, cloud/API tokens, bearer tokens, passwords in connection strings) are replaced in the in-memory snapshot before any excerpt is sent to a provider. Add sensitive paths to `.openhackignore` before scanning.
 
 Project code is read, not executed. Required source excerpts and paths are sent to your chosen remote AI provider; scanning is not offline inference. OpenAI API requests use `store: false`. Provider usage and retention policies still apply. Findings are AI source reviews, not proof of a successful runtime exploit. Each confirmed finding gets a proof of concept written from the source, with placeholders for the target and credentials. OpenHack does not run it: use it only against an instance you own or are authorized to test, or run a [pentest](#pentests) to have findings proven against a running app. The local scanner does not automatically modify code or create pull requests.
 
@@ -250,13 +252,13 @@ openhack update check    # only say whether there is one
 
 An update downloads the release for your system from GitHub, checks it against its published SHA-256 and OpenHack's signature, confirms the new executable runs, and replaces the installed one. A running background dashboard restarts on the new version. Scan data stays in your workspace. An update is refused while a scan or pentest is running.
 
-The check asks GitHub for the latest release and sends nothing about you or your work. Turn it off in Settings, with `openhack config set updateCheck off`, or with `OPENHACK_NO_UPDATE_CHECK=1`; you can still update by hand.
+The check asks GitHub for the latest release and sends nothing about you or your work. Turn it off in Settings, with `openhack config set updateCheck off`, or with `OPENHACK_NO_UPDATE_CHECK=1`; you can still update by hand. For a self-hosted or air-gapped feed, set `OPENHACK_LATEST_URL` (the `releases/latest` JSON endpoint) and `OPENHACK_DOWNLOAD_URL` (the base that holds `v<version>/<archive>`, `.sha256` and `.sig`); both must be https, or http on localhost. Releases from a mirror still have to match OpenHack's published signing key.
 
 Version 2.0.0 has no updater. Run the installer again once to get one: `curl -fsSL https://install.openhack.com | sh`. A copy run from source is updated with git, and Windows downloads are replaced by hand.
 
 ## Anonymous install and update event
 
-OpenHack sends one event when it is installed and one each time it is updated. That is the only telemetry. An event contains:
+The install and update event is **off by default**. Turn it on in Settings → Workspace, with `openhack config set telemetry on`, or with `OPENHACK_TELEMETRY=1`. When enabled, OpenHack sends one event when it is installed and one each time it is updated. That is the only telemetry. An event contains:
 
 - the OpenHack version, and on an update the version it replaced
 - the operating system and processor type (for example `darwin`, `arm64`)
@@ -264,7 +266,7 @@ OpenHack sends one event when it is installed and one each time it is updated. T
 
 It does not contain anything about your projects, code, targets, findings, providers, models or how you use OpenHack. The event goes to OpenHack's own server (`telemetry.openhack.com`), not to an analytics company. The server stores the event and the time it arrived. It does not store your IP address or a location.
 
-Turn it off in Settings → Workspace, with `openhack config set telemetry off`, or by setting `OPENHACK_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing is sent in CI or from a copy run from source. Set `OPENHACK_TELEMETRY_DEBUG=1` to print each event as it is sent.
+Turn it off again in Settings → Workspace, with `openhack config set telemetry off`, or by setting `OPENHACK_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing is sent unless it is explicitly enabled, and nothing is sent in CI or from a copy run from source. Set `OPENHACK_TELEMETRY_DEBUG=1` to print each event as it is sent.
 
 ## Development
 
@@ -288,8 +290,12 @@ Development uses the same workspace unless you override `OPENHACK_HOME`. To repl
 Validation does not call paid model APIs:
 
 ```sh
-bun run check          # Types, deterministic tests, production build
+bun run check          # Types, deterministic tests, production build, version check
+bun run coverage
+bun run e2e:dashboard
 bun run test:package   # Extracted package and dashboard lifecycle
+bun run sbom           # dist/sbom.json; fails if a Python lock has no hash or a base image is not pinned
+bun run eval --expected eval/expected.json --report eval/report.json   # score a saved scan
 bun audit
 ```
 
@@ -322,15 +328,17 @@ bun run package:standalone bun-linux-x64
 
 Cross-platform executables are written to `dist/standalone/<platform>/`; versioned archives and checksums go to `dist/releases/`. `bun run sign:release` signs each archive with the release key named by `OPENHACK_RELEASE_KEY_FILE`; the in-app updater installs only signed releases. CI builds and smoke-tests each of the six targets on its corresponding operating system and architecture, including dashboard assets and start/reuse/stop behavior with no runtime on `PATH`.
 
-The general build workflow uploads unsigned CI artifacts. The separate **Signed macOS builds** workflow runs manually from `main`: it signs with Developer ID, requires Apple notarization to succeed, tests the signed executable on its native architecture, and only then packages the archive and final checksums. It never publishes a release automatically. Windows publisher signing remains a separate release prerequisite. A successful cross-compile alone is not a native runtime test.
+The general build workflow uploads unsigned CI artifacts. The separate **Signed macOS builds** workflow runs manually from `main`: it signs with Developer ID, requires Apple notarization to succeed, tests the signed executable on its native architecture, and only then packages the archive and final checksums. It never publishes a release automatically. The manual **Signed Windows builds** workflow does the same for `windows-x64` and `windows-arm64` using Authenticode: it needs `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` secrets (and optionally a `WINDOWS_TIMESTAMP_URL` variable), signs with `scripts/windows/sign.ps1`, requires `Get-AuthenticodeSignature` to report Valid, tests the signed executable, and uploads the artifacts. A successful cross-compile alone is not a native runtime test.
 
 The macOS workflow uses these Actions secrets: `MACOS_CERTIFICATE_P12` (base64 PKCS#12 identity including the intermediate certificate), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_NOTARY_KEY_P8`, `APPLE_NOTARY_KEY_ID`, and `APPLE_NOTARY_ISSUER`. Signing keys are imported into an isolated temporary keychain and removed after the job. No credentials belong in this repository. The workflow refuses to run against unmerged branches.
 
-For local signing, set `OPENHACK_SIGNING_IDENTITY`, `OPENHACK_SIGNING_KEYCHAIN`, `OPENHACK_NOTARY_KEY_FILE`, `OPENHACK_NOTARY_KEY_ID`, and `OPENHACK_NOTARY_ISSUER`, then run `bash scripts/macos/sign-and-notarize.sh dist/standalone/darwin-arm64/openhack` (or the `darwin-x64` executable). An Apple rejection or timeout fails the command. Bare executable files cannot have notarization tickets stapled; Apple records their signed hashes. Never modify or re-sign an accepted binary before packaging it.
+For local Windows signing, set `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` and run `pwsh scripts/windows/sign.ps1 -Binary dist/standalone/windows-x64/openhack.exe`.
+
+For local macOS signing, set `OPENHACK_SIGNING_IDENTITY`, `OPENHACK_SIGNING_KEYCHAIN`, `OPENHACK_NOTARY_KEY_FILE`, `OPENHACK_NOTARY_KEY_ID`, and `OPENHACK_NOTARY_ISSUER`, then run `bash scripts/macos/sign-and-notarize.sh dist/standalone/darwin-arm64/openhack` (or the `darwin-x64` executable). An Apple rejection or timeout fails the command. Bare executable files cannot have notarization tickets stapled; Apple records their signed hashes. Never modify or re-sign an accepted binary before packaging it.
 
 ## License
 
-Copyright (c) 2026 OpenHack. OpenHack is licensed under the **GNU Affero General Public License, version 3 only (AGPL-3.0-only)**. See [LICENSE](LICENSE) for the full terms, including source-sharing obligations for distribution and modified versions used over a network. OpenHack is provided without warranty as described in the license.
+Copyright (c) 2026 OpenHack. OpenHack is licensed under the **GNU Affero General Public License, version 3 only (AGPL-3.0-only)**. See [LICENSE](LICENSE) for the full terms, including source-sharing obligations for distribution and modified versions used over a network, [LICENSING.md](LICENSING.md) for a plain-language summary and commercial-licensing status, and [COMMERCIAL.md](COMMERCIAL.md) for the commercial-licensing policy. Contribution terms are in [CONTRIBUTING.md](CONTRIBUTING.md). OpenHack is provided without warranty as described in the license.
 
 This license applies from the license-change commit onward. The previously published **v2.0.0** release and earlier MIT-licensed revisions retain their original MIT terms.
 

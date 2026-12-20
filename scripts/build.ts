@@ -23,7 +23,14 @@ await rm("dist/pentest-engine", { recursive: true, force: true });
 const engine = "src/harnesses/pentest/engine";
 await cp(engine, "dist/pentest-engine", {
   recursive: true,
-  filter: source => !/(^|[/\\])(tests|__pycache__|\.pytest_cache|\.venv|runs)([/\\]|$)/.test(relative(engine, source)),
+  filter: source => {
+    const rel = relative(engine, source).replaceAll("\\", "/");
+    // Tests, caches and the hosted service/remote-sandbox surface are not part of the local engine.
+    if (/(^|\/)(tests|__pycache__|\.pytest_cache|\.venv|runs)(\/|$)/.test(rel)) return false;
+    if (rel === "requirements-dev.lock") return false;
+    if (rel === "src/ph4/remote.py" || rel === "src/ph4/service" || rel.startsWith("src/ph4/service/")) return false;
+    return true;
+  },
 });
 
 if (args.includes("--standalone") || all || targetArg) {

@@ -34,7 +34,7 @@ const title = (message: string) => {
  */
 export class LocalChats {
   private readonly dir: string;
-  private readonly running = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private readonly running = new Map<string, { controller: AbortController; done: Promise<void>; finishing?: boolean }>();
   private readonly writes = new Map<string, Promise<unknown>>();
   private readonly deleted = new Set<string>();
   /** Chats with an action card running right now. */
@@ -118,6 +118,13 @@ export class LocalChats {
 
   async send(id: string, input: ChatAsk): Promise<Chat> {
     const ask = chatAskSchema.parse(input);
+    const active = this.running.get(id);
+    // The answer has finished writing and is only unwinding: wait for it instead of rejecting a
+    // follow-up that the person sent right after seeing the completed reply.
+    if (active?.finishing) {
+      await active.done;
+      return this.send(id, input);
+    }
     const chat = await this.read(id);
     if (this.running.has(id)) throw new Error("This chat is already answering. Stop it or wait for the answer.");
     return this.ask(chat, ask);
@@ -127,7 +134,13 @@ export class LocalChats {
   async decide(id: string, actionId: string, input: unknown): Promise<Chat> {
     const { decision } = chatDecisionSchema.parse(input);
     idSchema.parse(id);
-    if (this.running.has(id)) throw new Error("Wait for the answer to finish, then run the action.");
+    const active = this.running.get(id);
+    // The answer finished and is only unwinding: wait for it, then run or cancel the card.
+    if (active?.finishing) {
+      await active.done;
+      return this.decide(id, actionId, input);
+    }
+    if (active) throw new Error("Wait for the answer to finish, then run the action.");
     if (this.deciding.has(id)) throw new Error("An action in this chat is already running.");
     this.deciding.add(id);
     try {
@@ -190,7 +203,7 @@ export class LocalChats {
     // An action from a card saves the chat when it finishes; a message sent meanwhile would be lost.
     if (this.deciding.has(chat.id)) throw new Error("An action in this chat is currently running. Send your message when it finishes.");
     const controller = new AbortController();
-    const entry = { controller, done: Promise.resolve() };
+    const entry: { controller: AbortController; done: Promise<void>; finishing?: boolean } = { controller, done: Promise.resolve(), finishing: false };
     this.running.set(chat.id, entry);
     try {
       const root = ask.root === null ? null : await realpath(resolve(ask.root)).catch(() => { throw new Error("That project folder is invalid or no longer available."); });
@@ -200,7 +213,7 @@ export class LocalChats {
       const answer: ChatMessage = { id: newId(), role: "assistant", content: "", at: now(), state: "pending", steps: [], provider: settings.provider, model: settings.model };
       chat.messages.push({ id: newId(), role: "user", content: ask.message, at: now(), root }, answer);
       await this.save(chat);
-      entry.done = this.answer(chat, answer, { client, settings, root, question: ask.message, history, signal: controller.signal })
+      entry.done = this.answer(chat, answer, { client, settings, root, question: ask.message, history, signal: controller.signal }, () => { entry.finishing = true; })
         .finally(() => { if (this.running.get(chat.id) === entry) this.running.delete(chat.id); });
       return structuredClone(chat);
     } catch (error) {
@@ -209,7 +222,7 @@ export class LocalChats {
     }
   }
 
-  private async answer(chat: Chat, message: ChatMessage, run: { client: AgentClient; settings: Settings; root: string | null; question: string; history: { role: string; content: string }[]; signal: AbortSignal }): Promise<void> {
+  private async answer(chat: Chat, message: ChatMessage, run: { client: AgentClient; settings: Settings; root: string | null; question: string; history: { role: string; content: string }[]; signal: AbortSignal }, finishing: () => void): Promise<void> {
     let lastSave = 0;
     const step = (text: string) => {
       message.steps = [...(message.steps ?? []), text];
@@ -281,6 +294,9 @@ export class LocalChats {
       }
     }
     message.finishedAt = now();
+    // Mark the run as unwinding before the final write, so a follow-up arriving while the file is
+    // saved waits for this run rather than getting a spurious "already answering".
+    finishing();
     await this.save(chat).catch(() => {});
   }
 }

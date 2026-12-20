@@ -113,5 +113,5 @@ Use --json on reports and lists for automation. Global: --home DIRECTORY -h -v
 Data: ~/.openhack (or OPENHACK_HOME)
 Use saved API keys, OPENAI_API_KEY / ANTHROPIC_API_KEY, or existing CLI logins.
 Source excerpts are sent to the selected provider. No OpenHack account required.
-One anonymous event is sent on install and on update: openhack config set telemetry off
+One anonymous install/update event is off by default; turn it on: openhack config set telemetry on
 `;

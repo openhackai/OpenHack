@@ -11,6 +11,23 @@ import { INSTALL_COMMAND, type UpdateView } from "../shared/updates";
 
 const LATEST_URL = "https://api.github.com/repos/openhackai/OpenHack/releases/latest";
 const DOWNLOAD_URL = "https://github.com/openhackai/OpenHack/releases/download";
+/**
+ * Where update checks and downloads go. A mirror can be set with OPENHACK_LATEST_URL and
+ * OPENHACK_DOWNLOAD_URL (https, or http on localhost) for air-gapped or self-hosted release
+ * feeds; signatures still have to match RELEASE_KEYS, so a mirror cannot serve a different build.
+ */
+function feedUrl(value: string | undefined, fallback: string, label: string): string {
+  if (!value?.trim()) return fallback;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+      return url.toString().replace(/\/$/, "");
+    }
+  } catch { /* fall through */ }
+  throw new Error(`${label} must be an https URL (or http on localhost).`);
+}
+const latestUrl = () => feedUrl(process.env.OPENHACK_LATEST_URL, LATEST_URL, "OPENHACK_LATEST_URL");
+const downloadUrl = () => feedUrl(process.env.OPENHACK_DOWNLOAD_URL, DOWNLOAD_URL, "OPENHACK_DOWNLOAD_URL");
 const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md", "BUN-LICENSE.md", "FONT-LICENSE.txt", "DEPENDENCY-LICENSES.txt"] as const;
 /**
  * The keys OpenHack signs its releases with (Ed25519 public keys). An update is installed only when one of
@@ -115,7 +132,7 @@ export class Updater {
   private check(): Promise<boolean> {
     this.checking ??= (async () => {
       try {
-        const response = await this.fetcher(LATEST_URL, {
+        const response = await this.fetcher(latestUrl(), {
           headers: { Accept: "application/vnd.github+json", "User-Agent": "openhack-updater" },
           signal: AbortSignal.timeout(8000),
         });
@@ -192,7 +209,7 @@ export class Updater {
       work = await mkdtemp(join(directory, ".openhack-update-"));
       const name = `openhack-${latest}-${this.target}`;
       const archive = join(work, "archive.tar.gz");
-      const actual = await this.download(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz`, archive);
+      const actual = await this.download(`${downloadUrl()}/v${latest}/${name}.tar.gz`, archive);
       const listed = await this.fetcher(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz.sha256`, { signal: AbortSignal.timeout(30_000) });
       if (!listed.ok) { await listed.body?.cancel(); throw new Error("Could not download the release checksum."); }
       const expected = /^([0-9a-f]{64})\s+(\S+)\s*$/.exec(await small(listed, 4096));

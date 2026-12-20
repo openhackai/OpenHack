@@ -1,0 +1,8 @@
+{
+  "fixture": "eval/fixtures/vulnerable-express",
+  "findings": [
+    { "file": "server.js", "cwe": "CWE-89", "title": "SQL injection in /users" },
+    { "file": "server.js", "cwe": "CWE-639", "title": "Missing ownership check on /api/orders/:id" },
+    { "file": "server.js", "cwe": "CWE-22", "title": "Path traversal in /files" }
+  ]
+}

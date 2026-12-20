@@ -379,7 +379,7 @@ function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange:
             <label className="settings-row-title" htmlFor="settings-telemetry">Send an anonymous install and update event</label>
             <span className="settings-row-desc">One event when OpenHack is installed and one when it is updated: the version, operating system and processor type, with a random ID. Nothing about your code, targets or findings.</span>
           </div>
-          <Checkbox id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
+          <Checkbox id="settings-telemetry" checked={settings.telemetry === true} onCheckedChange={checked => void save({ telemetry: checked })} />
         </div>
       </div>
       <ErrorBanner message={saveError ?? error ?? (view?.state === "idle" ? view.error ?? null : null)} />

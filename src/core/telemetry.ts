@@ -34,15 +34,15 @@ export interface TelemetryOptions {
   fetch?: typeof fetch;
 }
 
-/** Off for source checkouts and tests, in CI, and wherever the person or their environment says no. */
+/** Off unless explicitly enabled in Settings, and off for source checkouts, CI, or any environment opt-out. */
 export function telemetryAllowed(options: Pick<TelemetryOptions, "setting" | "standalone" | "env">): boolean {
   const env = options.env ?? process.env;
   if (!(options.standalone ?? builtStandalone)) return false;
-  if (options.setting === false) return false;
-  if (/^(0|false|off|no)$/i.test(env.OPENHACK_TELEMETRY ?? "")) return false;
   if (env.DO_NOT_TRACK && env.DO_NOT_TRACK !== "0") return false;
   if (env.CI) return false;
-  return true;
+  const envValue = env.OPENHACK_TELEMETRY ?? "";
+  if (/^(0|false|off|no)$/i.test(envValue)) return false;
+  return options.setting === true || /^(1|true|on|yes)$/i.test(envValue);
 }
 
 const statePath = (home: string) => join(home, "telemetry.json");
