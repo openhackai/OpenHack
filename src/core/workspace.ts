@@ -162,22 +162,22 @@ export class LocalWorkspace {
     const endpoints = settings.customEndpoints ?? [];
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
-    // Providers that can run pentests: the API providers that speak an OpenAI wire protocol
-    // (OpenAI, Anthropic through its OpenAI-compatible endpoint, Morph) and every custom endpoint.
-    const candidates: ProviderRef[] = ["openai", "anthropic", "morph", ...endpoints.map(e => customRef(e.id))];
+    const supported: ProviderRef[] = ["openai", "anthropic", "morph", ...endpoints.map(e => customRef(e.id))];
+    const candidates = supported.filter((ref) => canRunPentests(ref, endpoints));
     let provider: ProviderRef | undefined;
     let model: string | undefined;
     if (choice) {
       // A pentest's own model: used as chosen, never swapped for another behind the user's back.
       const ref = choice.provider as ProviderRef;
       const name = providerLabel(ref, endpoints);
-      if (!canRunPentests(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      if (!supported.includes(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      if (!candidates.includes(ref)) return {ok: false, detail: `${name} is unavailable for pentests. Choose a different provider.`};
       if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
       provider = ref;
       model = choice.name;
     } else {
-      provider = canRunPentests(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Anthropic, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      provider = candidates.includes(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
+      if (!provider) return {ok: false, detail: "Connect OpenAI, Anthropic, Morph or a supported custom endpoint in Settings to run pentests."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};

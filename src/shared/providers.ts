@@ -59,15 +59,16 @@ export const customRefId = (ref: string): string => ref.slice("custom:".length);
 export const customKeyName = (id: string): string => `custom:${id}`;
 
 /**
- * Whether a provider ref can run pentests. The engine speaks the OpenAI Responses API
- * and OpenAI-compatible Chat Completions, so a provider qualifies when it is reachable
- * that way: the base providers that carry an API key and declare `pentests` (OpenAI,
- * Anthropic through its OpenAI-compatible endpoint, and Morph), and every custom
- * OpenAI-compatible endpoint. The Codex and Claude Code CLIs drive a subscription login
- * with no API endpoint to hand the sandboxed engine, so they stay out for now.
+ * Whether a configured provider is eligible for pentests. Custom endpoints use
+ * their hostname so renaming a saved provider does not change its eligibility.
  */
-export const canRunPentests = (ref: string): boolean =>
-  isCustomRef(ref) || (providerDefinitions as Record<string, { pentests?: boolean }>)[ref]?.pentests === true;
+export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpoint, "id" | "baseUrl">[] = []): boolean {
+  if (!isCustomRef(ref)) return (providerDefinitions as Record<string, { pentests?: boolean }>)[ref]?.pentests === true;
+  const endpoint = endpoints.find((item) => item.id === customRefId(ref));
+  if (!endpoint) return false;
+  const host = new URL(endpoint.baseUrl).hostname.replace(/\.$/, "");
+  return !["together.xyz", "fireworks.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
 
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */
 export function providerLabel(ref: string, customEndpoints: { id: string; name: string }[] = []): string {
