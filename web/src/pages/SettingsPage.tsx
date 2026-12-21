@@ -321,7 +321,7 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
   );
 }
 
-/** The installed version, the update button, and the two things OpenHack sends on its own, each with an off switch. */
+/** Installed version, update controls and optional install count. */
 function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange: (next: SettingsView) => void }) {
   const { view, target, error, checking } = useUpdate();
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -370,16 +370,16 @@ function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange:
         <div className="settings-row">
           <div className="settings-row-text">
             <label className="settings-row-title" htmlFor="settings-update-check">Check for updates automatically</label>
-            <span className="settings-row-desc">Asks GitHub for the newest OpenHack version a few times a day. Nothing about you or your work is sent.</span>
+            <span className="settings-row-desc">Asks GitHub for the newest OpenHack version a few times a day without sending project data or an install ID.</span>
           </div>
           <Checkbox id="settings-update-check" checked={settings.updateCheck !== false} onCheckedChange={checked => void save({ updateCheck: checked })} />
         </div>
         <div className="settings-row">
           <div className="settings-row-text">
-            <label className="settings-row-title" htmlFor="settings-telemetry">Send an anonymous install and update event</label>
-            <span className="settings-row-desc">One event when OpenHack is installed and one when it is updated: the version, operating system and processor type, with a random ID. Nothing about your code, targets or findings.</span>
+            <label className="settings-row-title" htmlFor="settings-telemetry">Count this installation</label>
+            <span className="settings-row-desc">Off by default. Allow one install event without an ID or device details. OpenHack can see your IP address when it receives the request. No usage or update reports.</span>
           </div>
-          <Checkbox id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
+          <Checkbox id="settings-telemetry" checked={settings.telemetry === true} onCheckedChange={checked => void save({ telemetry: checked })} />
         </div>
       </div>
       <ErrorBanner message={saveError ?? error ?? (view?.state === "idle" ? view.error ?? null : null)} />

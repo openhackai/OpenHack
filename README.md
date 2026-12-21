@@ -250,21 +250,19 @@ openhack update check    # only say whether there is one
 
 An update downloads the release for your system from GitHub, checks it against its published SHA-256 and OpenHack's signature, confirms the new executable runs, and replaces the installed one. A running background dashboard restarts on the new version. Scan data stays in your workspace. An update is refused while a scan or pentest is running.
 
-The check asks GitHub for the latest release and sends nothing about you or your work. Turn it off in Settings, with `openhack config set updateCheck off`, or with `OPENHACK_NO_UPDATE_CHECK=1`; you can still update by hand.
+The check asks GitHub for the latest release without sending project data or an install ID. Turn it off in Settings, with `openhack config set updateCheck off`, or with `OPENHACK_NO_UPDATE_CHECK=1`. You can still update by hand.
 
 Version 2.0.0 has no updater. Run the installer again once to get one: `curl -fsSL https://install.openhack.com | sh`. A copy run from source is updated with git, and Windows downloads are replaced by hand.
 
-## Anonymous install and update event
+## Optional install count
 
-OpenHack sends one event when it is installed and one each time it is updated. That is the only telemetry. An event contains:
+Install reporting is **off by default**. In a standalone release, turn it on in Settings → Workspace or run `openhack config set telemetry on` to contribute to the count. OpenHack makes at most one attempt per data folder, when you opt in. OpenHack sends no startup, usage or update events. GitHub update checks are separate.
 
-- the OpenHack version, and on an update the version it replaced
-- the operating system and processor type (for example `darwin`, `arm64`)
-- a random ID made for this install, stored in `telemetry.json` in your data folder
+The complete request body sent to `https://telemetry.openhack.com/v1/event` is `{"event":"installed"}`. It contains no installation ID, version, device details or project data. As with any direct HTTPS request, the receiving service can see your IP address and when the request arrives. Set `OPENHACK_TELEMETRY_DEBUG=1` to print the body and response status.
 
-It does not contain anything about your projects, code, targets, findings, providers, models or how you use OpenHack. The event goes to OpenHack's own server (`telemetry.openhack.com`), not to an analytics company. The server stores the event and the time it arrived. It does not store your IP address or a location.
+OpenHack records only `{"attempted":true}` in `telemetry.json` before sending. If delivery fails, it does not retry because a second request could count the same installation twice. On upgrade, OpenHack replaces recognized legacy ID files with this marker locally, even when reporting is off. This prevents recounting older installations. It cannot remove information already sent.
 
-Turn it off in Settings → Workspace, with `openhack config set telemetry off`, or by setting `OPENHACK_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing is sent in CI or from a copy run from source. Set `OPENHACK_TELEMETRY_DEBUG=1` to print each event as it is sent.
+Use `openhack config set telemetry off` to turn the preference off. `OPENHACK_TELEMETRY=0`, `DO_NOT_TRACK=1`, CI and source builds suppress reporting even if you opt in.
 
 ## Development
 

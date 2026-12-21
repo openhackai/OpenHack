@@ -32,7 +32,7 @@ export const settingsSchema = z.object({
   port: z.number().int().min(1).max(65535),
   /** Whether OpenHack checks GitHub for a newer version on its own. Unset means yes. */
   updateCheck: z.boolean().optional(),
-  /** Whether the anonymous install and update event is sent. Unset means yes. */
+  /** Opt in to a one-time install count. Unset means off. */
   telemetry: z.boolean().optional(),
   /**
    * First-run setup, kept with the workspace so it resumes after a reload and

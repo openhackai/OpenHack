@@ -17,6 +17,7 @@ import { readCredentials, effectiveCredentials, saveCredential, removeCredential
 import { LocalChats } from "./chats";
 import { LocalPentests, type PentestModel, type PentestsOptions } from "../harnesses/pentest/pentests";
 import { OpenHackAccount, type AccountOptions } from "./account";
+import { reportInstall } from "./telemetry";
 
 /** Sign-in with OpenHack and its pentest mailbox stay hidden until OPENHACK_ACCOUNT=1: the hosted side is not live yet. */
 /** Only a settings file that is not readable JSON stops OpenHack; the message says which file and both ways out. */
@@ -306,6 +307,8 @@ export class LocalWorkspace {
       if (valid.customEndpoints !== undefined) for (const [key] of this.modelCache) if (isCustomRef(key)) this.modelCache.delete(key);
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       await atomicJson(join(this.home, "settings.json"), {...settings, reasoning: settings.reasoning ?? null}, { durable: true });
+      // Only an explicit opt-in can send. Loading old preferences or saving other settings cannot.
+      if (valid.telemetry === true && current.telemetry !== true) void reportInstall({ home: this.home, setting: valid.telemetry });
       return this.settingsView(settings);
     } finally { await release(); }
   }
@@ -313,7 +316,7 @@ export class LocalWorkspace {
     const credentials = await readCredentials(this.home);
     const effective = effectiveCredentials(credentials);
     const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
-    return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
+    return {...settings, telemetry: settings.telemetry ?? false, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
   }
   /**
    * Checks a key before it is saved by listing the provider's models with it.
