@@ -114,4 +114,6 @@ Data: ~/.openhack (or OPENHACK_HOME)
 Use saved API keys, OPENAI_API_KEY / ANTHROPIC_API_KEY, or existing CLI logins.
 Source excerpts are sent to the selected provider. No OpenHack account required.
 One anonymous event is sent on install and on update: openhack config set telemetry off
+(OPENHACK_TELEMETRY=0 or DO_NOT_TRACK=1). Update checks: openhack config set updateCheck off
+(OPENHACK_NO_UPDATE_CHECK=1).
 `;

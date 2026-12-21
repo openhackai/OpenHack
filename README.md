@@ -61,7 +61,7 @@ An AI provider is required to scan. API-key mode needs no additional provider so
 openhack
 ```
 
-OpenHack opens the dashboard at **http://127.0.0.1:6969**. The inline setup walks you through four steps:
+OpenHack opens the dashboard at **<http://127.0.0.1:6969>**. The inline setup walks you through four steps:
 
 1. **Connect a provider.** Use an existing Codex or Claude Code login, save an API key (OpenAI, Anthropic, Morph, or a hosted service such as OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI or Cerebras), or add another OpenAI-compatible endpoint.
 2. **Choose a model.** Pick one the provider lists, or type a model ID.
@@ -206,6 +206,19 @@ Progress goes to stderr; `--json` writes the final report to stdout. Scan exit c
 
 Ctrl+C saves a checkpoint for a terminal scan. Use Stop for a dashboard scan. Resume requires the same source snapshot; after changing the source, start a new scan. `openhack dashboard stop` checkpoints scans owned by that dashboard before shutting it down.
 
+Environment variables:
+
+| Variable | Effect |
+| --- | --- |
+| `OPENHACK_HOME` | Workspace directory instead of `~/.openhack` (same as `--home`) |
+| `OPENHACK_APP_URL` | OpenHack app used for the optional account sign-in; must be `https`, or `http` on localhost |
+| `OPENHACK_ACCOUNT=1` | Enables the optional OpenHack account and mailbox |
+| `OPENHACK_NO_UPDATE_CHECK=1` | Skips the automatic release check |
+| `OPENHACK_TELEMETRY=0`, `DO_NOT_TRACK=1` | Turns off the install and update event |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MORPH_API_KEY` | Provider keys; these take precedence over saved ones |
+
+Flags such as `--all`, `--json`, `--fail-on`, `--workers` and the provider shortcuts are listed by `openhack help` and `openhack help COMMAND`.
+
 ## Data and source handling
 
 OpenHack listens on loopback and stores its workspace under `~/.openhack`:
@@ -277,7 +290,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-The development UI runs at **http://localhost:5173** with hot reload, and its API defaults to port 6969. If an installed dashboard is already using that port:
+The development UI runs at **<http://localhost:5173>** with hot reload, and its API defaults to port 6969. If an installed dashboard is already using that port:
 
 ```sh
 OPENHACK_DEV_API_PORT=6970 bun run dev
