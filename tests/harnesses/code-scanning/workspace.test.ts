@@ -7,6 +7,7 @@ import { Store } from "../../../src/harnesses/code-scanning/store";
 import { newReport, initializeExecution, scan } from "../../../src/harnesses/code-scanning/scanner";
 import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
+import { CodexClient } from "../../../src/providers/subscription";
 import { withReviews } from "./review-fixture";
 
 const dirs: string[] = [];
@@ -263,6 +264,31 @@ test("a partial scan auto-resumes and reaches complete without the user asking",
   expect(report.state).toBe("complete");
   expect(report.autoResumeAttempts).toBeGreaterThanOrEqual(1);
   expect(report.findings).toHaveLength(1);
+});
+
+test("one malformed subscription source call is corrected before the scan becomes partial", async () => {
+  const { home, project } = await fixture();
+  const output = (response: unknown) => [
+    JSON.stringify({type: "item.completed", item: {type: "agent_message", text: JSON.stringify(response)}}),
+    JSON.stringify({type: "turn.completed", usage: {input_tokens: 10, output_tokens: 5, cached_input_tokens: 0}}),
+  ].join("\n");
+  let turns = 0;
+  const recon = new CodexClient("test", undefined, {runner: async request => {
+    if (request.args.includes("status")) return {stdout: "Logged in using ChatGPT", stderr: "", exitCode: 0};
+    const stdout = ++turns === 1
+      ? output({response: {kind: "tools", toolCalls: [{name: "read_file", args: {path: "app.ts", start: 0}}]}})
+      : output({response: {kind: "result", result: {overview: "Fixture", stack: ["TypeScript"], entryPoints: ["app.ts"], trustBoundaries: ["Tenant"], risks: []}}});
+    for (const line of stdout.split("\n")) request.onStdoutLine?.(line);
+    return {stdout, stderr: "", exitCode: 0};
+  }});
+  const app = workspace(home, {async run(options) {
+    return options.name === "Recon" ? recon.run(options) : client.run(options);
+  }});
+  const started = await app.startScan({path: project});
+  const report = await app.waitForScan(started.id);
+  expect(turns).toBe(2);
+  expect(report.state).toBe("complete");
+  expect(report.autoResumeAttempts ?? 0).toBe(0);
 });
 
 test("a scan that stays partial stops after the automatic-resume limit, not forever", async () => {
