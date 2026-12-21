@@ -112,6 +112,7 @@ function FindingView({ findingKey, findings, onSaved }: { findingKey: string; fi
 
 function coverage(scan: Report): string | undefined {
   if (scan.state === "running") return "This scan is still running; findings appear when it finishes.";
+  if (scan.paused?.reason === "spend") return `This scan is partial because it reached the $${scan.paused.limitUsd} spend limit. Resume after reviewing the limit to continue.`;
   if (scan.state === "failed" || scan.state === "cancelled") return `This scan ${scan.state === "failed" ? "failed" : "was stopped"} before it finished, so its results have partial coverage.`;
   if (scan.state === "partial") return "Some analysis did not complete, so these results have partial coverage.";
   if (scan.inventory.limited) return "The project was larger than the file limit, so some files were not reviewed.";
@@ -146,7 +147,7 @@ function ScanView({ scanId, scans, onOpen, onChanged }: { scanId: string; scans:
         </div>
       </div>
       <Facts items={[
-        ["Status", <Status key="s" value={scan.state} />],
+        ["Status", <Status key="s" value={scan.paused ? "paused" : scan.state} />],
         ["Phase", scan.phase],
         ["Model", `${scan.provider ? `${providerLabel(scan.provider as ProviderRef)} · ` : ""}${scan.model}`],
         ["Started", dateTime(scan.startedAt)],

@@ -118,8 +118,10 @@ export function initializeExecution(report: Report, options: { workers?: number;
 export interface ScanLimits {
   /** Agents at once for this provider (CLI providers run a program per agent). */
   maxConcurrent?: number;
-  /** Stop starting agents once this run's model spend reaches it; Resume continues with a fresh allowance. */
+  /** Stop starting agents once this manual scan and its automatic retries reach the allowance. */
   spendUsd?: number;
+  /** An automatic retry counts the spend from earlier runs in the same automatic chain. */
+  autoResume?: boolean;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
   /** First wait after a rate limit, doubling with each retry of the same task (20 seconds). */
@@ -138,7 +140,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const limits = options.limits ?? {};
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
-  let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
+  let slots = ceiling, calm = 0, resumeAt = 0, spent = limits.autoResume ? (report.autoResumeSpentUsd ?? 0) : 0;
+  let spendStop = !!limits.spendUsd && spent >= limits.spendUsd;
   // At the spend limit no agent makes another request: each stops (its task back in the queue) before
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
@@ -150,8 +153,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const prices = limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
-    // What the whole scan has cost is kept with the report; the limit counts this run only.
+    // Total cost spans manual resumes; the automatic chain has its own allowance counter.
     if (costKnown) report.usage.costUsd = (report.usage.costUsd ?? 0) + cost;
+    report.autoResumeSpentUsd = (report.autoResumeSpentUsd ?? 0) + cost;
     if (!limits.spendUsd) return;
     spent += cost;
     if (!spendStop && spent >= limits.spendUsd) {
@@ -513,20 +517,26 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const failed = execution.tasks.find(t => t.state === "failed");
     const unfinished = execution.tasks.some(t => !["complete", "limited"].includes(t.state));
     const coverage = coverageSummary(report);
-    if (unfinished && spendStop) {
+    const pauseForSpend = () => {
       report.state = "partial";
       report.paused = { reason: "spend", limitUsd: limits.spendUsd! };
       report.phase = "Paused · spend limit reached";
       report.error = `Paused at this scan's $${limits.spendUsd} spend limit. Resume to continue from where it stopped.`;
       event("coordinator", report.error, "warning");
+    };
+    if (unfinished && spendStop) {
+      pauseForSpend();
     } else if (unfinished) {
       report.state = hasReviewResults(report) ? "partial" : "failed";
       report.phase = report.state === "partial" ? "Review finished · some agents failed" : "Scan needs attention";
       report.error = `${failed?.trace.findLast(e => e.tone === "danger")?.text ?? "One or more agents failed."} ${unfinishedAgentsMessage}`;
       event("coordinator", report.error, report.state === "partial" ? "warning" : "danger");
     } else if (coverage.reasons.length) {
-      report.state = "partial"; report.phase = "Review stopped · incomplete coverage"; report.error = coverage.reasons.join(" ");
-      event("coordinator", report.error, "warning");
+      if (spendStop) pauseForSpend();
+      else {
+        report.state = "partial"; report.phase = "Review stopped · incomplete coverage"; report.error = coverage.reasons.join(" ");
+        event("coordinator", report.error, "warning");
+      }
     } else {
       report.phase = "Comparing findings";
       const groups = await compareFindings(report.findings, client, {
@@ -542,8 +552,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       });
       signal.throwIfAborted();
       if (!groups) {
-        report.state = "partial"; report.phase = "Finding comparison incomplete";
-        report.error = "Source review finished. Resume to retry the final duplicate comparison.";
+        if (spendStop) pauseForSpend();
+        else {
+          report.state = "partial"; report.phase = "Finding comparison incomplete";
+          report.error = "Source review finished. Resume to retry the final duplicate comparison.";
+        }
         return report;
       }
       const before = report.findings.length;

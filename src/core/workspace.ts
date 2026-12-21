@@ -46,6 +46,7 @@ interface ActiveScan { report: Report; abort: AbortController; control: ScanCont
 export class LocalWorkspace {
   readonly home: string;
   private active = new Map<string, ActiveScan>();
+  private completions = new Map<string, Promise<Report>>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
   private readonly modelLister: typeof listProviderModels;
@@ -438,8 +439,9 @@ export class LocalWorkspace {
       report.execution.steps = settings.steps;
       // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
       report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
+      if (!valid.auto) report.autoResumeSpentUsd = 0;
       report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true);
       return structuredClone(report);
     });
   }
@@ -454,7 +456,7 @@ export class LocalWorkspace {
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
@@ -467,21 +469,37 @@ export class LocalWorkspace {
         throw error;
       })
       .finally(() => { this.active.delete(report.id); });
-    // Background failures are observed even when a dashboard caller does not await the scan.
-    void entry.done.then(settled => this.maybeAutoResume(settled), () => {});
+    // One completion follows every automatic retry. The CLI must not shut down after the first partial run.
+    if (!automatic || !this.completions.has(report.id)) {
+      const completion = this.completeScan(entry);
+      this.completions.set(report.id, completion);
+      // Background failures are observed even when a dashboard caller does not await the scan.
+      const clear = () => { if (this.completions.get(report.id) === completion) this.completions.delete(report.id); };
+      void completion.then(clear, clear);
+    }
   }
   /**
    * After a scan settles, resume it automatically when it finished partial for a reason resuming can clear — a failed
    * agent, incomplete coverage or an unfinished duplicate comparison — but never a spend-limit pause, and never past
    * AUTO_RESUME_LIMIT attempts. Runs after launch() has cleared the active entry, so resumeScan can re-acquire the scan.
    */
-  private maybeAutoResume(report: Report): void {
-    if (this.closing || !shouldAutoResume(report)) return;
-    void this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1}).catch(() => { /* A manual resume, a cancel, or shutdown raced us; the saved partial stands. */ });
+  private async completeScan(initial: ActiveScan): Promise<Report> {
+    let entry = initial;
+    while (true) {
+      const report = await entry.done;
+      if (this.closing || !shouldAutoResume(report)) return report;
+      try {
+        await this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1});
+      } catch {
+        // A manual resume, cancel or shutdown may have raced us. Leave the saved result in place.
+        return report;
+      }
+      entry = this.active.get(report.id)!;
+    }
   }
   async waitForScan(id: string): Promise<Report> {
-    const active = this.active.get(id);
-    return active ? structuredClone(await active.done) : this.getScan(id);
+    const completion = this.completions.get(id);
+    return completion ? structuredClone(await completion) : this.getScan(id);
   }
   async cancelScan(id: string): Promise<Report> {
     const active = this.active.get(id);
