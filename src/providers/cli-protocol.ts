@@ -68,6 +68,14 @@ export class ClaudeSourceCorrection extends ClaudeProtocolInterruption {
   }
 }
 
+/** A known scanner tool was requested with invalid arguments; no call from that batch may execute. */
+export class InvalidSourceToolCall extends Error {
+  constructor(readonly diagnostics: string) {
+    super(`Subscription CLI requested invalid source-tool arguments. ${diagnostics}`);
+    this.name = "InvalidSourceToolCall";
+  }
+}
+
 function sourceIssues(name: string, index: number, issues: readonly z.core.$ZodIssue[], toolSet: ToolSet): string {
   const fields = new Set(Object.keys(toolSet.argumentSchema(name)?.shape ?? {}));
   return issues.slice(0, 5).map(issue => {
@@ -166,7 +174,16 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
   try { value = structured ?? JSON.parse(text ?? ""); }
   catch { throw new Error(invalid); }
   const checked = createEnvelopeSchema(taskSchema, toolSet).safeParse(value);
-  if (!checked.success) throw new Error(`${invalid} ${validationIssues(checked.error.issues, taskSchema, toolSet)}`);
+  if (!checked.success) {
+    const response = record(record(value)?.response);
+    const calls = response?.kind === "tools" ? response.toolCalls : undefined;
+    if (Array.isArray(calls) && calls.length >= 1 && calls.length <= 8 &&
+        calls.every(call => typeof record(call)?.name === "string" && !!toolSet.argumentSchema(record(call)!.name as string)) &&
+        calls.some(call => !toolSet.callSchema.safeParse(call).success)) {
+      throw new InvalidSourceToolCall(validationIssues(checked.error.issues, taskSchema, toolSet));
+    }
+    throw new Error(`${invalid} ${validationIssues(checked.error.issues, taskSchema, toolSet)}`);
+  }
   const response = checked.data.response;
   const envelope: Envelope<T> = response.kind === "tools"
     ? {toolCalls: response.toolCalls, result: null}

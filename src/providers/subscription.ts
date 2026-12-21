@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { AgentClient, AgentOptions, ReasoningEffort } from "../harnesses/code-scanning/openai";
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
-import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope } from "./cli-protocol";
+import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, InvalidSourceToolCall, type Envelope } from "./cli-protocol";
 import { anthropicOutputSchema } from "./anthropic";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
@@ -123,18 +123,20 @@ abstract class SubscriptionClient implements AgentClient {
           envelope = parseAnswer(this.provider, result.stdout, options.schema, options.onUsage, toolSet).envelope;
         } catch (error) {
           options.signal.throwIfAborted();
-          if (this.provider !== "claude" || !(error instanceof ClaudeSourceRequest || error instanceof ClaudeSourceCorrection)) throw error;
+          if (error instanceof InvalidSourceToolCall || (this.provider === "claude" && error instanceof ClaudeSourceCorrection)) {
+            if (error instanceof ClaudeSourceCorrection && !error.recoverable) throw new Error("Claude Code emitted conflicting native tool events. The scan was stopped.");
+            options.onEvent(`Rejected invalid source arguments without executing the batch. ${error.diagnostics}${error instanceof ClaudeSourceCorrection ? " Token usage for this interrupted turn is unavailable." : ""}`);
+            if (step === options.steps && error instanceof ClaudeSourceCorrection) {options.onFinish?.("tool_limit"); throw new Error(`Subscription agent exhausted its source-tool budget after invalid source arguments. ${error.diagnostics}`);}
+            if (corrections >= 2) throw new Error(`Subscription agent exceeded the source-argument correction limit. ${error.diagnostics}`);
+            corrections++;
+            transcript.push({role: "coordinator", content: `Your previous source request batch was rejected; no operations were executed. Validation errors: ${error.diagnostics}. ${step === options.steps ? "Return your final result with response.kind=result and no source-tool calls." : `Submit a corrected response.kind=tools request with typed response.toolCalls, every required field from the available source tool schemas, and no extra fields${this.provider === "claude" ? " through StructuredOutput" : ""}. Do not call source operations as native tools. Alternatively submit your final result using response.kind=result.`} This correction ${error instanceof InvalidSourceToolCall ? "uses a separate bounded retry, without adding a source-tool round." : "consumed one available round."}`});
+            if (error instanceof InvalidSourceToolCall) step--;
+            continue;
+          }
+          if (this.provider !== "claude" || !(error instanceof ClaudeSourceRequest)) throw error;
           if (!error.recoverable) throw new Error("Claude Code emitted conflicting native tool events. The scan was stopped.");
           // runCli rejects only after the child has closed and its process group
           // has been terminated. No scanner callback runs inside the CLI monitor.
-          if (error instanceof ClaudeSourceCorrection) {
-            options.onEvent(`Rejected invalid source arguments without executing the batch. ${error.diagnostics} Token usage for this interrupted turn is unavailable.`);
-            if (step === options.steps) {options.onFinish?.("tool_limit"); throw new Error(`Subscription agent exhausted its source-tool budget after invalid source arguments. ${error.diagnostics}`);}
-            if (corrections >= 2) throw new Error(`Claude Code exceeded the source-argument correction limit. ${error.diagnostics}`);
-            corrections++;
-            transcript.push({role: "coordinator", content: `Your previous source request batch was rejected; no operations were executed. Validation errors: ${error.diagnostics}. Submit a corrected request through StructuredOutput using response.kind=tools and typed response.toolCalls, with every required field from the available source tool schemas and no extra fields. Do not call source operations as native tools. Alternatively submit your final result through StructuredOutput using response.kind=result. This correction consumed one available round.`});
-            continue;
-          }
           options.onEvent("Stopped an isolated Claude CLI turn to route typed source requests through the scanner. Token usage for this interrupted turn is unavailable.");
           envelope = {toolCalls: error.calls, result: null};
         }
