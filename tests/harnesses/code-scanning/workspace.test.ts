@@ -149,6 +149,12 @@ describe("local workspace", () => {
   expect(calls.filter(call => fixed.includes(call.name)).every(call => call.model === "base-model")).toBe(true);
   expect(calls.some(call => call.name === "Judgment")).toBe(true);
   expect((await app.getScan(started.id)).execution?.roleModels).toEqual({research: {provider: "openai", model: "research-model"}});
+  const usage = (await app.getScan(started.id)).usage;
+  expect(usage.byRole?.research).toBeDefined();
+  expect(usage.byRole?.judge).toBeDefined();
+  expect(Object.values(usage.byRole ?? {}).reduce((sum, role) => sum + role.input, 0)).toBe(usage.input);
+  expect(Object.values(usage.byRole ?? {}).reduce((sum, role) => sum + role.output, 0)).toBe(usage.output);
+  expect(Object.values(usage.byRole ?? {}).reduce((sum, role) => sum + role.requests, 0)).toBe(usage.requests);
 
   const resumable = newReport(project, "base-model");
   initializeExecution(resumable, {steps: 2, roleModels: {research: {provider: "openai", model: "research-model"}}});
@@ -159,6 +165,14 @@ describe("local workspace", () => {
   const resumedReviews = calls.filter(call => !fixed.includes(call.name));
   expect(resumedReviews.length).toBeGreaterThan(0);
   expect(resumedReviews.every(call => call.model === "research-model")).toBe(true);
+  expect((await app.getScan(resumable.id)).execution?.roleModels).toEqual({research: {provider: "openai", model: "research-model"}});
+  const replacement = newReport(project, "base-model");
+  initializeExecution(replacement, {steps: 2, roleModels: {research: {provider: "openai", model: "research-model"}, judge: {provider: "openai", model: "old-judge"}}});
+  await new Store(project, home).save(replacement);
+  await app.resumeScan(replacement.id, {roleModels: {research: {provider: "openai", model: "replacement-model"}}});
+  expect((await app.waitForScan(replacement.id)).state).toBe("complete");
+  expect((await app.getScan(replacement.id)).execution?.roleModels).toEqual({research: {provider: "openai", model: "replacement-model"}});
+  expect(calls.filter(call => !fixed.includes(call.name)).some(call => call.model === "replacement-model")).toBe(true);
 });
 test("only source-review workers receive review-entry output instructions", async () => {
     const {home, project} = await fixture();

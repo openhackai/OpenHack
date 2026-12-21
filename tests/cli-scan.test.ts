@@ -26,11 +26,10 @@ test("role models parse per role and reject bad entries", () => {
   expect(() => scanOptions(parseCli(["scan", "--role-models", "research=openai:"]).values)).toThrow("Empty model");
   expect(() => scanOptions(parseCli(["scan", "--role-models", "research=openai:m:turbo"]).values)).toThrow("Unknown reasoning");
 });
-test("resume rejects --role-models because a resumed scan keeps its saved models", async () => {
+test("resume accepts --role-models", async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "openhack-role-resume-"))); roots.push(home);
   const result = Bun.spawnSync({cmd: ["bun", resolve("src/cli/index.ts"), "resume", "missing:scan", "--role-models", "research=openai:m", "--home", home], stdout: "pipe", stderr: "pipe"});
-  expect(result.exitCode).not.toBe(0);
-  expect(new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr)).toContain("--role-models is not supported here");
+  expect(new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr)).not.toContain("--role-models is not supported here");
 });
 test("actual scan command uses cwd, persists selected providers, and scopes lists", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "openhack-command-"))); roots.push(root);

@@ -119,7 +119,7 @@ export const reportSchema = z.object({
    * model's published prices. It is absent where no price is known (subscription
    * CLIs, unpriced models) and on scans saved before it was recorded.
    */
-  usage: z.object({ input: z.number(), output: z.number(), requests: z.number(), costUsd: z.number().nonnegative().optional() }),
+  usage: z.object({ input: z.number(), output: z.number(), requests: z.number(), costUsd: z.number().nonnegative().optional(), byRole: z.partialRecord(z.enum(scanRoles), z.object({input: z.number(), output: z.number(), cached: z.number(), requests: z.number()})).optional() }),
   events: z.array(z.object({ at: z.string(), message: z.string() })),
   execution: executionSchema.optional(),
 });

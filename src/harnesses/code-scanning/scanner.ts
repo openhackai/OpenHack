@@ -364,7 +364,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
-        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
+        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; const roleUsage = report.usage.byRole ??= {}; const current = roleUsage[task.role] ??= {input: 0, output: 0, cached: 0, requests: 0}; current.input += input; current.output += output; current.cached += cached; current.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
           if (name === "read_file" && typeof result.source === "string") {
@@ -589,6 +589,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
+          const roleUsage = report.usage.byRole ??= {};
+          const current = roleUsage.consolidate ??= {input: 0, output: 0, cached: 0, requests: 0};
+          current.input += input; current.output += output; current.cached += cached; current.requests++;
         },
       };
       let groups: Awaited<ReturnType<typeof compareFindings>> | undefined;
