@@ -27,6 +27,7 @@
     "build:standalone": "bun scripts/build.ts --standalone",
     "build:all": "bun scripts/build.ts --all-targets",
     "package:standalone": "bun scripts/package-standalone.ts",
+    "package:winget": "bun scripts/package-winget.ts",
     "sign:release": "bun scripts/sign-release.ts",
     "test:standalone": "bun scripts/test-standalone.ts",
     "typecheck": "tsc --noEmit",

@@ -38,7 +38,7 @@ To select a version or installation directory:
 curl -fsSL https://install.openhack.com | sh -s -- --version 2.1.1 --install-dir "$HOME/.local/bin"
 ```
 
-**Release status:** [v2.1.1 is available](https://github.com/openhackai/OpenHack/releases/tag/v2.1.1) for macOS and Linux. Both macOS builds are Developer ID signed and Apple notarized. Windows downloads are deferred until publisher signing is ready. Earlier releases use the previous harness and are not installed by this script.
+**Release status:** [v2.1.1 is available](https://github.com/openhackai/OpenHack/releases/tag/v2.1.1) for macOS and Linux. Both macOS builds are Developer ID signed and Apple notarized. Windows downloads are deferred until publisher signing is ready. See [Windows releases and WinGet](#windows-releases-and-winget) for the release process. Earlier releases use the previous harness and are not installed by this script.
 
 To install manually, use the standalone downloads on [GitHub Releases](https://github.com/openhackai/OpenHack/releases). Choose the archive matching your operating system and processor:
 
@@ -337,3 +337,26 @@ This license applies from the license-change commit onward. The previously publi
 Source code and build instructions are available in [this repository](https://github.com/openhackai/OpenHack). For a release, use its matching Git tag to obtain the corresponding source.
 
 Third-party components retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Standalone distributions include Bun, font, and dependency license notices.
+
+### Windows releases and WinGet
+
+Once OpenHack is listed in the WinGet community repository, Windows users can install it from PowerShell without WSL, Git, or Bun:
+
+```powershell
+winget install --id OpenHack.OpenHack --exact --source winget
+```
+
+To prepare a Windows release for WinGet:
+
+1. Build the Windows x64 and ARM64 standalones with the Bun version in `.bun-version`. Authenticode-sign each `openhack.exe` before packaging. On Windows, verify both executable signatures with `Get-AuthenticodeSignature` and check that the signer matches the OpenHack publisher.
+2. Run `bun run package:standalone bun-windows-x64 bun-windows-arm64` to package the signed binaries and produce their checksums. Publish both ZIPs and their `.sha256` files on the GitHub release matching `package.json`.
+3. From the checkout of that release tag, download the published assets and generate the manifests. Start with an empty release output directory when downloading so the hashes reflect the published bytes.
+
+   ```powershell
+   $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+   gh release download "v$version" --repo openhackai/OpenHack --dir dist/releases --pattern "openhack-$version-windows-*.zip" --pattern "openhack-$version-windows-*.zip.sha256"
+   bun run package:winget
+   winget validate --manifest "dist/winget/manifests/o/OpenHack/OpenHack/$version"
+   ```
+
+4. Submit the generated version directory to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) under the same `manifests/o/OpenHack/OpenHack/` path. Once it is listed, verify installation and `openhack --version` in a fresh PowerShell session on x64 and ARM64. WinGet also manages upgrades and uninstall.
