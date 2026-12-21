@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalWorkspace } from "../../../src/core/workspace";
 import { Store } from "../../../src/harnesses/code-scanning/store";
-import { newReport, initializeExecution } from "../../../src/harnesses/code-scanning/scanner";
+import { newReport, initializeExecution, scan } from "../../../src/harnesses/code-scanning/scanner";
 import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { withReviews } from "./review-fixture";
@@ -259,7 +259,7 @@ test("a partial scan auto-resumes and reaches complete without the user asking",
     return client.run(options);
   } });
   const started = await app.startScan({ path: project });
-  const report = await settle(app, started.id);
+  const report = await app.waitForScan(started.id);
   expect(report.state).toBe("complete");
   expect(report.autoResumeAttempts).toBeGreaterThanOrEqual(1);
   expect(report.findings).toHaveLength(1);
@@ -273,19 +273,88 @@ test("a scan that stays partial stops after the automatic-resume limit, not fore
     return client.run(options);
   } });
   const started = await app.startScan({ path: project });
-  const report = await settle(app, started.id);
+  const report = await app.waitForScan(started.id);
   expect(report.state).toBe("partial");
   expect(report.autoResumeAttempts).toBe(3);
 });
 
+test("cancelling an automatic retry ends the full wait without starting another retry", async () => {
+  const { home, project } = await fixture();
+  let judged = 0;
+  let retryStarted!: () => void;
+  const retry = new Promise<void>(resolve => { retryStarted = resolve; });
+  const app = workspace(home, { async run(options) {
+    if (options.name === "Judgment" && judged++ === 0) throw new Error("Fixture provider failure");
+    if (options.name === "Judgment") {
+      retryStarted();
+      await new Promise<void>((_resolve, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason), {once: true}));
+    }
+    return client.run(options);
+  } });
+  const started = await app.startScan({ path: project });
+  const finished = app.waitForScan(started.id);
+  await retry;
+  await app.cancelScan(started.id);
+  const report = await finished;
+  expect(report.state).toBe("cancelled");
+  expect(report.autoResumeAttempts).toBe(1);
+  expect(judged).toBe(2);
+});
+
+test("automatic retries share the original spend allowance and explain a spend pause", async () => {
+  const { home, project } = await fixture();
+  const report = newReport(project, "test"), store = new Store(project, home);
+  const failing: AgentClient = { async run(options) {
+    if (options.name === "Judgment") {
+      await options.beforeRequest?.();
+      options.onUsage(2_000_000, 0);
+      throw new Error("Fixture provider failure");
+    }
+    return client.run(options);
+  } };
+  await scan({report, store, client: failing, steps: 2, signal: AbortSignal.timeout(15000), onChange() {}});
+  expect(report.state).toBe("partial");
+  report.state = "running";
+  report.autoResumeSpentUsd = 24;
+  await scan({report, store, client: failing, steps: 2, limits: {autoResume: true, spendUsd: 25, prices: {input: 1, cachedInput: 1, output: 1}}, signal: AbortSignal.timeout(15000), onChange() {}});
+  expect(report.paused).toEqual({reason: "spend", limitUsd: 25});
+  expect(report.phase).toBe("Paused · spend limit reached");
+  expect(report.error).toContain("$25 spend limit");
+  expect(report.autoResumeSpentUsd).toBe(26);
+  expect(shouldAutoResume(report)).toBe(false);
+});
+
+test("a spend stop during comparison is saved as a spend pause", async () => {
+  const { home, project } = await fixture();
+  const app = workspace(home);
+  const started = await app.startScan({path: project});
+  const report = await app.waitForScan(started.id);
+  expect(report.state).toBe("complete");
+  report.state = "running";
+  report.findings.push({...report.findings[0]!, id: "duplicate-finding"});
+  report.autoResumeSpentUsd = 25;
+  let comparisonCalls = 0;
+  const comparison: AgentClient = {async run(options) {
+    if (options.name === "Compare findings") comparisonCalls++;
+    return client.run(options);
+  }};
+  await scan({report, store: new Store(project, home), client: comparison, steps: 2, limits: {autoResume: true, spendUsd: 25, prices: {input: 1, cachedInput: 1, output: 1}}, signal: AbortSignal.timeout(15000), onChange() {}});
+  expect(report.paused).toEqual({reason: "spend", limitUsd: 25});
+  expect(report.error).toContain("$25 spend limit");
+  expect(comparisonCalls).toBe(1);
+  expect(shouldAutoResume(report)).toBe(false);
+});
+
 test("the auto-resume decision retries only recoverable partials, not spend pauses, and stops at the limit", () => {
   const base = { version: 1 as const, id: "s", project: "p", root: "/p", model: "m", startedAt: "", phase: "", inventory: { files: 0, bytes: 0, skipped: 0, limited: false }, readFiles: [], findings: [], usage: { input: 0, output: 0, requests: 0 }, events: [] };
-  const report = (over: Partial<import("../../../src/harnesses/code-scanning/types").Report>) => ({ ...base, state: "partial" as const, ...over });
+  const report = (over: Partial<import("../../../src/harnesses/code-scanning/types").Report>) => ({ ...base, state: "partial" as const, phase: "Finding comparison incomplete", ...over });
   // A recoverable partial under the attempt budget resumes.
   expect(shouldAutoResume(report({ autoResumeAttempts: 0 }))).toBe(true);
   expect(shouldAutoResume(report({ autoResumeAttempts: 2 }))).toBe(true);
   // A spend-limit pause is never resumed — that would defeat the limit.
   expect(shouldAutoResume(report({ paused: { reason: "spend", limitUsd: 10 } }))).toBe(false);
+  // An omission alone cannot be repaired by repeating the same source snapshot.
+  expect(shouldAutoResume(report({ phase: "Review stopped · incomplete coverage", inventory: { files: 1, bytes: 0, skipped: 1, limited: true } }))).toBe(false);
   // The budget is bounded, so a scan that cannot finish stops instead of looping.
   expect(shouldAutoResume(report({ autoResumeAttempts: 3 }))).toBe(false);
   // Only partials are resumed; a complete or failed scan is left alone.

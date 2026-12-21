@@ -1,4 +1,5 @@
 import type { Report } from "./types";
+import { coverageSummary } from "./coverage";
 
 export const unfinishedAgentsMessage = "Partial findings are saved; resume retries unfinished tasks.";
 
@@ -14,9 +15,12 @@ export const AUTO_RESUME_LIMIT = 3;
  * pause is never resumed, and no scan is resumed past AUTO_RESUME_LIMIT attempts, so one that cannot finish stops.
  */
 export function shouldAutoResume(report: Report): boolean {
-  return report.state === "partial"
-    && report.paused?.reason !== "spend"
-    && (report.autoResumeAttempts ?? 0) < AUTO_RESUME_LIMIT;
+  if (report.state !== "partial" || report.paused?.reason === "spend" || (report.autoResumeAttempts ?? 0) >= AUTO_RESUME_LIMIT) return false;
+  const tasks = report.execution?.tasks ?? [];
+  const coverage = coverageSummary(report);
+  return tasks.some(task => task.state === "failed" || task.state === "queued")
+    || coverage.limited > 0 || coverage.completed < coverage.planned
+    || report.phase === "Finding comparison incomplete";
 }
 
 /** Recon alone is not a completed source review. Keep total review failures as failed. */

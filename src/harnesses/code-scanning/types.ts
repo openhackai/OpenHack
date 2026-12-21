@@ -97,6 +97,8 @@ export const reportSchema = z.object({
    * Bounded by AUTO_RESUME_LIMIT so a scan that cannot finish does not retry forever; a manual resume clears it.
    */
   autoResumeAttempts: z.number().int().nonnegative().optional(),
+  /** Estimated spend since the last manual start or Resume; automatic retries share this allowance. */
+  autoResumeSpentUsd: z.number().nonnegative().optional(),
   inventory: z.object({ files: z.number(), bytes: z.number(), skipped: z.number(), limited: z.boolean(), omissions: z.array(z.object({path:z.string(),reason:z.string()})).optional() }),
   readFiles: z.array(z.string()), recon: reconSchema.optional(), findings: z.array(findingSchema),
   /**
