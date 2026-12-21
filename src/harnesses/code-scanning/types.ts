@@ -78,11 +78,25 @@ export const agentTaskSchema = z.object({
 });
 export type AgentTask = z.infer<typeof agentTaskSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
+export const degradationStages = ["poc_unavailable", "verdict_downgraded", "research_recovery", "rate_limit_backoff", "consolidation_unavailable"] as const;
+export const degradationStageSchema = z.enum(degradationStages);
+export const degradationRecordSchema = z.object({
+  at: z.string(),
+  stage: degradationStageSchema,
+  taskId: z.string().min(1).max(120),
+  summary: z.string().min(1).max(300),
+  count: z.number().int().nonnegative().optional(),
+  slots: z.number().int().positive().optional(),
+  retry: z.number().int().positive().optional(),
+});
+export type DegradationStage = z.infer<typeof degradationStageSchema>;
+export type DegradationRecord = z.infer<typeof degradationRecordSchema>;
 export const executionSchema = z.object({
   version: z.literal(1), workers: z.number().int().min(1).max(MAX_WORKERS), steps: z.number().int().min(1).max(30),
   context: z.string(), reasoning: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).optional(),
   sourceHash: z.string().optional(), paused: z.boolean(), elapsed: z.number(), cached: z.number(),
   tasks: z.array(agentTaskSchema), events: z.array(agentEventSchema),
+  degradations: z.array(degradationRecordSchema).max(500).optional(),
   planVersion: z.literal(2).optional(),
 });
 export const reportSchema = z.object({
