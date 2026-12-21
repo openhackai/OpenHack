@@ -47,6 +47,9 @@ export const customRef = (id: string): ProviderRef => `custom:${id}`;
  */
 export const LEGACY_CUSTOM_ID = "00000000-0000-4000-8000-00000000c057";
 export const isCustomRef = (ref: string): ref is `custom:${string}` => ref.startsWith("custom:");
+/** Whether a provider can run pentests: OpenAI, Morph, and custom OpenAI-compatible endpoints. */
+export const canRunPentests = (ref: string): boolean =>
+  isCustomRef(ref) || (providerDefinitions as Record<string, { pentests?: boolean }>)[ref]?.pentests === true;
 export const customRefId = (ref: string): string => ref.slice("custom:".length);
 /** The credential slot for an endpoint's key: `custom:<id>`. */
 export const customKeyName = (id: string): string => `custom:${id}`;
