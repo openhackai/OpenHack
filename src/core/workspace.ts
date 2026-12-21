@@ -12,6 +12,7 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { stateFor, type Report } from "../harnesses/code-scanning/types";
+import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
@@ -421,8 +422,8 @@ export class LocalWorkspace {
       return structuredClone(report);
     });
   }
-  async resumeScan(id: string, options: {steps?: number} = {}): Promise<Report> {
-    const valid = z.object({steps: z.number().int().min(1).max(30).optional()}).strict().parse(options);
+  async resumeScan(id: string, options: {steps?: number; auto?: boolean; attempts?: number} = {}): Promise<Report> {
+    const valid = z.object({steps: z.number().int().min(1).max(30).optional(), auto: z.boolean().optional(), attempts: z.number().int().nonnegative().optional()}).strict().parse(options);
     return this.exclusive(async () => {
       if (this.closing) throw new Error("The scanner is shutting down.");
       if (this.active.has(id)) throw new Error("This scan is already running.");
@@ -435,7 +436,9 @@ export class LocalWorkspace {
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       report.execution.steps = settings.steps;
-      report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
+      // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
+      report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
+      report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
       this.launch(report, settings, client, await this.scanLimits(settings));
       return structuredClone(report);
     });
@@ -465,7 +468,16 @@ export class LocalWorkspace {
       })
       .finally(() => { this.active.delete(report.id); });
     // Background failures are observed even when a dashboard caller does not await the scan.
-    void entry.done.catch(() => {});
+    void entry.done.then(settled => this.maybeAutoResume(settled), () => {});
+  }
+  /**
+   * After a scan settles, resume it automatically when it finished partial for a reason resuming can clear — a failed
+   * agent, incomplete coverage or an unfinished duplicate comparison — but never a spend-limit pause, and never past
+   * AUTO_RESUME_LIMIT attempts. Runs after launch() has cleared the active entry, so resumeScan can re-acquire the scan.
+   */
+  private maybeAutoResume(report: Report): void {
+    if (this.closing || !shouldAutoResume(report)) return;
+    void this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1}).catch(() => { /* A manual resume, a cancel, or shutdown raced us; the saved partial stands. */ });
   }
   async waitForScan(id: string): Promise<Report> {
     const active = this.active.get(id);

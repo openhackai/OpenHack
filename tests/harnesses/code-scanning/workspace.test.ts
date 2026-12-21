@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { LocalWorkspace } from "../../../src/core/workspace";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import { newReport, initializeExecution } from "../../../src/harnesses/code-scanning/scanner";
+import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { withReviews } from "./review-fixture";
 
@@ -176,8 +177,10 @@ test("a finished scan with failed review agents is partial and resumes only unfi
   } };
   const app = workspace(home, partialClient);
   const started = await app.startScan({ path: project });
-  const partial = await app.waitForScan(started.id);
+  // Advocacy keeps failing, so OpenHack auto-resumes to the limit; the scan then settles partial for the user to decide.
+  const partial = await settle(app, started.id);
   expect(partial.state).toBe("partial");
+  expect(partial.autoResumeAttempts).toBe(3);
   expect(partial.finishedAt).toBeTruthy();
   expect(partial.error).toContain("Fixture provider failure");
   expect(partial.execution!.tasks.some(task => task.role === "research" && task.state === "complete")).toBe(true);
@@ -228,4 +231,64 @@ test("a source snapshot failure stays failed even when a previous attempt made p
   const store = new Store(project, home);
   await store.save({ ...report, state: "failed", error: "Source changed since this checkpoint." });
   expect((await store.latest(started.id)).state).toBe("failed");
+});
+
+/**
+ * Wait until a scan is truly done: a terminal state where no further automatic resume will fire — a non-partial result,
+ * a spend-limit pause (never auto-resumed), or a partial that has used its resume budget. This keys on the real stop
+ * conditions rather than timing, so the gap between one run ending and the next automatic resume starting is never
+ * mistaken for the end.
+ */
+async function settle(app: LocalWorkspace, id: string): Promise<import("../../../src/harnesses/code-scanning/types").Report> {
+  for (let i = 0; i < 800; i++) {
+    const report = await app.getScan(id);
+    const terminal = report.state !== "running" && app.activeScanCount === 0;
+    const willNotResume = report.state !== "partial" || report.paused?.reason === "spend" || (report.autoResumeAttempts ?? 0) >= 3;
+    if (terminal && willNotResume) return report;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error("scan did not settle");
+}
+
+test("a partial scan auto-resumes and reaches complete without the user asking", async () => {
+  const { home, project } = await fixture();
+  let judged = 0;
+  // The first Judgment fails (one agent unfinished → partial with review results); the automatic resume lets it through.
+  const app = workspace(home, { async run(options) {
+    if (options.name === "Judgment" && judged++ === 0) throw new Error("Subscription CLI returned invalid scanner output");
+    return client.run(options);
+  } });
+  const started = await app.startScan({ path: project });
+  const report = await settle(app, started.id);
+  expect(report.state).toBe("complete");
+  expect(report.autoResumeAttempts).toBeGreaterThanOrEqual(1);
+  expect(report.findings).toHaveLength(1);
+});
+
+test("a scan that stays partial stops after the automatic-resume limit, not forever", async () => {
+  const { home, project } = await fixture();
+  // Every Judgment fails, so the scan is partial on every pass; auto-resume must give up at the limit.
+  const app = workspace(home, { async run(options) {
+    if (options.name === "Judgment") throw new Error("Subscription CLI returned invalid scanner output");
+    return client.run(options);
+  } });
+  const started = await app.startScan({ path: project });
+  const report = await settle(app, started.id);
+  expect(report.state).toBe("partial");
+  expect(report.autoResumeAttempts).toBe(3);
+});
+
+test("the auto-resume decision retries only recoverable partials, not spend pauses, and stops at the limit", () => {
+  const base = { version: 1 as const, id: "s", project: "p", root: "/p", model: "m", startedAt: "", phase: "", inventory: { files: 0, bytes: 0, skipped: 0, limited: false }, readFiles: [], findings: [], usage: { input: 0, output: 0, requests: 0 }, events: [] };
+  const report = (over: Partial<import("../../../src/harnesses/code-scanning/types").Report>) => ({ ...base, state: "partial" as const, ...over });
+  // A recoverable partial under the attempt budget resumes.
+  expect(shouldAutoResume(report({ autoResumeAttempts: 0 }))).toBe(true);
+  expect(shouldAutoResume(report({ autoResumeAttempts: 2 }))).toBe(true);
+  // A spend-limit pause is never resumed — that would defeat the limit.
+  expect(shouldAutoResume(report({ paused: { reason: "spend", limitUsd: 10 } }))).toBe(false);
+  // The budget is bounded, so a scan that cannot finish stops instead of looping.
+  expect(shouldAutoResume(report({ autoResumeAttempts: 3 }))).toBe(false);
+  // Only partials are resumed; a complete or failed scan is left alone.
+  expect(shouldAutoResume(report({ state: "complete" }))).toBe(false);
+  expect(shouldAutoResume(report({ state: "failed" }))).toBe(false);
 });
