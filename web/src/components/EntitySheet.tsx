@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import type { PentestFindingRecord, PentestResponse, PentestRunDetail, PentestRunResponse } from "../../../src/shared/pentest";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { useEndpoints } from "./provider-icons";
 import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { RunStatus, money, runDuration } from "../pages/pentests/parts";
@@ -120,6 +121,7 @@ function coverage(scan: Report): string | undefined {
 
 function ScanView({ scanId, scans, onOpen, onChanged }: { scanId: string; scans: Report[]; onOpen: (entry: SheetEntry) => void; onChanged: () => Promise<void> }) {
   const scan = scans.find((item) => item.id === scanId);
+  const endpoints = useEndpoints();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!scan) return <SheetMessage>This scan is no longer available.</SheetMessage>;
@@ -148,7 +150,7 @@ function ScanView({ scanId, scans, onOpen, onChanged }: { scanId: string; scans:
       <Facts items={[
         ["Status", <Status key="s" value={scan.state} />],
         ["Phase", scan.phase],
-        ["Model", `${scan.provider ? `${providerLabel(scan.provider as ProviderRef)} · ` : ""}${scan.model}`],
+        ["Model", `${scan.provider ? `${providerLabel(scan.provider as ProviderRef, endpoints)} · ` : ""}${scan.model}`],
         ["Started", dateTime(scan.startedAt)],
         ...(scan.finishedAt ? [["Finished", dateTime(scan.finishedAt)] as [string, ReactNode]] : []),
         ["Files", `${scan.inventory.files} reviewed`],

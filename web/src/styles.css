@@ -2745,13 +2745,15 @@ button.sidebar-link {
 .new-scan .error-banner {
   margin-top: 16px;
 }
-/* The back arrow's glyph, not its 32px hit area, lines up with the page's left edge; the title sits close to it. */
+/* The title bar shares the cards' 760px left-aligned column, so "Run a scan" sits directly above
+   the Project card at any width instead of centring in the wider page column. */
+.new-scan-bar {
+  max-width: 760px;
+  margin: 0;
+}
 .new-scan-bar .page-title {
   align-items: center;
   gap: 2px;
-}
-.new-scan-bar .page-title .icon-button {
-  margin-left: -9px;
 }
 .update-notice {
   max-width: 440px;

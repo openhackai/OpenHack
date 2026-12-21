@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
@@ -11,7 +11,7 @@ import {
   Square,
   CircleAlert,
 } from "../components/nucleo-icons";
-import { ProviderIcon } from "../components/provider-icons";
+import { ProviderMark, useProviderName } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
 import { openNewScan } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
@@ -316,6 +316,7 @@ const scanCost = (usd: number) => usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toF
 
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
+  const providerName = useProviderName(provider);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -345,8 +346,8 @@ function Overview({ scan }: { scan: Report }) {
           </Fact>
           <Fact label="Provider">
             <span className="fact-provider">
-              <ProviderIcon provider={provider} size={13} />
-              {providerLabel(provider)}
+              <ProviderMark provider={provider} size={13} />
+              {providerName}
             </span>
           </Fact>
           <Fact label="Model">
@@ -431,7 +432,7 @@ export function ScanDetail({
           <span className="scan-bar-meta">
             <Status value={scan.paused ? "paused" : scan.state} />
             <span className="fact-provider">
-              <ProviderIcon provider={provider} size={12} />
+              <ProviderMark provider={provider} size={12} />
               <code>{scan.model}</code>
             </span>
             <span>{duration(scan.startedAt, scan.finishedAt)}</span>

@@ -1,8 +1,8 @@
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { ArrowRight, Play, RefreshCw } from "../components/nucleo-icons";
-import { ProviderIcon } from "../components/provider-icons";
-import type { ProviderRef } from "../../../src/shared/providers";
+import { ProviderMark, useEndpoints } from "../components/provider-icons";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import { openNewScan } from "./NewScanPage";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import { navigate, routeHash } from "../App";
@@ -85,6 +85,7 @@ export function DashboardPage({
   loading: boolean;
   refresh: () => Promise<void>;
 }) {
+  const endpoints = useEndpoints();
   const runningIds = new Set(
     scans.filter((s) => s.state === "running").map((s) => s.id),
   );
@@ -274,10 +275,11 @@ export function DashboardPage({
                           href={routeHash("scans", scan.id)}
                           className="dash-item"
                         >
-                          <Tooltip content={scan.provider ?? "openai"}>
+                          <Tooltip content={providerLabel((scan.provider ?? "openai") as ProviderRef, endpoints)}>
                             <span className="dash-provider" tabIndex={-1}>
-                              <ProviderIcon
+                              <ProviderMark
                                 provider={(scan.provider ?? "openai") as ProviderRef}
+                                endpoints={endpoints}
                                 size={13}
                                 aria-hidden="true"
                               />

@@ -22,7 +22,7 @@ import {
 import { openNewScan } from "./NewScanPage";
 import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
-import { ProviderIcon } from "../components/provider-icons";
+import { ProviderMark, useEndpoints } from "../components/provider-icons";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 
 export function ScansPage({
@@ -39,6 +39,7 @@ export function ScansPage({
   refresh: () => Promise<void>;
 }) {
   const action = useRequestGate();
+  const endpoints = useEndpoints();
   // Filters live in the URL, so a refresh or a shared link shows the same list.
   const [query, setQuery] = useUrlState("q", "");
   const [status, setStatus] = useUrlState("status", "all");
@@ -229,9 +230,9 @@ export function ScansPage({
                       </td>
                       <td>
                         <span className="provider-cell">
-                          <ProviderIcon provider={provider} size={14} />
+                          <ProviderMark provider={provider} endpoints={endpoints} size={14} />
                           <span className="truncate">
-                            {providerLabel(provider)}
+                            {providerLabel(provider, endpoints)}
                             <small>{scan.model}</small>
                           </span>
                         </span>

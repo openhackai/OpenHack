@@ -71,7 +71,7 @@ export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpo
 }
 
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */
-export function providerLabel(ref: string, customEndpoints: { id: string; name: string }[] = []): string {
+export function providerLabel(ref: string, customEndpoints: readonly { id: string; name: string }[] = []): string {
   if (isCustomRef(ref)) return customEndpoints.find(e => e.id === customRefId(ref))?.name ?? "Custom endpoint";
   return (providerDefinitions as Record<string, { label: string }>)[ref]?.label ?? ref;
 }

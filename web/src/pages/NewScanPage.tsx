@@ -2,15 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { DirectoryPickResponse, Report, ScanResponse, SettingsResponse } from "../../../src/shared/contracts";
-import { customRefId, isCustomRef, providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
+import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
 import { FolderPicker } from "../components/FolderPicker";
-import { ArrowLeft, Folder, Play } from "../components/nucleo-icons";
-import { BrandMark, ProviderIcon } from "../components/provider-icons";
+import { Play } from "../components/nucleo-icons";
+import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
 import { projectOptions } from "../project-options";
-import { presetForUrl } from "../provider-presets";
 import { hashParts } from "../url-state";
 import { useRequestGate } from "../use-request-gate";
 import "./settings.css";
@@ -32,13 +31,6 @@ export function newScanHash(prefill: { path?: string; provider?: string; model?:
   return `#/scans/new${query ? `?${query}` : ""}`;
 }
 export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0]) => { window.location.hash = newScanHash(prefill).slice(1); };
-
-/** A provider's logo: a hosted preset's brand for its saved endpoint, else the provider's own mark. */
-function ProviderMark({ refId, endpoints }: { refId: ProviderRef; endpoints: { id: string; baseUrl: string }[] }) {
-  const endpoint = isCustomRef(refId) ? endpoints.find((item) => item.id === customRefId(refId)) : undefined;
-  const brand = endpoint ? presetForUrl(endpoint.baseUrl)?.brand : undefined;
-  return brand ? <BrandMark brand={brand} size={14} aria-hidden="true" /> : <ProviderIcon provider={refId} size={14} aria-hidden="true" />;
-}
 
 /**
  * Run a scan, as a page: choose a project scanned before or another folder,
@@ -90,7 +82,10 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   useEffect(() => {
     if (!chosen || models[chosen] || !providerStatus?.ready) return;
     const controller = new AbortController();
-    void request<ProviderModelsResponse>(`/providers/${encodeURIComponent(chosen)}/models`, { signal: controller.signal })
+    // The provider ref goes in unencoded: the server route matches a literal `custom:<id>`, and an
+    // encoded colon (%3A) does not match, so a custom endpoint's model list 404s (SettingsPage and the
+    // pentest wizard pass it unencoded too). A ref is a base id or `custom:<uuid>`, all URL-safe.
+    void request<ProviderModelsResponse>(`/providers/${chosen}/models`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [chosen]: result.models })); })
       .catch(() => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [chosen]: [] })); });
     return () => controller.abort();
@@ -184,7 +179,6 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
         spellCheck={false}
       />
       <Button className="button" onClick={() => void browse()} disabled={busy || choosing} aria-busy={choosing} aria-label={choosing ? "Choosing a project folder" : "Browse project folders"}>
-        <Folder size={14} />
         {choosing ? "Choosing…" : "Browse"}
       </Button>
     </div>
@@ -194,9 +188,6 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     <section className="page settings-layout">
       <div className="pagebar new-scan-bar">
         <div className="page-title">
-          <Button className="icon-button" aria-label="Back to scans" onClick={onCancel} disabled={busy}>
-            <ArrowLeft size={15} />
-          </Button>
           <h1>{prefill.again ? "Run this scan again" : "Run a scan"}</h1>
         </div>
       </div>
@@ -249,7 +240,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                     value={chosen ?? ""}
                     disabled={busy}
                     onValueChange={(value) => { setProvider(value as ProviderRef); setModel(""); }}
-                    options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark refId={ref} endpoints={settings.customEndpoints ?? []} /> }))}
+                    options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" /> }))}
                   />
                 </label>
                 <label className="field">
@@ -259,7 +250,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                     value={chosenModel}
                     disabled={busy || !modelOptions.length}
                     onValueChange={setModel}
-                    options={modelOptions.length ? modelOptions : [{ value: "", label: "Loading models…" }]}
+                    options={modelOptions.length ? modelOptions : [{ value: "", label: chosen && models[chosen] ? "No models available" : "Loading models…" }]}
                   />
                 </label>
               </div>
