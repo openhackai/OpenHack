@@ -20,18 +20,33 @@ function parsed(line: string): JsonRecord | undefined {
   try { const item = record(JSON.parse(line)); if (!item) throw new Error(); return item; }
   catch { throw new Error("Subscription CLI returned an invalid JSON event."); }
 }
+const codexAllowedEvents = new Set(["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"]);
+const codexAllowedItems = new Set(["agent_message", "reasoning", "error", "todo_list"]);
+const codexBlockedItems = new Set(["command_execution", "file_change", "mcp_tool_call", "tool_call", "function_call_output", "hook_prompt", "sub_agent_activity", "collab_tool_call", "web_search"]);
+
+function isAllowedCodexItem(item: JsonRecord | undefined): boolean {
+  if (!item || typeof item.type !== "string") return false;
+  if (codexAllowedItems.has(item.type)) return true;
+  // Codex 0.179+ emits a tool_call item for update_plan alongside todo_list items.
+  // update_plan only updates the in-memory checklist and executes no external action.
+  return item.type === "tool_call" && item.tool === "update_plan";
+}
+
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
 export function inspectEvent(provider: "codex" | "claude", line: string): void {
   const event = parsed(line); if (!event) return;
   if (provider === "codex") {
-    if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
-    if (typeof event.type === "string" && event.type.startsWith("item.")) {
+    if (typeof event.type !== "string" || !codexAllowedEvents.has(event.type)) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
+    if (event.type.startsWith("item.")) {
       const item = record(event.item);
-      // Error items can be nonfatal startup notices (for example disabled Code Mode).
-      // They execute no tool; turn.failed and missing final results still fail closed.
-      if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
+      // Error items (nonfatal startup notices) and planning items (todo_list / update_plan)
+      // execute no tool; turn.failed and missing final results still fail closed.
+      if (!isAllowedCodexItem(item)) {
+        const kind = typeof item?.type === "string" && codexBlockedItems.has(item.type) ? item.type : "unknown";
+        throw new Error(`Codex attempted a native tool action (${event.type}: ${kind}). The scan was stopped.`);
+      }
     }
-    if (["turn.failed", "error"].includes(String(event.type))) throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+    if (event.type === "turn.failed" || event.type === "error") throw new Error("Codex could not complete this request. Check subscription access and model availability.");
   } else {
     if (!["system", "assistant", "user", "result", "rate_limit_event"].includes(String(event.type))) throw new Error("Claude Code emitted an unsupported event; the scan was stopped.");
     if (event.type === "system" && typeof event.subtype === "string" && event.subtype.includes("hook")) throw new Error("Claude Code ran a hook despite scanner restrictions.");

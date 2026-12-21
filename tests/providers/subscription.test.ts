@@ -147,6 +147,43 @@ describe("subscription CLI adapter", () => {
     expect(() => parseAnswer("codex", notice, schema)).toThrow("without completing");
     expect(() => parseAnswer("codex", notice + "\n" + JSON.stringify({type: "turn.failed"}), schema)).toThrow("could not complete");
   });
+  test("Codex planning checklist items are allowed without replacing a completed result", async () => {
+    const planEvents = [
+      JSON.stringify({type: "item.started", item: {id: "todo-1", type: "todo_list", items: [{text: "Review auth", completed: false}]}}),
+      JSON.stringify({type: "item.updated", item: {id: "todo-1", type: "todo_list", items: [{text: "Review auth", completed: true}]}}),
+      JSON.stringify({type: "item.completed", item: {id: "call-1", type: "tool_call", tool: "update_plan"}}),
+      JSON.stringify({type: "item.completed", item: {id: "todo-1", type: "todo_list", items: [{text: "Review auth", completed: true}]}}),
+    ].join("\n");
+    const output = planEvents + "\n" + codexOutput(envelope({summary: "Checked"}));
+    const answer = parseAnswer("codex", output, schema);
+    expect(answer.envelope.result).toEqual({summary: "Checked"});
+    expect(await new CodexClient("test", undefined, {runner: runner([output], "codex")}).run(options())).toEqual({summary: "Checked"});
+    expect(() => parseAnswer("codex", planEvents, schema)).toThrow("without completing");
+    expect(() => parseAnswer("codex", planEvents + "\n" + JSON.stringify({type: "turn.failed"}), schema)).toThrow("could not complete");
+  });
+  test("rejected Codex native tool events report fixed item labels without leaking provider values", () => {
+    const blocked: Array<{eventType: string; item: Record<string, unknown>; expectedKind: string}> = [
+      {eventType: "item.started", item: {type: "command_execution", command: "private-cmd"}, expectedKind: "command_execution"},
+      {eventType: "item.completed", item: {type: "file_change", changes: [{path: "private-file.ts"}]}, expectedKind: "file_change"},
+      {eventType: "item.started", item: {type: "mcp_tool_call", server: "private-srv", tool: "private-mcp"}, expectedKind: "mcp_tool_call"},
+      {eventType: "item.completed", item: {type: "tool_call", tool: "private-native-tool"}, expectedKind: "tool_call"},
+      {eventType: "item.completed", item: {type: "function_call_output", name: "private-fn"}, expectedKind: "function_call_output"},
+      {eventType: "item.completed", item: {type: "hook_prompt", prompt: "private-hook"}, expectedKind: "hook_prompt"},
+      {eventType: "item.completed", item: {type: "sub_agent_activity", kind: "completed"}, expectedKind: "sub_agent_activity"},
+      {eventType: "item.started", item: {type: "collab_tool_call", tool: "spawn_agent"}, expectedKind: "collab_tool_call"},
+      {eventType: "item.started", item: {type: "web_search", query: "private-query"}, expectedKind: "web_search"},
+      {eventType: "item.started", item: {type: "private-unknown-item"}, expectedKind: "unknown"},
+    ];
+    for (const {eventType, item, expectedKind} of blocked) {
+      let failure: unknown;
+      try { inspectEvent("codex", JSON.stringify({type: eventType, item})); } catch (error) { failure = error; }
+      expect(failure).toBeInstanceOf(Error);
+      const message = (failure as Error).message;
+      expect(message).toContain(`native tool action (${eventType}: ${expectedKind})`);
+      expect(message).not.toContain("private-");
+    }
+    expect(() => inspectEvent("codex", JSON.stringify({type: "item.started"}))).toThrow("native tool action (item.started: unknown)");
+  });
   test("native actions, hooks, and external tools fail closed", () => {
     expect(() => inspectEvent("codex", JSON.stringify({type: "item.started", item: {type: "command_execution", command: "ignored"}}))).toThrow("native tool");
     expect(() => inspectEvent("claude", JSON.stringify({type: "assistant", message: {content: [{type: "tool_use", name: "Bash"}]}}))).toThrow("native tool");
