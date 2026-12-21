@@ -6,6 +6,7 @@ import { LocalWorkspace } from "../../../src/core/workspace";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import { newReport, initializeExecution, scan } from "../../../src/harnesses/code-scanning/scanner";
 import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
+import { coverageSummary, segmentKey } from "../../../src/harnesses/code-scanning/coverage";
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { CodexClient } from "../../../src/providers/subscription";
 import { withReviews } from "./review-fixture";
@@ -266,29 +267,45 @@ test("a partial scan auto-resumes and reaches complete without the user asking",
   expect(report.findings).toHaveLength(1);
 });
 
-test("one malformed subscription source call is corrected before the scan becomes partial", async () => {
+test("a scan completes all source assignments after one malformed subscription tool call", async () => {
   const { home, project } = await fixture();
+  await writeFile(join(project, "second.ts"), "export const ready = true;\n");
   const output = (response: unknown) => [
     JSON.stringify({type: "item.completed", item: {type: "agent_message", text: JSON.stringify(response)}}),
     JSON.stringify({type: "turn.completed", usage: {input_tokens: 10, output_tokens: 5, cached_input_tokens: 0}}),
   ].join("\n");
   let turns = 0;
-  const recon = new CodexClient("test", undefined, {runner: async request => {
+  let researchPrompt = "";
+  const research = new CodexClient("test", undefined, {runner: async request => {
     if (request.args.includes("status")) return {stdout: "Logged in using ChatGPT", stderr: "", exitCode: 0};
     const stdout = ++turns === 1
       ? output({response: {kind: "tools", toolCalls: [{name: "read_file", args: {path: "app.ts", start: 0}}]}})
-      : output({response: {kind: "result", result: {overview: "Fixture", stack: ["TypeScript"], entryPoints: ["app.ts"], trustBoundaries: ["Tenant"], risks: []}}});
+      : turns === 2
+      ? output({response: {kind: "tools", toolCalls: [{name: "read_file", args: {path: "app.ts", start: 1}}]}})
+      : output({response: {kind: "result", result: withReviews({findings: [candidate]}, researchPrompt)}});
     for (const line of stdout.split("\n")) request.onStdoutLine?.(line);
     return {stdout, stderr: "", exitCode: 0};
   }});
   const app = workspace(home, {async run(options) {
-    return options.name === "Recon" ? recon.run(options) : client.run(options);
+    if (options.name === "Access & identity") {researchPrompt = options.prompt; return research.run(options);}
+    return client.run(options);
   }});
   const started = await app.startScan({path: project});
   const report = await app.waitForScan(started.id);
-  expect(turns).toBe(2);
+  const saved = await app.getScan(started.id);
+  expect(turns).toBe(3);
   expect(report.state).toBe("complete");
   expect(report.autoResumeAttempts ?? 0).toBe(0);
+  expect(saved.state).toBe("complete");
+  expect(saved.paused).toBeUndefined();
+  expect(saved.error).toBeUndefined();
+  expect(report.inventory.files).toBe(2);
+  expect(new Set(report.readFiles)).toEqual(new Set(["app.ts", "second.ts"]));
+  expect(coverageSummary(report)).toMatchObject({planned: 3, completed: 3, limited: 0, partial: false, reasons: []});
+  expect(report.execution!.tasks.filter(task => task.role === "research").every(task =>
+    task.segments?.every(segment => task.reviews?.some(review => review.key === segmentKey(segment) && review.status === "reviewed")))).toBe(true);
+  expect(report.execution!.events.some(event => event.text.includes("Rejected invalid source arguments"))).toBe(true);
+  expect(report.findings[0]?.validation).toBe("validated");
 });
 
 test("a scan that stays partial stops after the automatic-resume limit, not forever", async () => {
