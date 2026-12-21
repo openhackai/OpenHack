@@ -375,14 +375,30 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             if (matches.length === 1) previousReviews.set(key, matches[0]!);
           }
           const currentReviews = result.reviews.filter(review => keys.has(review.key));
+          const currentCounts = new Map<string, number>();
+          for (const review of currentReviews) currentCounts.set(review.key, (currentCounts.get(review.key) ?? 0) + 1);
+          const invalidCurrentKeys = [...keys].filter(key => currentCounts.get(key) !== 1);
           const mergedReviews: NonNullable<AgentTask["reviews"]> = [];
           for (const key of keys) {
             const matches = currentReviews.filter(review => review.key === key);
-            const latest = matches.length === 1 ? matches[0] : undefined;
             const earlier = previousReviews.get(key);
+            if (matches.length !== 1) {
+              const unreportedReasons = [
+                ...(earlier?.status === "reviewed" && earlier.defect === "unreported" ? [earlier.reason] : []),
+                ...matches.filter(review => review.status === "reviewed" && review.defect === "unreported").map(review => review.reason),
+              ];
+              if (unreportedReasons.length) {
+                const base = matches.find(review => review.status === "reviewed" && review.defect === "unreported") ?? earlier ?? matches[0]!;
+                mergedReviews.push({ ...base, key, defect: "unreported", reason: [...new Set(unreportedReasons)].join("\nRetry assessment: ").slice(0, 1500) });
+              } else if (earlier) {
+                mergedReviews.push(earlier);
+              }
+              continue;
+            }
+            const latest = matches[0]!;
             const carriedDefect = earlier?.status === "reviewed" && earlier.defect === "unreported";
-            const latestOutstanding = latest && "outstanding" in latest ? latest.outstanding : undefined;
-            const recoveryAccounted = !!task.recoveryOf && latest?.status === "reviewed" && latest.defect === "reported" && latestOutstanding === "accounted";
+            const latestOutstanding = "outstanding" in latest ? latest.outstanding : undefined;
+            const recoveryAccounted = !!task.recoveryOf && latest.status === "reviewed" && latest.defect === "reported" && latestOutstanding === "accounted";
             // A retry must not erase a defect a previous attempt described but
             // never filed, even if the retry now claims there is nothing to report
             // or reports a different defect in the same segment. A recovery agent
@@ -390,7 +406,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             // outstanding defect was accounted for, since a recovery task cannot
             // spawn another recovery on resume.
             if (carriedDefect && !recoveryAccounted) {
-              const retryAssessment = latest?.status === "reviewed" && latest.defect !== "none" && latest.reason !== earlier!.reason
+              const retryAssessment = latest.status === "reviewed" && latest.defect !== "none" && latest.reason !== earlier!.reason
                 ? `\nRetry assessment: ${latest.reason}`
                 : "";
               mergedReviews.push({ ...earlier!, defect: "unreported", reason: `${earlier!.reason}${retryAssessment}`.slice(0, 1500) });
@@ -420,15 +436,14 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             }
           }
           // A model can return a schema-valid response with some or all review
-          // entries omitted. Retry the same assignment before declaring work
-          // unreviewed or spawning a recovery agent for every missing key.
-          const missingReviews = (task.segments ?? []).filter(segment =>
-            task.reviews!.filter(review => review.key === segmentKey(segment)).length !== 1);
+          // entries omitted or repeated. Check the current response itself so
+          // earlier entries cannot hide an invalid retry, and retry the same
+          // assignment before declaring work unreviewed or spawning recovery.
           const retries = reviewRetries.get(task.id) ?? 0;
-          if (missingReviews.length && retries < 3) {
+          if (invalidCurrentKeys.length && retries < 3) {
             reviewRetries.set(task.id, retries + 1);
             task.state = "queued";
-            event(task.id, `The response omitted review entries for ${missingReviews.length} source objective(s); retrying this assignment (${retries + 1}/3).`, "warning");
+            event(task.id, `The response omitted or duplicated review entries for ${invalidCurrentKeys.length} source objective(s); retrying this assignment (${retries + 1}/3).`, "warning");
             return;
           }
         } else if (task.role === "proof") {

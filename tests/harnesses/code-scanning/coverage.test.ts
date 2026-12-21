@@ -226,7 +226,7 @@ test("omitted review entries retry the same assignment instead of stopping the s
     expect(report.state).toBe("complete");
     expect(e.tasks.filter(t=>t.recoveryOf)).toEqual([]);
     expect(e.tasks.filter(t=>t.role==="research").every(t=>t.state==="complete")).toBe(true);
-    expect(e.events.some(ev=>ev.actor!=="coordinator" && ev.text.includes("omitted review entries") && ev.text.includes("retrying"))).toBe(true);
+    expect(e.events.some(ev=>ev.actor!=="coordinator" && ev.text.includes("omitted or duplicated review entries") && ev.text.includes("retrying"))).toBe(true);
     expect(coverageSummary(report).completed).toBe(3);
   } finally {await rm(root,{recursive:true,force:true});}
 });
@@ -295,7 +295,7 @@ test("unknown or duplicate review keys are retried as omitted reviews", async ()
     const e=report.execution!;
     expect(report.state).toBe("complete");
     expect(e.tasks.filter(t=>t.recoveryOf)).toEqual([]);
-    expect(e.events.filter(ev=>ev.text.includes("omitted review entries")).length).toBe(3);
+    expect(e.events.filter(ev=>ev.text.includes("omitted or duplicated review entries")).length).toBe(3);
     expect(e.tasks.filter(t=>t.role==="research").every(t=>t.reviews?.length===1)).toBe(true);
   } finally {await rm(root,{recursive:true,force:true});}
 });
@@ -424,6 +424,49 @@ test("a resumed recovery can clear its earlier unreported defect by reporting it
     expect(report.execution!.tasks.filter(t=>t.recovered).length).toBe(3);
     expect(report.execution!.tasks.filter(t=>t.recoveryOf).every(t=>t.state==="complete" && t.reviews?.[0]?.defect==="reported")).toBe(true);
     expect(report.findings.map(f=>f.title)).toEqual(["Unchecked order lookup"]);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("duplicate review entries in a retry cannot hide an unreported defect", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-duplicate-retry-"));
+  try {
+    await writeFile(join(root,"a.ts"),"export const a = true;");
+    await writeFile(join(root,"b.ts"),"export const b = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>(), recoverPrompts:string[]=[];
+    const earlierReason="The duplicate a.ts review described a missing audit log.";
+    const finding={title:"Missing audit log",severity:"medium" as const,cwe:"CWE-778",file:"a.ts",line:1,endLine:1,
+      evidence:"export const a = true;",summary:"No audit log",dataFlow:"a.ts action",impact:"Missing audit trail",remediation:"Log the action"};
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover ")){
+        recoverPrompts.push(o.prompt);
+        return o.schema.parse({findings:[finding],reviews:reviewed(o.prompt).map(r=>({...r,defect:"reported"}))});
+      }
+      if(["Advocacy","Validation","Judgment"].includes(o.name))return o.schema.parse({verdict:"rejected",severity:"medium",reason:"Fixture"});
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      const reviews=reviewed(o.prompt);
+      expect(reviews.length).toBe(2);
+      if(attempt===1)return o.schema.parse({findings:[],reviews:[{...reviews[0]!,defect:"none",reason:"No defect found."}]});
+      if(attempt===2)return o.schema.parse({findings:[],reviews:[
+        {...reviews[0]!,defect:"unreported",reason:earlierReason},
+        {...reviews[0]!,defect:"none",reason:"No defect found in the duplicate."},
+        {...reviews[1]!,defect:"none"},
+      ]});
+      expect(o.prompt).toContain(earlierReason);
+      return o.schema.parse({findings:[],reviews:[
+        {...reviews[0]!,defect:"none",outstanding:"unreported"},
+        {...reviews[1]!,defect:"none",outstanding:"none"},
+      ]});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(e.events.filter(ev=>ev.text.includes("omitted or duplicated review entries")).length).toBeGreaterThan(0);
+    expect(e.tasks.filter(t=>t.recoveryOf).length).toBe(3);
+    expect(recoverPrompts.length).toBe(3);
+    for(const prompt of recoverPrompts)expect(prompt).toContain(earlierReason);
+    expect(report.state).toBe("complete");
+    expect(report.findings.map(f=>f.title)).toEqual(["Missing audit log"]);
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
