@@ -25,18 +25,28 @@ export function subscriptionEnvironment(source: NodeJS.ProcessEnv = process.env)
 }
 
 /**
- * opencode has no "ignore user config" or "no tools" flag. An empty OPENCODE_CONFIG_DIR replaces the global config
- * (its MCP servers, plugins, AGENTS.md and instructions never load), every permission is denied (no tools are offered),
- * and project config and Claude Code's CLAUDE.md and skills are skipped. Checked live against v2.4.5 with a hostile
- * global config. Logins under XDG_DATA_HOME still work; provider settings in the user's opencode.json do not apply.
- * Free models are off so source never goes to a free tier. Every call must also pass --standalone: without it the CLI
- * asks the user's background service, which ignores this env. `directory` is the call's private temp dir; the config
- * folder is a fresh empty child of it, so nothing OpenHack writes there can be read as config.
+ * The tools OpenCode's default "build" agent can run. OpenHack feeds source through the scanner's own callback, so the
+ * CLI must use none of them. Each is turned off for every agent; anything OpenCode adds later stays off because the scan
+ * also denies every permission. Kept in sync with `opencode models`/agent config; a new tool here only tightens things.
+ */
+const opencodeDisabledTools = ["bash", "edit", "write", "read", "grep", "glob", "list", "patch", "webfetch", "task", "todowrite", "todoread", "skill", "question", "invalid"] as const;
+
+/**
+ * The isolated environment a scan's opencode calls run under. OpenCode has no "ignore my config" flag, and pointing
+ * OPENCODE_CONFIG_DIR at an empty folder only *merges* over the user's global config (its MCP servers and plugins would
+ * still load), so isolation instead comes from an empty XDG_CONFIG_HOME plus `--pure` on every call: the global config,
+ * its plugins, AGENTS.md and instructions never load. The config content then denies every permission and turns off each
+ * native tool for the default agent, so the CLI offers no tools; project config and Claude Code's CLAUDE.md and skills
+ * are skipped, and free models are off so source never goes to a free tier. Logins under XDG_DATA_HOME still work and
+ * provider settings in the user's opencode.json do not apply. `directory` is the call's private temp dir; the config
+ * folder is a fresh empty child of it, so nothing OpenHack writes there can be read as config. Verified live, v1.19.6.
  */
 export function opencodeEnvironment(directory: string): NodeJS.ProcessEnv {
   const configDir = join(directory, "config");
   mkdirSync(configDir, {recursive: true, mode: 0o700});
-  return {...subscriptionEnvironment(), OPENCODE_CONFIG_DIR: configDir, OPENCODE_DISABLE_FREE_MODELS: "1", OPENCODE_CONFIG_CONTENT: JSON.stringify({permissions: [{action: "*", resource: "*", effect: "deny"}]}), OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify({plugins: ["-*"]}),
+  const tools = Object.fromEntries(opencodeDisabledTools.map(tool => [tool, false]));
+  return {...subscriptionEnvironment(), XDG_CONFIG_HOME: configDir, OPENCODE_DISABLE_FREE_MODELS: "1",
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({permission: {"*": "deny"}, agent: {build: {tools}, plan: {tools}}}),
     OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1", OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1"};
 }
 

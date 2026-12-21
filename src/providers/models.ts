@@ -204,7 +204,7 @@ async function codexModels(runner: CliRunner, signal: AbortSignal): Promise<Prov
 
 /** `opencode models` prints one provider/model id per line, under the same isolated config the scan runs with. */
 async function openCodeModels(runner: CliRunner, signal: AbortSignal): Promise<ProviderModel[]> {
-  const result = await inTempDirectory(cwd => runner({ command: "opencode", args: ["models", "--standalone"], cwd, env: opencodeEnvironment(cwd), signal, timeoutMs: 20_000 }))
+  const result = await inTempDirectory(cwd => runner({ command: "opencode", args: ["models", "--pure"], cwd, env: opencodeEnvironment(cwd), signal, timeoutMs: 20_000 }))
     .catch(() => { throw new Error("OpenCode could not list its models. Check that OpenCode is installed and signed in."); });
   if (result.exitCode !== 0) throw new Error("OpenCode could not list its models. Update OpenCode and check that it is signed in.");
   const ids = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => /^[\w.-]+\/\S+$/.test(line));

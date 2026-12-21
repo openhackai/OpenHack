@@ -20,7 +20,7 @@ const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_
 export async function probeSubscriptionLogin(provider: SubscriptionProvider, options: SubscriptionOptions = {}): Promise<SubscriptionReadiness> {
   const runner = options.runner ?? runCli, directory = await mkdtemp(join(tmpdir(), "openhack-login-"));
   try {
-    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : provider === "opencode" ? ["auth", "list", "--standalone", "--format", "json"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: provider === "opencode" ? opencodeEnvironment(directory) : subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
+    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : provider === "opencode" ? ["auth", "list", "--pure"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: provider === "opencode" ? opencodeEnvironment(directory) : subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
     if (provider === "codex") {
       const text = `${result.stdout}\n${result.stderr}`;
       const subscription = result.exitCode === 0 && /^Logged in using ChatGPT\b/im.test(text) && !/API\s*key/i.test(text);
@@ -36,10 +36,8 @@ export async function probeSubscriptionLogin(provider: SubscriptionProvider, opt
       };
     }
     if (provider === "opencode") {
-      // Lists integration names only; the output itself is never returned.
-      let logins: unknown;
-      try { logins = JSON.parse(result.stdout); } catch { logins = []; }
-      const ready = result.exitCode === 0 && Array.isArray(logins) && logins.length > 0;
+      // `opencode auth list` reports how many logins are stored; the count is all we read, never the output itself.
+      const ready = result.exitCode === 0 && openCodeHasLogin(result.stdout);
       return {installed: true, authenticated: ready, subscription: false, ready, ...(ready ? {authentication: "opencode" as const} : {}), message: ready ? "Connected through OpenCode with its saved login. The provider and billing of the model you pick apply." : "OpenCode is installed, but it has no saved login. Run opencode auth login."};
     }
     let parsed: unknown;
@@ -51,6 +49,19 @@ export async function probeSubscriptionLogin(provider: SubscriptionProvider, opt
   } catch {
     return {installed: false, authenticated: false, subscription: false, ready: false, message: `${labels[provider]} was not found or could not be reached on this machine.`};
   } finally { await rm(directory, {recursive: true, force: true}); }
+}
+
+/**
+ * True when `opencode auth list` shows at least one stored login. The CLI has no stable machine-readable mode, so a
+ * future JSON array is read if present and otherwise the human summary, whose last line counts the credentials
+ * ("N credentials"). Only the count decides; provider names in the output are never returned or logged.
+ */
+function openCodeHasLogin(stdout: string): boolean {
+  const trimmed = stdout.trim();
+  try { const parsed: unknown = JSON.parse(trimmed); if (Array.isArray(parsed)) return parsed.length > 0; } catch { /* Not JSON on this version; fall back to the text summary below. */ }
+  const plain = trimmed.replace(/\x1b\[[0-9;]*m/g, "");
+  const match = /(\d+)\s+credentials?\b/i.exec(plain);
+  return match ? Number(match[1]) > 0 : false;
 }
 
 abstract class SubscriptionClient implements AgentClient {
@@ -206,7 +217,7 @@ export class OpenCodeClient extends SubscriptionClient {
   // ponytail: reasoning is ignored; opencode picks effort per model variant (provider/model#variant in the model id).
   protected override env(directory: string): NodeJS.ProcessEnv { return opencodeEnvironment(directory); }
   protected args(): string[] {
-    return ["run", "--standalone", "--archived", "--format", "json", ...(this.model === "default" ? [] : ["--model", this.model])];
+    return ["run", "--pure", "--format", "json", ...(this.model === "default" ? [] : ["--model", this.model])];
   }
   protected override async request(request: CliRequest, options: AgentOptions<unknown>): Promise<CliResult> {
     const pending = this.isolation ??= verifyOpenCodeIsolation(this.runner, request.signal);
@@ -218,9 +229,9 @@ export class OpenCodeClient extends SubscriptionClient {
         request.onStdoutLine?.(line);
       }});
     } finally {
-      // --archived only hides a session, and its prompt holds source. Delete it even when the run failed closed.
+      // The run's session holds the prompt, which carries source. Delete it even when the run failed closed.
       if (session) {
-        const removed = await this.runner({command: "opencode", args: ["session", "delete", session, "--standalone"], cwd: request.cwd, env: request.env, signal: AbortSignal.timeout(15_000), timeoutMs: 15_000}).then(result => result.exitCode === 0, () => false);
+        const removed = await this.runner({command: "opencode", args: ["session", "delete", session, "--pure"], cwd: request.cwd, env: request.env, signal: AbortSignal.timeout(15_000), timeoutMs: 15_000}).then(result => result.exitCode === 0, () => false);
         if (!removed) options.onEvent(`OpenCode could not delete session ${session}, which holds source from this scan. Remove it with: opencode session delete ${session}`);
       }
     }
@@ -228,29 +239,33 @@ export class OpenCodeClient extends SubscriptionClient {
 }
 
 /**
- * The isolation rests on opencode env vars, so ask opencode what it actually loaded, as the Claude Code adapter requires
- * its init event to confirm the tool set. Under the scan's env, the only config sources may be the empty folder and the
- * deny-all document, and in every agent nothing but denials may follow a deny-all rule (opencode uses the last match).
- * Anything else, including output this check does not understand, stops the scan before a request is sent.
+ * The isolation rests on opencode env vars, so ask opencode what it actually loaded, as the Claude Code adapter confirms
+ * its tool set before running. Under the scan's env `opencode debug config` must show no MCP servers and no plugins from
+ * the user's global config and a deny-all permission, and every agent opencode defines must have every native tool off,
+ * so the CLI can call none of them. Anything else, including output this check does not understand, stops the scan
+ * before a request is sent.
  */
 async function verifyOpenCodeIsolation(runner: CliRunner, signal: AbortSignal): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "openhack-opencode-check-"));
   try {
     const env = opencodeEnvironment(directory);
-    const ask = (what: "config" | "agents") => runner({command: "opencode", args: ["debug", what, "--standalone"], cwd: directory, env, signal, timeoutMs: 30_000})
+    const ask = (args: string[]) => runner({command: "opencode", args: [...args, "--pure"], cwd: directory, env, signal, timeoutMs: 30_000})
       .then(result => { if (result.exitCode !== 0) throw new Error(); return JSON.parse(result.stdout) as unknown; });
-    const [config, agents] = await Promise.all([ask("config"), ask("agents")]);
-    const denyAll = (rule: unknown) => z.object({action: z.literal("*"), resource: z.literal("*"), effect: z.literal("deny")}).safeParse(rule).success;
-    const sources = z.array(z.union([
-      z.object({type: z.literal("directory"), path: z.literal(env.OPENCODE_CONFIG_DIR!)}),
-      z.object({type: z.literal("document"), info: z.object({permissions: z.array(z.unknown()).length(1).refine(rules => denyAll(rules[0]))}).strict()}),
-    ])).safeParse(config);
-    const checked = z.array(z.object({permissions: z.array(z.object({effect: z.string()}).passthrough())}).passthrough()).min(1).safeParse(agents);
-    const confined = checked.success && checked.data.every(agent => {
-      const last = agent.permissions.findLastIndex(denyAll);
-      return last >= 0 && agent.permissions.slice(last).every(rule => rule.effect === "deny");
+    const config = z.object({
+      mcp: z.record(z.string(), z.unknown()).refine(servers => Object.keys(servers).length === 0).optional(),
+      plugin: z.array(z.unknown()).max(0).optional(),
+      permission: z.object({"*": z.literal("deny")}).passthrough(),
+      agent: z.record(z.string(), z.unknown()),
+    }).safeParse(await ask(["debug", "config"]));
+    if (!config.success) throw new Error();
+    const names = Object.keys(config.data.agent);
+    if (names.length === 0) throw new Error();
+    const resolved = await Promise.all(names.map(name => ask(["debug", "agent", name])));
+    const confined = resolved.every(agent => {
+      const tools = z.object({tools: z.record(z.string(), z.boolean())}).safeParse(agent);
+      return tools.success && Object.values(tools.data.tools).every(enabled => enabled === false);
     });
-    if (!sources.success || !confined) throw new Error();
+    if (!confined) throw new Error();
   } catch {
     signal.throwIfAborted();
     throw new Error("OpenCode did not confirm the required isolated configuration, so the scan was stopped. Update OpenHack, or use an OpenCode version it supports.");

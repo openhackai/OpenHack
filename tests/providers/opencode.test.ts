@@ -15,7 +15,7 @@ const schema = z.object({summary: z.string()});
 function options(overrides: Partial<AgentOptions<z.infer<typeof schema>>> = {}): AgentOptions<z.infer<typeof schema>> {
   return {name: "Review", prompt: "Review the supplied source.", schema, signal: new AbortController().signal, steps: 2, onUsage() {}, onEvent() {}, onTool() { return {source: "export const value = 1;"}; }, ...overrides};
 }
-// The event shape `opencode run --format json` (v2.4.5) printed in a live run.
+// The event shape `opencode run --format json` (v1.19.6) printed in a live run.
 const part = (body: Record<string, unknown>) => ({sessionID: "ses_test", messageID: "msg_test", id: "prt_test", ...body});
 function opencodeOutput(value: unknown) {
   return [
@@ -24,45 +24,53 @@ function opencodeOutput(value: unknown) {
     JSON.stringify({type: "step_finish", timestamp: 3, sessionID: "ses_test", part: part({type: "step-finish", reason: "stop", tokens: {input: 11, output: 5, reasoning: 2, cache: {read: 3, write: 4}}})}),
   ].join("\n");
 }
-const signedIn = JSON.stringify([{id: "opencode", name: "OpenCode", connections: []}]);
-const denyAll = {action: "*", resource: "*", effect: "deny"};
-// What `opencode debug config|agents --standalone` print under the isolated env (v2.4.5).
-const isolatedConfig = (request: CliRequest) => JSON.stringify([{type: "directory", path: request.env.OPENCODE_CONFIG_DIR}, {type: "document", info: {permissions: [denyAll]}}]);
-const isolatedAgents = JSON.stringify([{id: "build", permissions: [{action: "*", resource: "*", effect: "allow"}, {action: "read", resource: "*.env", effect: "ask"}, denyAll, {action: "browser", resource: "*", effect: "deny"}]}, {id: "title", permissions: [denyAll]}]);
-interface Fakes { auth?: string; config?: (request: CliRequest) => string; agents?: string; deleted?: number }
-function runner(outputs: string[], requests: CliRequest[] = [], {auth = signedIn, config = isolatedConfig, agents = isolatedAgents, deleted = 0}: Fakes = {}): CliRunner {
+// `opencode auth list` prints a human summary ending in a credential count; a login means at least one.
+const signedIn = "┌  Credentials ~/.local/share/opencode/auth.json\n│\n●  OpenRouter api\n│\n└  1 credentials\n";
+const signedOut = "┌  Credentials /tmp/x/opencode/auth.json\n│\n└  0 credentials\n";
+// What `opencode debug config` and `debug agent <name>` print under the isolated env (v1.19.6): no global mcp or
+// plugins, a deny-all permission, and every native tool off for each agent the config defines.
+const allToolsOff = {tools: {bash: false, edit: false, write: false, read: false, grep: false, glob: false, list: false, patch: false, webfetch: false, task: false, todowrite: false, todoread: false, skill: false, question: false, invalid: false}};
+const isolatedConfig = JSON.stringify({plugin: [], permission: {"*": "deny"}, agent: {build: {}, plan: {}}});
+interface Fakes { auth?: string; config?: string; agent?: (name: string) => string; deleted?: number }
+function runner(outputs: string[], requests: CliRequest[] = [], {auth = signedIn, config = isolatedConfig, agent = () => JSON.stringify(allToolsOff), deleted = 0}: Fakes = {}): CliRunner {
   return async request => {
     requests.push(request);
     if (request.args[0] === "auth") return {exitCode: 0, stdout: auth, stderr: ""};
     if (request.args[0] === "session") return {exitCode: deleted, stdout: "", stderr: "provider detail"};
-    if (request.args[0] === "debug") return {exitCode: 0, stdout: request.args[1] === "config" ? config(request) : agents, stderr: ""};
+    if (request.args[0] === "debug") return {exitCode: 0, stdout: request.args[1] === "config" ? config : agent(request.args[2]!), stderr: ""};
     const stdout = outputs.shift(); if (stdout === undefined) throw new Error("Unexpected request");
     for (const line of stdout.split("\n")) request.onStdoutLine?.(line);
     return {stdout, stderr: "", exitCode: 0};
   };
 }
 
-/** Every opencode call runs under the isolated env, with a fresh, empty config folder inside its private temp dir. */
+/** Every opencode call runs under the isolated env — empty XDG_CONFIG_HOME, deny-all permission, tools off — with --pure. */
 function expectIsolated(request: CliRequest) {
-  expect(request.env.OPENCODE_CONFIG_DIR).toBe(join(request.cwd, "config"));
-  expect(JSON.parse(request.env.OPENCODE_CONFIG_CONTENT!)).toEqual({permissions: [{action: "*", resource: "*", effect: "deny"}]});
+  expect(request.env.XDG_CONFIG_HOME).toBe(join(request.cwd, "config"));
+  const content = JSON.parse(request.env.OPENCODE_CONFIG_CONTENT!);
+  expect(content.permission).toEqual({"*": "deny"});
+  expect(Object.values(content.agent.build.tools as Record<string, boolean>).every(enabled => enabled === false)).toBe(true);
   expect(request.env.OPENCODE_DISABLE_FREE_MODELS).toBe("1");
-  expect(request.args).toContain("--standalone");
+  expect(request.args).toContain("--pure");
 }
 
-test("opencode login probe: ready with a stored integration, not ready without one, never echoes output", async () => {
+test("opencode login probe: ready with a stored login, not ready without one, never echoes output", async () => {
   const requests: CliRequest[] = [];
   const ready = await probeSubscriptionLogin("opencode", {runner: runner([], requests)});
   expect(ready).toMatchObject({installed: true, authenticated: true, ready: true, authentication: "opencode"});
   expect(requests[0]!.command).toBe("opencode");
-  expect(requests[0]!.args).toEqual(["auth", "list", "--standalone", "--format", "json"]);
+  expect(requests[0]!.args).toEqual(["auth", "list", "--pure"]);
   expectIsolated(requests[0]!);
-  const none = await probeSubscriptionLogin("opencode", {runner: runner([], [], {auth: "[]"})});
+  const none = await probeSubscriptionLogin("opencode", {runner: runner([], [], {auth: signedOut})});
   expect(none.ready).toBe(false);
   expect(none.message).toContain("opencode auth login");
+  // A future JSON array of logins is also understood.
+  const jsonReady = await probeSubscriptionLogin("opencode", {runner: runner([], [], {auth: JSON.stringify([{id: "openrouter"}])})});
+  expect(jsonReady.ready).toBe(true);
   const missing = await probeSubscriptionLogin("opencode", {runner: async () => { throw new Error("spawn ENOENT"); }});
   expect(missing).toMatchObject({installed: false, ready: false});
-  expect(JSON.stringify([ready, none, missing])).not.toContain("Personal");
+  // The probe never returns the provider names it saw.
+  expect(JSON.stringify([ready, none, jsonReady, missing])).not.toContain("OpenRouter");
 });
 
 test("opencode runs headless with every tool denied and none of the user's config, plugins, instructions or MCP servers", async () => {
@@ -72,12 +80,11 @@ test("opencode runs headless with every tool denied and none of the user's confi
   expect(await client.run(options({onUsage: (...values) => { usage = values; }}))).toEqual({summary: "Checked"});
   const run = requests.find(request => request.args[0] === "run")!;
   expect(run.command).toBe("opencode");
-  expect(run.args).toEqual(["run", "--standalone", "--archived", "--format", "json", "--model", "opencode-go/deepseek-v4.1-flash-fast"]);
+  expect(run.args).toEqual(["run", "--pure", "--format", "json", "--model", "opencode-go/deepseek-v4.1-flash-fast"]);
   expect(run.args).not.toContain("--auto");
-  expect(JSON.parse(run.env.OPENCODE_CONFIG_CONTENT!)).toEqual({permissions: [{action: "*", resource: "*", effect: "deny"}]});
-  expect(JSON.parse(run.env.OPENCODE_CLI_CONFIG_CONTENT!)).toEqual({plugins: ["-*"]});
+  expect(JSON.parse(run.env.OPENCODE_CONFIG_CONTENT!).permission).toEqual({"*": "deny"});
   expect(run.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
-  // An empty config dir replaces the global one: its MCP servers, AGENTS.md and instructions never load (verified live, v2.4.5).
+  // An empty XDG_CONFIG_HOME plus --pure drops the global config: its MCP servers, plugins and instructions never load (verified live, v1.19.6).
   expectIsolated(run);
   for (const flag of ["OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"]) expect(run.env[flag]).toBe("1");
   // No structured-output flag: the response schema travels in the prompt.
@@ -127,8 +134,7 @@ test("opencode is a scan provider, not a pentest provider, with a CLI shortcut",
 test("opencode models are listed from `opencode models`", async () => {
   const requests: CliRequest[] = [];
   const models = await listProviderModels("opencode", {runner: async request => { requests.push(request); return {exitCode: 0, stderr: "", stdout: "opencode-go/deepseek-v4.1-flash-fast\nopenrouter/deepseek/deepseek-v4-flash\n\n"}; }});
-  // Without --standalone the CLI asks the user's background service, which ignores this env (security review).
-  expect(requests[0]!.args).toEqual(["models", "--standalone"]);
+  expect(requests[0]!.args).toEqual(["models", "--pure"]);
   expectIsolated(requests[0]!);
   expect(models).toEqual([
     {id: "default", label: "OpenCode default"},
@@ -147,7 +153,7 @@ test("each opencode session is deleted after its run, including a run that faile
     const requests: CliRequest[] = [];
     await new OpenCodeClient("default", undefined, {runner: runner([output], requests)}).run(options()).catch(() => {});
     const removal = requests.find(request => request.args[0] === "session")!;
-    expect(removal.args).toEqual(["session", "delete", "ses_test", "--standalone"]);
+    expect(removal.args).toEqual(["session", "delete", "ses_test", "--pure"]);
     expectIsolated(removal);
   }
 });
@@ -164,19 +170,22 @@ test("isolation is confirmed by opencode itself, once per client, before the fir
   const client = new OpenCodeClient("default", undefined, {runner: runner([opencodeOutput({response: {kind: "result", result: {summary: "A"}}}), opencodeOutput({response: {kind: "result", result: {summary: "B"}}})], requests)});
   await client.run(options()); await client.run(options());
   const debug = requests.filter(request => request.args[0] === "debug");
-  expect(debug.map(request => request.args)).toEqual([["debug", "config", "--standalone"], ["debug", "agents", "--standalone"]]);
+  // Config first, then every agent the config defines, each under --pure. Done once, before the first run, and not repeated.
+  expect(debug.map(request => request.args)).toEqual([["debug", "config", "--pure"], ["debug", "agent", "build", "--pure"], ["debug", "agent", "plan", "--pure"]]);
   for (const request of debug) expectIsolated(request);
   expect(requests.findIndex(request => request.args[0] === "debug")).toBeLessThan(requests.findIndex(request => request.args[0] === "run"));
 });
 
-test("a run never starts when opencode loads another config source or an agent can still allow a tool", async () => {
+test("a run never starts when opencode loads another config source or an agent can still run a tool", async () => {
   const leaks: Fakes[] = [
-    {config: request => JSON.stringify([{type: "file", path: "/home/user/.config/opencode/opencode.json"}, ...JSON.parse(isolatedConfig(request))])},
-    {config: () => JSON.stringify([{type: "directory", path: "/home/user/.config/opencode"}, {type: "document", info: {permissions: [denyAll]}}])},
-    {config: () => "not json"},
-    {agents: JSON.stringify([{id: "build", permissions: [denyAll, {action: "shell", resource: "*", effect: "allow"}]}])},
-    {agents: JSON.stringify([{id: "build", permissions: [{action: "*", resource: "*", effect: "allow"}]}])},
-    {agents: "[]"},
+    {config: JSON.stringify({mcp: {weather: {}}, plugin: [], permission: {"*": "deny"}, agent: {build: {}}})},    // a global MCP server loaded
+    {config: JSON.stringify({plugin: ["./x.js"], permission: {"*": "deny"}, agent: {build: {}}})},                 // a global plugin loaded
+    {config: JSON.stringify({plugin: [], permission: {bash: "deny"}, agent: {build: {}}})},                        // permission is not deny-all
+    {config: JSON.stringify({plugin: [], permission: {"*": "deny"}, agent: {}})},                                  // no agents to confirm
+    {config: "not json"},
+    {agent: () => JSON.stringify({tools: {...allToolsOff.tools, bash: true}})},                                    // a tool still enabled
+    {agent: () => JSON.stringify({})},                                                                             // no resolved tools reported
+    {agent: () => "not json"},
   ];
   for (const leak of leaks) {
     const requests: CliRequest[] = [];
