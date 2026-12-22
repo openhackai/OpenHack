@@ -56,7 +56,29 @@ describe("run graph layout", () => {
   });
 });
 
+describe("run graph of a resumed run", () => {
+  const resumed: PentestEvent = { at: "", event: "phase", text: "resumed: continuing this run from where it stopped" };
+  test("a later part's finding ids do not replace the earlier part's findings", () => {
+    const graph = graphFromEvents([route("/a"), route("/b"), ...finding("c1", { status: "validated" }, "/a"), resumed,
+      node("finding:c1", "finding", "another", { status: "candidate" }),
+      { at: "", event: "graph", op: "edge", source: "finding:c1", target: "route:/b", kind: "on" },
+      { at: "", event: "graph", op: "update", id: "finding:c1", data: { status: "uncertain" } }]);
+    const found = [...graph.nodes.values()].filter((item) => item.kind === "finding");
+    expect(found.map((item) => [item.label, item.data.status])).toEqual([["c1", "validated"], ["another", "uncertain"]]);
+    expect(graph.edges.map((edge) => [edge.source, edge.target])).toEqual([["finding:c1", "route:/a"], [found[1]!.id, "route:/b"]]);
+  });
+  test("a finding reported again stays one finding, with its latest status", () => {
+    const graph = graphFromEvents([node("finding:c1", "finding", "same", { status: "candidate" }), resumed, node("finding:c7", "finding", "same", { status: "validated" })]);
+    expect([...graph.nodes.values()].map((item) => [item.id, item.data.status])).toEqual([["finding:c1", "validated"]]);
+  });
+});
+
 test("a finding whose endpoint is a full URL is linked to its known routes", () => {
   const graph = graphFromEvents([route("/api/orders/{id}"), route("/api/me"), node("finding:c1", "finding", "x", { endpoint: "GET https://shop.example/api/orders/12?x=1; PUT https://shop.example/api/me (with a token), GET https://shop.example/unknown" })]);
   expect(graph.edges.map((edge) => edge.target)).toEqual(["route:/api/orders/{id}", "route:/api/me"]);
+});
+
+test("a path inside a full URL's query is not taken for its route", () => {
+  const graph = graphFromEvents([route("/profile"), node("finding:c1", "finding", "x", { endpoint: "GET https://shop.example?next=/profile" })]);
+  expect(graph.edges).toEqual([]);
 });
