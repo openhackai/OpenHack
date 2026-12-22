@@ -31,9 +31,14 @@
     "test:standalone": "bun scripts/test-standalone.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test --timeout 30000",
-    "check": "bun run typecheck && bun run test && bun run build",
+    "check": "bun run typecheck && bun run test && bun run version:check && bun run build",
     "prepack": "bun run build",
-    "test:package": "bun scripts/test-package.ts"
+    "test:package": "bun scripts/test-package.ts",
+    "sbom": "bun scripts/sbom.ts",
+    "eval": "bun scripts/eval.ts",
+    "version:check": "bun scripts/check-version.ts",
+    "coverage": "bun scripts/check-coverage.ts",
+    "e2e:dashboard": "python3 scripts/e2e_dashboard.py"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

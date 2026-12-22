@@ -168,7 +168,7 @@ export async function runDashboard(workspace: LocalWorkspace, port: number, noOp
   await privateDirectory(workspace.home);
   try {
     await withRuntimeLock(workspace.home, port, async () => {
-      server = startDashboard({ workspace, port, updater, lifecycle: { home: workspace.home, instanceId: runtime.instanceId, token: runtime.token, activeScans: () => workspace.activeScanCount, shutdown: stop } });
+      server = startDashboard({ workspace, port, updater, apiToken: runtime.token, lifecycle: { home: workspace.home, instanceId: runtime.instanceId, token: runtime.token, activeScans: () => workspace.activeScanCount, shutdown: stop } });
       try { await atomicJson(runtimePath(workspace.home, port), runtime); }
       catch (error) {
         try { await workspace.shutdown(); } finally { await server.stop(true); }

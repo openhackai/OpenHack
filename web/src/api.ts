@@ -9,11 +9,17 @@ export class ApiError extends Error {
   }
 }
 
+function sessionToken(): string {
+  if (typeof document === "undefined") return "";
+  return document.querySelector('meta[name="openhack-token"]')?.getAttribute("content") ?? "";
+}
+
 export async function request<T>(
   path: string,
   { timeoutMs = 30_000, ...options }: RequestInit & { timeoutMs?: number } = {},
 ): Promise<T> {
   const timeout = AbortSignal.timeout(timeoutMs);
+  const token = sessionToken();
   const response = await fetch(`/api${path}`, {
     ...options,
     signal: options.signal
@@ -22,6 +28,7 @@ export async function request<T>(
     headers: {
       "Content-Type": "application/json",
       "X-OpenHack-Client": "dashboard",
+      ...(token ? { "X-OpenHack-Token": token } : {}),
       ...options.headers,
     },
     cache: "no-store",
@@ -46,6 +53,35 @@ export async function request<T>(
     );
   }
   return payload as T;
+}
+
+/** Downloads an API file with the same session header a JSON request uses. */
+export async function downloadFile(path: string): Promise<void> {
+  const token = sessionToken();
+  const response = await fetch(`/api${path}`, {
+    headers: {
+      "X-OpenHack-Client": "dashboard",
+      ...(token ? { "X-OpenHack-Token": token } : {}),
+    },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const message = await response.text().catch(() => "");
+    throw new ApiError(message || `Request failed (${response.status}).`, response.status);
+  }
+  const blob = await response.blob();
+  const filename = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "download";
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export const errorMessage = (error: unknown): string =>

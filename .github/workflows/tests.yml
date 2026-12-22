@@ -26,7 +26,61 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Check types, tests, and production build
         run: bun run check
+      - name: Check src line coverage floor
+        run: bun run coverage
       - name: Check standalone package
         run: bun run test:package
       - name: Audit dependencies
         run: bun audit
+      - name: Build SBOM and verify pins
+        run: bun run sbom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.os }}
+          path: dist/sbom.json
+
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/harnesses/pentest/engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked engine test dependencies
+        run: pip install --require-hashes -r requirements-dev.lock && pip install -e . --no-deps
+      - name: Run pentest engine tests
+        run: PYTHONPATH=src python -m pytest
+
+  windows-typecheck:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - name: Unit tests that do not need POSIX permissions
+        run: bun test tests/providers tests/harnesses/code-scanning tests/telemetry.test.ts tests/settings-compat.test.ts tests/api-token.test.ts tests/core-keychain.test.ts --timeout 30000
+
+  dashboard-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: pip install playwright==1.64.1 && playwright install --with-deps chromium
+      - name: Browser smoke test of the dashboard
+        run: bun run e2e:dashboard

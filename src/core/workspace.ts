@@ -163,21 +163,21 @@ export class LocalWorkspace {
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
     // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
-    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
-    const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
+    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "anthropic" || ref === "morph" || isCustomRef(ref);
+    const candidates: ProviderRef[] = ["openai", "morph", "anthropic", ...endpoints.map(e => customRef(e.id))];
     let provider: ProviderRef | undefined;
     let model: string | undefined;
     if (choice) {
       // A pentest's own model: used as chosen, never swapped for another behind the user's back.
       const ref = choice.provider as ProviderRef;
-      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : choice.provider;
+      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : ref === "anthropic" ? "Anthropic" : choice.provider;
       if (!canPentest(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name ?? "a provider"}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
       if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
       provider = ref;
       model = choice.name;
     } else {
       provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Anthropic, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
@@ -187,6 +187,9 @@ export class LocalWorkspace {
       const program = process.env.OPENHACK_OPENAI_CYBER_PROGRAM?.trim();
       const accessProgram = program && /^[a-z_]{1,40}$/.test(program) ? program : undefined;
       return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high", ...(accessProgram ? {accessProgram} : {})};
+    }
+    if (provider === "anthropic") {
+      return {ok: true, label: "Anthropic API", ref: provider, model, api: "anthropic", key: credentials.anthropic!};
     }
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.

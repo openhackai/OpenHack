@@ -15,19 +15,24 @@ async function fixture() {
     sent.push({ url: String(input), body: JSON.parse(String(init?.body)) });
     return new Response("{}", { status });
   }) as typeof fetch;
-  const base = { home, standalone: true, env: {}, fetch: fake };
+  const base = { home, standalone: true, env: {}, setting: true, fetch: fake };
   return { home, sent, base, fail: (code: number) => { status = code; } };
 }
 
-test("nothing is sent from a source checkout, in CI, or when it is turned off", async () => {
+test("nothing is sent unless enabled, and never from a source checkout, in CI, or when turned off", async () => {
   const app = await fixture();
   expect(telemetryAllowed({ standalone: false, env: {} })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: {} })).toBe(true);
+  expect(telemetryAllowed({ standalone: false, env: {}, setting: true })).toBe(false);
+  expect(telemetryAllowed({ standalone: true, env: {} })).toBe(false);
   expect(telemetryAllowed({ standalone: true, env: {}, setting: false })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "0" } })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "off" } })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { DO_NOT_TRACK: "1" } })).toBe(false);
-  expect(telemetryAllowed({ standalone: true, env: { CI: "true" } })).toBe(false);
+  expect(telemetryAllowed({ standalone: true, env: {}, setting: true })).toBe(true);
+  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "1" } })).toBe(true);
+  expect(telemetryAllowed({ standalone: true, env: {}, setting: true, ...{} } as never)).toBe(true);
+  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "0" }, setting: true })).toBe(false);
+  expect(telemetryAllowed({ standalone: true, env: { OPENHACK_TELEMETRY: "off" }, setting: true })).toBe(false);
+  expect(telemetryAllowed({ standalone: true, env: { DO_NOT_TRACK: "1" }, setting: true })).toBe(false);
+  expect(telemetryAllowed({ standalone: true, env: { CI: "true" }, setting: true })).toBe(false);
+  expect(telemetryAllowed({ standalone: false, env: { OPENHACK_TELEMETRY: "1" } })).toBe(false);
   // The default build flag is off under test, so the real entry points send nothing here.
   expect(await prepareTelemetry({ home: app.home, fetch: app.base.fetch })).toBe(false);
   expect(await reportVersion({ home: app.home, fetch: app.base.fetch })).toBe("skipped");
