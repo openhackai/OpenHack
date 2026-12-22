@@ -15,6 +15,7 @@ import { stateFor, type Report } from "../harnesses/code-scanning/types";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
+import { LocalAttackPaths } from "./attack-paths";
 import { LocalPentests, type PentestModel, type PentestsOptions } from "../harnesses/pentest/pentests";
 import { OpenHackAccount, type AccountOptions } from "./account";
 
@@ -57,6 +58,7 @@ export class LocalWorkspace {
   private readonly chats: LocalChats;
   /** Pentests run the Python pentest harness; they use the OpenAI API key and OpenAI model from settings. */
   readonly pentests: LocalPentests;
+  readonly attackPaths: LocalAttackPaths;
   /** The optional OpenHack sign-in; it only unlocks hosted extras such as pentest inbox addresses. */
   /** The optional OpenHack account: off unless OPENHACK_ACCOUNT=1 (its hosted mailbox is not live yet). */
   readonly account?: OpenHackAccount;
@@ -75,6 +77,14 @@ export class LocalWorkspace {
       ...(account ? { mailbox: (count: number, label: string) => account.requestMailbox(count, label) } : {}),
       defaults: async () => (await this.getConfiguration()).pentestDefaults,
       ...options.pentests,
+    });
+    this.attackPaths = new LocalAttackPaths({
+      home: this.home,
+      getRun: (id, runId) => this.pentests.getRun(id, runId),
+      client: async () => {
+        const { client, settings } = await this.chatClient((await this.getConfiguration()).provider);
+        return { client, model: `${settings.model} through ${providerLabel(settings.provider, settings.customEndpoints ?? [])}` };
+      },
     });
     this.chats = new LocalChats({
       home: this.home,
@@ -486,7 +496,7 @@ export class LocalWorkspace {
     await this.operations;
     const entries = [...this.active.values()];
     for (const entry of entries) entry.abort.abort(new Error("Scanner shutting down."));
-    await Promise.allSettled([...entries.map(entry => entry.done), this.chats.shutdown(), this.pentests.shutdown()]);
+    await Promise.allSettled([...entries.map(entry => entry.done), this.chats.shutdown(), this.attackPaths.shutdown(), this.pentests.shutdown()]);
     this.account?.shutdown();
   }
 }

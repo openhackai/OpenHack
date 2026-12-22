@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { PentestEvent } from "../src/shared/pentest";
-import { graphFromEvents, layout } from "../web/src/pages/pentests/RunGraph";
+import type { AttackPath, PentestEvent } from "../src/shared/pentest";
+import { graphFromEvents, layout, pathsOnly, placePaths, withOutcomes } from "../web/src/pages/pentests/RunGraph";
 
 const node = (id: string, kind: string, label: string, data: Record<string, unknown>): PentestEvent => ({ at: "", event: "graph", op: "node", id, kind, label, data });
 const route = (path: string, probes = 1): PentestEvent => node(`route:${path}`, "asset", path, { asset: "route", probes });
@@ -53,5 +53,48 @@ describe("run graph layout", () => {
       ...finding("candidate", { status: "candidate" }, "/a"),
     ]);
     expect(edges.filter((edge) => edge.type === "wire").map((edge) => edge.source)).toEqual(["finding:rejected", "finding:candidate", "finding:critical"]);
+  });
+});
+
+const attackPath = (...titles: string[]): AttackPath => ({
+  outcome: `Reached by ${titles.join(", ")}`,
+  steps: titles.map((title) => ({ finding: title, title, endpoint: "", severity: "high", gives: "access", role: "main" as const })),
+  links: titles.slice(1).map((source, index) => ({ from: index, to: index + 1, quote: "", source, tested: true })),
+});
+
+describe("run graph of a resumed run", () => {
+  const resumed: PentestEvent = { at: "", event: "phase", text: "resumed: continuing this run from where it stopped" };
+  test("a later part's finding ids do not replace the earlier part's findings", () => {
+    const graph = graphFromEvents([route("/a"), route("/b"), ...finding("c1", { status: "validated" }, "/a"), resumed,
+      node("finding:c1", "finding", "another", { status: "candidate" }),
+      { at: "", event: "graph", op: "edge", source: "finding:c1", target: "route:/b", kind: "on" },
+      { at: "", event: "graph", op: "update", id: "finding:c1", data: { status: "uncertain" } }]);
+    const found = [...graph.nodes.values()].filter((item) => item.kind === "finding");
+    expect(found.map((item) => [item.label, item.data.status])).toEqual([["c1", "validated"], ["another", "uncertain"]]);
+    expect(graph.edges.map((edge) => [edge.source, edge.target])).toEqual([["finding:c1", "route:/a"], [found[1]!.id, "route:/b"]]);
+  });
+  test("a finding reported again stays one finding, with its latest status", () => {
+    const graph = graphFromEvents([node("finding:c1", "finding", "same", { status: "candidate" }), resumed, node("finding:c7", "finding", "same", { status: "validated" })]);
+    expect([...graph.nodes.values()].map((item) => [item.id, item.data.status])).toEqual([["finding:c1", "validated"]]);
+  });
+});
+
+test("a finding whose endpoint is a full URL is linked to its known routes", () => {
+  const graph = graphFromEvents([route("/api/orders/{id}"), route("/api/me"), node("finding:c1", "finding", "x", { endpoint: "GET https://shop.example/api/orders/12?x=1; PUT https://shop.example/api/me (with a token), GET https://shop.example/unknown" })]);
+  expect(graph.edges.map((edge) => edge.target)).toEqual(["route:/api/orders/{id}", "route:/api/me"]);
+});
+
+describe("attack paths on the graph", () => {
+  const graph = graphFromEvents([route("/a"), route("/b"), ...["one", "two", "three"].flatMap((id) => finding(id, { status: "validated" }, "/a")), ...finding("other", {}, "/b")]);
+  test("a path is placed only when all its findings are on the graph", () => {
+    expect(placePaths(graph, [attackPath("two", "one"), attackPath("one", "gone")]).map((path) => path.findings)).toEqual([["finding:two", "finding:one"]]);
+  });
+  test("only their findings and routes are shown, in step order, ending in an outcome", () => {
+    const paths = placePaths(graph, [attackPath("three", "one", "two")]);
+    const { nodes, edges } = withOutcomes(layout(pathsOnly(graph, paths), false, new Set(), true), paths);
+    expect(nodes.filter((item) => item.type === "finding").sort((a, b) => a.position.y - b.position.y).map((item) => item.id)).toEqual(["finding:three", "finding:one", "finding:two"]);
+    expect(nodes.filter((item) => item.type === "route").map((item) => item.id)).toEqual(["route:/a"]);
+    expect(edges.filter((edge) => edge.type === "step" || edge.type === "reach").map((edge) => [edge.source, edge.target]))
+      .toEqual([["finding:three", "finding:one"], ["finding:one", "finding:two"], ["finding:two", "path:0"]]);
   });
 });
