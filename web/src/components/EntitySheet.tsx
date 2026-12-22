@@ -207,7 +207,7 @@ function PentestView({ pentestId, findings, onOpen }: { pentestId: string; findi
         ["Scope", pentest.scope.length ? pentest.scope.join(", ") : "The target's host"],
         ["Authorized by", `${pentest.authorization.authorizedBy}${pentest.authorization.reference ? ` (${pentest.authorization.reference})` : ""}`],
         ["Budget", `${pentest.budget.minutes} min · ${money(pentest.budget.usd)}`],
-        ["Rules", `${pentest.rules.maxRequestsPerSecond} requests/s · ${pentest.rules.destructive ? "destructive tests allowed" : "non-destructive"}`],
+        ["Rules", `${pentest.rules.maxRequestsPerSecond} requests/s · ${pentest.rules.destructive ? "destructive tests allowed" : "non-destructive"}${pentest.rules.allowLocalTargets ? " · local targets allowed" : ""}`],
       ]} />
       <section className="sheet-section">
         <h3>Findings <span className="muted">{own.length}</span></h3>
