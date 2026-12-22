@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 
 /**
  * Optional operating-system keychain storage for saved API keys. Enabled with
@@ -11,6 +12,11 @@ export type KeychainRunner = (command: string, args: string[], input?: string) =
 
 export const KEYCHAIN_SERVICE = "OpenHack";
 export const KEYCHAIN_ACCOUNT = "credentials";
+/** Each resolved workspace gets its own keychain item, matching credentials.json and its lock. */
+export function keychainAccount(workspace: string): string {
+  const digest = createHash("sha256").update(resolve(workspace)).digest("hex").slice(0, 32);
+  return `${KEYCHAIN_ACCOUNT}:${digest}`;
+}
 /** macOS writes through `security -i`, so the secret rides on stdin, base64-encoded. */
 const KEYCHAIN_ENCODING = "openhack-base64:";
 /** `security -i` reads a command line up to this length; a longer one is split and silently lost. */
@@ -58,15 +64,17 @@ const defaultRunner: KeychainRunner = async (command, args, input) => {
 export interface KeychainOptions {
   runner?: KeychainRunner;
   kind?: KeychainKind;
+  account?: string;
 }
 
 export async function readKeychain(options: KeychainOptions = {}): Promise<string | undefined> {
   const kind = options.kind ?? keychainEnabled();
   const run = options.runner ?? defaultRunner;
+  const account = options.account ?? KEYCHAIN_ACCOUNT;
   if (kind === "none") return undefined;
   const result = kind === "macos"
-    ? await run("security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"])
-    : await run("secret-tool", ["lookup", "service", KEYCHAIN_SERVICE, "username", KEYCHAIN_ACCOUNT]);
+    ? await run("security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"])
+    : await run("secret-tool", ["lookup", "service", KEYCHAIN_SERVICE, "username", account]);
   if (result.code !== 0) return undefined;
   const value = result.stdout.trim();
   if (!value) return undefined;
@@ -80,14 +88,15 @@ export async function readKeychain(options: KeychainOptions = {}): Promise<strin
 export async function writeKeychain(secret: string, options: KeychainOptions = {}): Promise<boolean> {
   const kind = options.kind ?? keychainEnabled();
   const run = options.runner ?? defaultRunner;
+  const account = options.account ?? KEYCHAIN_ACCOUNT;
   if (kind === "none") return false;
   if (kind === "linux") {
-    const result = await run("secret-tool", ["store", "--label", "OpenHack credentials", "service", KEYCHAIN_SERVICE, "username", KEYCHAIN_ACCOUNT], secret);
+    const result = await run("secret-tool", ["store", "--label", "OpenHack credentials", "service", KEYCHAIN_SERVICE, "username", account], secret);
     return result.code === 0;
   }
   // No `-w` in argv: `security -i` reads the whole command, secret and all, on stdin.
   const value = KEYCHAIN_ENCODING + Buffer.from(secret, "utf8").toString("base64");
-  const line = `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${KEYCHAIN_ACCOUNT} -w ${value}\n`;
+  const line = `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${account} -w ${value}\n`;
   if (Buffer.byteLength(line) > SECURITY_LINE_BYTES) return false;
   return (await run("security", ["-i"], line)).code === 0;
 }

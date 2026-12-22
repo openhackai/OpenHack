@@ -209,15 +209,17 @@ export class Updater {
       work = await mkdtemp(join(directory, ".openhack-update-"));
       const name = `openhack-${latest}-${this.target}`;
       const archive = join(work, "archive.tar.gz");
-      const actual = await this.download(`${downloadUrl()}/v${latest}/${name}.tar.gz`, archive);
-      const listed = await this.fetcher(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz.sha256`, { signal: AbortSignal.timeout(30_000) });
+      // A mirror serves the archive, its checksum and its signature from the same base.
+      const base = downloadUrl();
+      const actual = await this.download(`${base}/v${latest}/${name}.tar.gz`, archive);
+      const listed = await this.fetcher(`${base}/v${latest}/${name}.tar.gz.sha256`, { signal: AbortSignal.timeout(30_000) });
       if (!listed.ok) { await listed.body?.cancel(); throw new Error("Could not download the release checksum."); }
       const expected = /^([0-9a-f]{64})\s+(\S+)\s*$/.exec(await small(listed, 4096));
       if (!expected || expected[2] !== `${name}.tar.gz`) throw new Error("The release checksum file is not valid.");
       if (expected[1] !== actual) throw new Error("The download did not match its published checksum.");
       // The checksum sits beside the download, so it only catches a damaged file. The signature is what
       // says OpenHack published it.
-      const signed = await this.fetcher(`${DOWNLOAD_URL}/v${latest}/${name}.tar.gz.sig`, { signal: AbortSignal.timeout(30_000) });
+      const signed = await this.fetcher(`${base}/v${latest}/${name}.tar.gz.sig`, { signal: AbortSignal.timeout(30_000) });
       if (!signed.ok) { await signed.body?.cancel(); throw new Error(`This release has no OpenHack signature, so it was not installed. To update, run: ${INSTALL_COMMAND}`); }
       if (!signedByOpenHack(`${name}.tar.gz`, actual, await small(signed, 512), this.keys)) throw new Error("The download is not signed by OpenHack, so it was not installed.");
       this.state = "installing"; this.progress = undefined;

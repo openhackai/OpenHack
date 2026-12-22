@@ -86,6 +86,25 @@ describe("private API credentials", () => {
       } finally { await app.shutdown(); }
     });
   });
+  test("a failed keychain update does not silently leave a stale key in another store", async () => {
+    if (process.platform !== "linux") return;
+    const base = await directory(), home = join(base, "home"), bin = join(base, "bin");
+    await mkdir(home, { mode: 0o700 }); await mkdir(bin);
+    await writeFile(join(bin, "secret-tool"), '#!/bin/sh\nif [ "$1" = "lookup" ]; then printf \'%s\\n\' \'{"openai":"old-key"}\'; exit 0; fi\nexit 1\n', { mode: 0o755 });
+    await chmod(join(bin, "secret-tool"), 0o755);
+    const original = { PATH: process.env.PATH, KEYCHAIN: process.env.OPENHACK_KEYCHAIN };
+    process.env.PATH = `${bin}:${original.PATH ?? ""}`;
+    process.env.OPENHACK_KEYCHAIN = "1";
+    try {
+      await expect(saveCredential(home, "anthropic", "new-key")).rejects.toThrow("OS keychain");
+      await expect(removeCredential(home, "openai")).rejects.toThrow("OS keychain");
+      expect(await readCredentials(home)).toEqual({ openai: "old-key" });
+    } finally {
+      if (original.PATH === undefined) delete process.env.PATH; else process.env.PATH = original.PATH;
+      if (original.KEYCHAIN === undefined) delete process.env.OPENHACK_KEYCHAIN; else process.env.OPENHACK_KEYCHAIN = original.KEYCHAIN;
+    }
+  });
+
   test("rejects symlink storage, non-private files, invalid keys and malformed content without echoing keys", async () => {
     const base = await directory(), home = join(base, "home"); await mkdir(home, {mode: 0o700});
     await expect(saveCredential(home, "openai", "secret bad\nkey")).rejects.toThrow("without whitespace");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keychainEnabled, keychainEnvironment, readKeychain, writeKeychain, type KeychainRunner } from "../src/core/keychain";
+import { keychainAccount, keychainEnabled, keychainEnvironment, readKeychain, writeKeychain, type KeychainRunner } from "../src/core/keychain";
 
 test("keychain is opt-in and maps to the platform command", async () => {
   expect(keychainEnabled({}, "linux")).toBe("none");
@@ -51,4 +51,16 @@ test("a missing keychain tool falls back without throwing", async () => {
   const runner: KeychainRunner = async () => ({ code: 1, stdout: "", stderr: "not found" });
   expect(await readKeychain({ runner, kind: "macos" })).toBeUndefined();
   expect(await writeKeychain("x", { runner, kind: "linux" })).toBe(false);
+});
+
+test("each workspace has its own keychain account", async () => {
+  expect(keychainAccount("/tmp/workspace-a")).not.toBe(keychainAccount("/tmp/workspace-b"));
+  expect(keychainAccount("/tmp/workspace-a")).toBe(keychainAccount("/tmp/workspace-a"));
+  const calls: { command: string; args: string[]; input?: string }[] = [];
+  const runner: KeychainRunner = async (command, args, input) => { calls.push({ command, args, input }); return { code: 0, stdout: "", stderr: "" }; };
+  const account = keychainAccount("/tmp/workspace-a");
+  await readKeychain({ runner, kind: "linux", account });
+  await writeKeychain("x", { runner, kind: "macos", account });
+  expect(calls[0]!.args).toContain(account);
+  expect(calls[1]!.input).toContain(`-a ${account}`);
 });

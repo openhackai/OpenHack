@@ -206,6 +206,24 @@ test("nothing new starts in the dashboard while an update is installing", async 
 });
 
 
+test("a mirror serves the archive, checksum and signature from the same base", async () => {
+  const app = await release("9.9.9");
+  const saved = process.env.OPENHACK_DOWNLOAD_URL;
+  try {
+    process.env.OPENHACK_DOWNLOAD_URL = "https://mirror.example/openhack/releases/";
+    const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+    await updater.install();
+    const releaseRequests = app.requests.filter(url => url.includes("/v9.9.9/"));
+    expect(releaseRequests).toEqual([
+      "https://mirror.example/openhack/releases/v9.9.9/openhack-9.9.9-test-x64.tar.gz",
+      "https://mirror.example/openhack/releases/v9.9.9/openhack-9.9.9-test-x64.tar.gz.sha256",
+      "https://mirror.example/openhack/releases/v9.9.9/openhack-9.9.9-test-x64.tar.gz.sig",
+    ]);
+  } finally {
+    if (saved === undefined) delete process.env.OPENHACK_DOWNLOAD_URL; else process.env.OPENHACK_DOWNLOAD_URL = saved;
+  }
+});
+
 test("a mirror can replace the release feed, and an insecure one is refused", async () => {
   const saved = { latest: process.env.OPENHACK_LATEST_URL, download: process.env.OPENHACK_DOWNLOAD_URL };
   try {
