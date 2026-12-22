@@ -3,6 +3,7 @@ import { systemPrompt } from "./prompts";
 
 import { scanTools, scanToolSet, type ToolSet } from "./tools";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "../../providers/bounded-json";
+import { providerHttpError } from "../../providers/cli-protocol";
 const tools = scanTools.map(tool => ({type: "function", strict: true, ...tool}));
 export interface AgentOptions<T> {
   name: string; prompt: string; schema: z.ZodType<T>; signal: AbortSignal; steps: number;
@@ -86,19 +87,7 @@ export class OpenAIClient implements AgentClient {
         await wait(seconds);
         continue;
       }
-      // Do not echo response bodies: provider errors may contain source or credentials.
-      let detail = "";
-      if (response.status === 400) {
-        const value: unknown = await readJsonLimited(response, 1024 * 1024).catch(() => null);
-        const body = value && typeof value === "object" ? value as {error?: {param?: unknown}} : {};
-        const param = body.error?.param;
-        // Only known API field names; never reflect the provider message or arbitrary values.
-        if (typeof param === "string" && /^(model|reasoning(?:\.effort)?|text\.format(?:\.(?:name|schema))?|input|max_output_tokens|tools)$/.test(param)) detail = ` (${param})`;
-
-      }
-      await response.body?.cancel().catch(() => {});
-      const hint = response.status === 401 ? "Check OPENAI_API_KEY." : response.status === 400 ? "Request rejected; check model support and request parameters." : response.status === 404 ? "Check the model ID and endpoint." : response.status === 429 ? "Rate limit or quota exceeded." : "The provider request failed.";
-      throw new Error(`${this.label} HTTP ${response.status}${detail}. ${hint}`);
+      throw await providerHttpError(response, this.label);
     }
     throw new Error(`${this.label} retry limit reached.`);
   }

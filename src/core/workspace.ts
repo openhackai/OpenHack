@@ -12,6 +12,7 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { stateFor, type Report } from "../harnesses/code-scanning/types";
+import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
@@ -38,6 +39,8 @@ export interface WorkspaceOptions {
   pentests?: Partial<Omit<PentestsOptions, "home">>;
   /** Overrides for the OpenHack account (tests use a fake app). Giving them turns the account on. */
   account?: Omit<AccountOptions, "home">;
+  /** Scan-limit overrides merged over the computed limits; tests use it to shorten retry delays. */
+  limitsOverride?: Partial<ScanLimits>;
 }
 interface ActiveScan { report: Report; abort: AbortController; control: ScanControl; done: Promise<Report> }
 
@@ -45,8 +48,10 @@ interface ActiveScan { report: Report; abort: AbortController; control: ScanCont
 export class LocalWorkspace {
   readonly home: string;
   private active = new Map<string, ActiveScan>();
+  private completions = new Map<string, Promise<Report>>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
+  private readonly limitsOverride?: Partial<ScanLimits>;
   private readonly modelLister: typeof listProviderModels;
   private readonly checkEndpointKey?: typeof checkEndpointKey;
   private operations: Promise<unknown> = Promise.resolve();
@@ -65,6 +70,7 @@ export class LocalWorkspace {
     this.home = dataHome(options.home);
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
+    this.limitsOverride = options.limitsOverride;
     this.modelLister = options.listModels ?? listProviderModels;
     this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
     if (options.account || accountEnabled()) this.account = new OpenHackAccount({ home: this.home, ...options.account });
@@ -427,8 +433,8 @@ export class LocalWorkspace {
       return structuredClone(report);
     });
   }
-  async resumeScan(id: string, options: {steps?: number} = {}): Promise<Report> {
-    const valid = z.object({steps: z.number().int().min(1).max(30).optional()}).strict().parse(options);
+  async resumeScan(id: string, options: {steps?: number; auto?: boolean; attempts?: number} = {}): Promise<Report> {
+    const valid = z.object({steps: z.number().int().min(1).max(30).optional(), auto: z.boolean().optional(), attempts: z.number().int().nonnegative().optional()}).strict().parse(options);
     return this.exclusive(async () => {
       if (this.closing) throw new Error("The scanner is shutting down.");
       if (this.active.has(id)) throw new Error("This scan is already running.");
@@ -441,8 +447,11 @@ export class LocalWorkspace {
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       report.execution.steps = settings.steps;
-      report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
+      report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
+      if (!valid.auto) report.autoResumeSpentUsd = 0;
+      report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
+      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true);
       return structuredClone(report);
     });
   }
@@ -455,9 +464,9 @@ export class LocalWorkspace {
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
-    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), ...this.limitsOverride};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
@@ -470,12 +479,37 @@ export class LocalWorkspace {
         throw error;
       })
       .finally(() => { this.active.delete(report.id); });
-    // Background failures are observed even when a dashboard caller does not await the scan.
-    void entry.done.catch(() => {});
+    // One completion follows every automatic retry. The CLI must not shut down after the first partial run.
+    if (!automatic || !this.completions.has(report.id)) {
+      const completion = this.completeScan(entry);
+      this.completions.set(report.id, completion);
+      // Background failures are observed even when a dashboard caller does not await the scan.
+      const clear = () => { if (this.completions.get(report.id) === completion) this.completions.delete(report.id); };
+      void completion.then(clear, clear);
+    }
+  }
+  /**
+   * After a scan settles, resume it automatically when it finished partial for a reason resuming can clear — a failed
+   * agent, incomplete coverage or an unfinished duplicate comparison — but never a spend-limit pause, and never past
+   * AUTO_RESUME_LIMIT attempts. Runs after launch() has cleared the active entry, so resumeScan can re-acquire the scan.
+   */
+  private async completeScan(initial: ActiveScan): Promise<Report> {
+    let entry = initial;
+    while (true) {
+      const report = await entry.done;
+      if (this.closing || !shouldAutoResume(report)) return report;
+      try {
+        await this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1});
+      } catch {
+        // A manual resume, cancel or shutdown may have raced us. Leave the saved result in place.
+        return report;
+      }
+      entry = this.active.get(report.id)!;
+    }
   }
   async waitForScan(id: string): Promise<Report> {
-    const active = this.active.get(id);
-    return active ? structuredClone(await active.done) : this.getScan(id);
+    const completion = this.completions.get(id);
+    return completion ? structuredClone(await completion) : this.getScan(id);
   }
   async cancelScan(id: string): Promise<Report> {
     const active = this.active.get(id);

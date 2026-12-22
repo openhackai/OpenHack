@@ -239,7 +239,7 @@ export function ScansPage({
                       </td>
                       <td>
                         <span className="scan-status">
-                          <Status value={scan.paused ? "paused" : scan.state} />
+                          <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
                           <span className="muted">
                             {duration(scan.startedAt, scan.finishedAt)}
                           </span>

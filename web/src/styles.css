@@ -925,7 +925,8 @@ button.sidebar-link {
   color: var(--danger);
 }
 .status-partial,
-.status-paused {
+.status-paused,
+.status-waiting {
   color: var(--amber);
 }
 .status-resolved {

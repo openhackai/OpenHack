@@ -4,6 +4,7 @@ import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import type { CustomEndpoint } from "../shared/providers";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
+import { providerHttpError } from "./cli-protocol";
 
 export type Request = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -111,10 +112,7 @@ export class ChatCompletionsClient implements AgentClient {
         const messages = [...(rest.messages as Message[]), { role: "user", content: schemaNote(schema) }];
         return this.post({ ...rest, messages }, signal, beforeRequest, onEvent);
       }
-      // Never echo response bodies: provider errors may contain source or credentials.
-      await response.body?.cancel().catch(() => {});
-      const hint = response.status === 401 || response.status === 403 ? "Check the API key." : response.status === 404 ? "Check the model ID and endpoint URL." : response.status === 429 ? "Rate limit or quota exceeded." : response.status === 400 ? "Request rejected; check that the model supports tool calling." : "The provider request failed.";
-      throw new Error(`${this.label} HTTP ${response.status}. ${hint}`);
+      throw await providerHttpError(response, this.label);
     }
     throw new Error(`${this.label} retry limit reached.`);
   }
