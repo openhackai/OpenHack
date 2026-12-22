@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { scanToolSet, type ToolCall, type ToolSet } from "../harnesses/code-scanning/tools";
+import { readJsonLimited } from "./bounded-json";
 
 export interface Envelope<T> { toolCalls: ToolCall[]; result: T | null }
 /** Each CLI must constrain the real task result, not an opaque JSON-encoded string. */
@@ -29,7 +30,15 @@ function parsed(line: string): JsonRecord | undefined {
 export class RateLimitError extends Error {
   /** The provider's requested wait in ms (from a Retry-After header or field), if it gave one. The scanner honors it. */
   readonly retryAfterMs?: number;
-  constructor(retryAfterMs?: number) { super("Provider rate limit or in-flight budget exceeded; the scan will retry with less at once."); this.name = "RateLimitError"; this.retryAfterMs = retryAfterMs; }
+  readonly reason: "rate_limit" | "in_flight" | "payment_check";
+  constructor(retryAfterMs?: number, reason: "rate_limit" | "in_flight" | "payment_check" = "rate_limit") {
+    super(reason === "payment_check" ? "Provider HTTP 402 may be a temporary in-flight budget limit; the scan will retry." : reason === "in_flight" ? "Provider in-flight budget limit reached; the scan will retry with less at once." : "Provider rate limit reached; the scan will retry with less at once.");
+    this.name = "RateLimitError"; this.retryAfterMs = retryAfterMs; this.reason = reason;
+  }
+}
+/** A provider refusal that cannot be fixed by waiting; its message is written entirely by OpenHack. */
+export class ProviderStopError extends Error {
+  constructor(message: string) { super(message); this.name = "ProviderStopError"; }
 }
 /** Reasons a provider gives for a soft throttle that clears on its own; matched only as exact structured values, never echoed. */
 const throttleReasons = new Set(["in_flight_budget_exhausted", "rate_limited", "rate_limit_exceeded", "insufficient_quota", "quota_exceeded", "overloaded_error", "concurrency_limit", "capacity"]);
@@ -47,6 +56,7 @@ function hasThrottleSignal(value: unknown, depth = 0): boolean {
     try { nested = JSON.parse(value); } catch { return false; }
     return typeof nested === "object" && nested !== null && hasThrottleSignal(nested, depth + 1);
   }
+  if (Array.isArray(value)) return value.some(child => hasThrottleSignal(child, depth + 1));
   const node = record(value);
   if (!node) return false;
   const status = Number(node.statusCode ?? node.status_code ?? node.status ?? node.code);
@@ -65,6 +75,10 @@ function retryAfterMs(value: unknown, depth = 0): number | undefined {
     if (value.length > 64 * 1024 || !/[{[]/.test(value)) return undefined;
     try { return retryAfterMs(JSON.parse(value), depth + 1); } catch { return undefined; }
   }
+  if (Array.isArray(value)) {
+    for (const child of value) { const found = retryAfterMs(child, depth + 1); if (found !== undefined) return found; }
+    return undefined;
+  }
   const node = record(value);
   if (!node) return undefined;
   for (const [key, raw] of Object.entries(node)) {
@@ -82,8 +96,87 @@ function retryAfterMs(value: unknown, depth = 0): number | undefined {
  * allowlist of reason codes; no free-text provider message is inspected, so nothing from the provider reaches the scan.
  * A plain 402 with no throttle reason is treated as genuinely out of funds, not a throttle, and is left to fail.
  */
-function throttled(value: unknown): boolean {
+export function throttled(value: unknown): boolean {
   return hasThrottleSignal(value);
+}
+const outOfFundsReasons = new Set(["insufficient_credits", "insufficient_balance", "balance_exhausted", "no_credits", "account_balance_insufficient", "credit_balance_exhausted"]);
+const spendLimitReasons = new Set(["monthly_spend_limit_exceeded", "spend_limit_exceeded", "billing_limit_exceeded", "hard_spend_limit_reached"]);
+const planRequiredReasons = new Set(["paid_plan_required", "payment_method_required", "no_active_plan"]);
+const inFlightReasons = new Set(["in_flight_budget_exhausted", "concurrency_limit"]);
+function matchStructured(value: unknown, reasons: Set<string>, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") {
+    if (value.length > 64 * 1024 || !/^[\s]*[{[]/.test(value)) return false;
+    try { return matchStructured(JSON.parse(value), reasons, depth + 1); } catch { return false; }
+  }
+  const node = record(value);
+  if (!node) return Array.isArray(value) && value.some(item => matchStructured(item, reasons, depth + 1));
+  if ([node.reason, node.type, node.code, node.error_type].some(field => typeof field === "string" && reasons.has(field.toLowerCase()))) return true;
+  return Object.values(node).some(child => matchStructured(child, reasons, depth + 1));
+}
+export function outOfFunds(value: unknown): boolean { return matchStructured(value, outOfFundsReasons); }
+export function providerSpendLimit(value: unknown): boolean { return matchStructured(value, spendLimitReasons); }
+export function providerPlanRequired(value: unknown): boolean { return matchStructured(value, planRequiredReasons); }
+export function inFlightLimit(value: unknown): boolean { return matchStructured(value, inFlightReasons); }
+/** Detect only a known request-affordability wording, without retaining or displaying the provider's text. */
+export function unaffordableRequest(value: unknown, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") {
+    if (value.length > 64 * 1024) return false;
+    if (/^[\s]*[{[]/.test(value)) try { return unaffordableRequest(JSON.parse(value), depth + 1); } catch { /* not JSON */ }
+    return false;
+  }
+  if (Array.isArray(value)) return value.some(item => unaffordableRequest(item, depth + 1));
+  const node = record(value);
+  if (!node) return false;
+  if (typeof node.message === "string" && /requires more credits, or fewer max_tokens|can only afford \d+|requested up to \d+ tokens, but can only afford|prompt tokens limit exceeded:\s*\d+\s*>\s*\d+/i.test(node.message)) return true;
+  return Object.values(node).some(child => unaffordableRequest(child, depth + 1));
+}
+export function throttleRetryAfterMs(value: unknown): number | undefined { return retryAfterMs(value); }
+function hasStatus(value: unknown, status: number, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") {
+    if (value.length > 64 * 1024 || !/^[\s]*[{[]/.test(value)) return false;
+    try { return hasStatus(JSON.parse(value), status, depth + 1); } catch { return false; }
+  }
+  if (Array.isArray(value)) return value.some(item => hasStatus(item, status, depth + 1));
+  const node = record(value);
+  if (!node) return false;
+  if ([node.status, node.statusCode, node.status_code, node.code].some(field => Number(field) === status)) return true;
+  return Object.values(node).some(child => hasStatus(child, status, depth + 1));
+}
+function cliProviderStop(value: unknown, label: string): ProviderStopError | undefined {
+  if (hasStatus(value, 401)) return new ProviderStopError(`${label} rejected the saved login or API key. Reconnect the provider, then resume.`);
+  if (hasStatus(value, 403)) return new ProviderStopError(`${label} denied access to the selected model or account. Check provider access, then resume.`);
+  if (hasStatus(value, 404)) return new ProviderStopError(`${label} could not find the selected model. Check the model ID, then resume.`);
+  if (hasStatus(value, 413)) return new ProviderStopError(`${label} rejected an oversized request. Use a model with a larger context window, then resume.`);
+  if (hasStatus(value, 400)) return new ProviderStopError(`${label} rejected the request. Check model support, then resume.`);
+  return undefined;
+}
+/** Convert an HTTP refusal to a safe, actionable error without exposing its body or headers. */
+export async function providerHttpError(response: Response, label: string): Promise<Error> {
+  let detail: unknown;
+  try { detail = await readJsonLimited(response, 64 * 1024, label); }
+  catch { await response.body?.cancel().catch(() => {}); }
+  const retry = retryAfterMs({ retryAfter: response.headers.get("retry-after"), detail });
+  if (response.status === 402 && unaffordableRequest(detail))
+    return new ProviderStopError(`${label}: this model's request exceeds the available credit ceiling. Add credits or choose a less expensive model, then resume.`);
+  if (response.status === 402 && outOfFunds(detail))
+    return new ProviderStopError(`${label} reports that the account is out of funds or credits. Add balance, then resume.`);
+  if (response.status === 402 && providerSpendLimit(detail))
+    return new ProviderStopError(`${label} reports that the account spending limit was reached. Raise the provider limit, then resume.`);
+  if (response.status === 402 && providerPlanRequired(detail))
+    return new ProviderStopError(`${label} requires an active paid plan or payment method for this request. Check provider billing, then resume.`);
+  if (response.status === 429 || throttled(detail)) return new RateLimitError(retry, inFlightLimit(detail) ? "in_flight" : "rate_limit");
+  if (response.status === 402) return new RateLimitError(retry, "payment_check");
+  const hint = response.status === 401 ? "The API key was rejected. Check it in Settings."
+    : response.status === 403 ? "This key lacks access to the model or account. Check provider access."
+    : response.status === 404 ? "The model or endpoint was not found. Check the model ID and endpoint URL."
+    : response.status === 400 ? "The provider rejected the request. Check model support and request settings."
+    : response.status === 413 ? "The request is too large for this model. Use a model with a larger context window or scan a smaller scope."
+    : "The provider request failed.";
+  const message = `${label} HTTP ${response.status}. ${hint}`;
+  return [400, 401, 403, 404, 413, 422].includes(response.status) ? new ProviderStopError(message) : new Error(message);
 }
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
 export function inspectEvent(provider: "codex" | "claude", line: string): void {
@@ -97,7 +190,13 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
     }
     if (["turn.failed", "error"].includes(String(event.type))) {
-      if (throttled(event)) throw new RateLimitError(retryAfterMs(event));
+      if (unaffordableRequest(event)) throw new ProviderStopError("This model's request exceeds the available credit ceiling. Add credits or choose a less expensive model, then resume.");
+      if (outOfFunds(event)) throw new ProviderStopError("The provider reports that the account is out of funds or credits. Add balance, then resume.");
+      if (providerSpendLimit(event)) throw new ProviderStopError("The provider reports that the account spending limit was reached. Raise the provider limit, then resume.");
+      if (providerPlanRequired(event)) throw new ProviderStopError("The provider requires an active paid plan or payment method. Check provider billing, then resume.");
+      if (throttled(event)) throw new RateLimitError(retryAfterMs(event), inFlightLimit(event) ? "in_flight" : "rate_limit");
+      if (hasStatus(event, 402)) throw new RateLimitError(retryAfterMs(event), "payment_check");
+      const refused = cliProviderStop(event, "Codex"); if (refused) throw refused;
       throw new Error("Codex could not complete this request. Check subscription access and model availability.");
     }
   } else {
@@ -113,7 +212,13 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       if (content?.type === "tool_use" && content.name !== "StructuredOutput") throw new Error("Claude Code attempted a native tool action. The scan was stopped.");
     }
     if (event.type === "result" && (event.is_error === true || event.subtype !== "success")) {
-      if (throttled(event)) throw new RateLimitError(retryAfterMs(event));
+      if (unaffordableRequest(event)) throw new ProviderStopError("This model's request exceeds the available credit ceiling. Add credits or choose a less expensive model, then resume.");
+      if (outOfFunds(event)) throw new ProviderStopError("The provider reports that the account is out of funds or credits. Add balance, then resume.");
+      if (providerSpendLimit(event)) throw new ProviderStopError("The provider reports that the account spending limit was reached. Raise the provider limit, then resume.");
+      if (providerPlanRequired(event)) throw new ProviderStopError("The provider requires an active paid plan or payment method. Check provider billing, then resume.");
+      if (throttled(event)) throw new RateLimitError(retryAfterMs(event), inFlightLimit(event) ? "in_flight" : "rate_limit");
+      if (hasStatus(event, 402)) throw new RateLimitError(retryAfterMs(event), "payment_check");
+      const refused = cliProviderStop(event, "Claude Code"); if (refused) throw refused;
       throw new Error("Claude Code could not complete this request. Check subscription access and model availability.");
     }
   }

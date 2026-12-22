@@ -444,7 +444,7 @@ export class LocalWorkspace {
       // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
       report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
       if (!valid.auto) report.autoResumeSpentUsd = 0;
-      report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
+      report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
       this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true);
       return structuredClone(report);
     });

@@ -61,6 +61,7 @@ export function Status({ value }: { value: string }) {
       {
         complete: "Completed",
         running: "Scanning",
+        waiting: "Waiting for provider",
         partial: "Partial",
         paused: "Paused",
         open: "Open",

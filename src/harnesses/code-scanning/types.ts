@@ -92,6 +92,8 @@ export const reportSchema = z.object({
   state: z.enum(["running", "complete", "cancelled", "failed", "partial"]), phase: z.string(), error: z.string().optional(),
   /** Set while the scan is paused at a limit; Resume clears it and continues. */
   paused: z.object({ reason: z.literal("spend"), limitUsd: z.number() }).optional(),
+  /** Temporary provider backoff; the scan remains active and retries at this time. */
+  providerWait: z.object({ reason: z.enum(["rate_limit", "in_flight", "payment_check"]), retryAt: z.string(), agents: z.number().int().positive() }).optional(),
   /**
    * How many times OpenHack has automatically resumed this scan to clear a partial result (never a spend-limit pause).
    * Bounded by AUTO_RESUME_LIMIT so a scan that cannot finish does not retry forever; a manual resume clears it.

@@ -125,7 +125,7 @@ function Progress({ scan }: { scan: Report }) {
   })).filter((stage) => stage.tasks.length);
   const done = tasks.filter((task) => DONE.includes(task.state)).length;
   const percent = tasks.length ? (done / tasks.length) * 100 : 0;
-  const tone = SCAN_STATUS[scan.state].tone;
+  const tone = scan.providerWait && scan.state === "running" ? "warning" : SCAN_STATUS[scan.state].tone;
 
   return (
     <section className="card" aria-label="Scan progress">
@@ -337,7 +337,7 @@ function Overview({ scan }: { scan: Report }) {
             </Tooltip>
           </Fact>
           <Fact label="Status">
-            <Status value={scan.paused ? "paused" : scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
           </Fact>
           <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
           <Fact label="Duration">
@@ -429,7 +429,7 @@ export function ScanDetail({
             </h1>
           </Tooltip>
           <span className="scan-bar-meta">
-            <Status value={scan.paused ? "paused" : scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
             <span className="fact-provider">
               <ProviderIcon provider={provider} size={12} />
               <code>{scan.model}</code>
@@ -512,6 +512,19 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
+      {scan.state === "running" && scan.providerWait && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            {scan.providerWait.reason === "payment_check"
+              ? "The provider returned HTTP 402. This may be a temporary in-flight budget limit; OpenHack is retrying."
+              : scan.providerWait.reason === "in_flight"
+                ? "The provider's in-flight budget is full. OpenHack reduced concurrency and is retrying."
+              : "The provider is rate-limiting this scan. OpenHack reduced concurrency and is retrying."}{" "}
+            Next retry: {dateTime(scan.providerWait.retryAt)} with {scan.providerWait.agents} {scan.providerWait.agents === 1 ? "agent" : "agents"}.
+          </span>
+        </div>
+      )}
       {scan.paused && scan.state !== "running" && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />

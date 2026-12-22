@@ -253,7 +253,7 @@ async function settle(app: LocalWorkspace, id: string): Promise<import("../../..
   throw new Error("scan did not settle");
 }
 
-test("a partial scan auto-resumes and reaches complete without the user asking", async () => {
+test("a one-off failed judgment is retried within the run and reaches complete", async () => {
   const { home, project } = await fixture();
   let judged = 0;
   // The first Judgment fails (one agent unfinished → partial with review results); the automatic resume lets it through.
@@ -264,7 +264,7 @@ test("a partial scan auto-resumes and reaches complete without the user asking",
   const started = await app.startScan({ path: project });
   const report = await app.waitForScan(started.id);
   expect(report.state).toBe("complete");
-  expect(report.autoResumeAttempts).toBeGreaterThanOrEqual(1);
+  expect(report.autoResumeAttempts ?? 0).toBe(0);
   expect(report.findings).toHaveLength(1);
 });
 
@@ -328,7 +328,7 @@ test("cancelling an automatic retry ends the full wait without starting another 
   let retryStarted!: () => void;
   const retry = new Promise<void>(resolve => { retryStarted = resolve; });
   const app = workspace(home, { async run(options) {
-    if (options.name === "Judgment" && judged++ === 0) throw new Error("Fixture provider failure");
+    if (options.name === "Judgment" && judged++ < 3) throw new Error("Fixture provider failure");
     if (options.name === "Judgment") {
       retryStarted();
       await new Promise<void>((_resolve, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason), {once: true}));
@@ -342,7 +342,7 @@ test("cancelling an automatic retry ends the full wait without starting another 
   const report = await finished;
   expect(report.state).toBe("cancelled");
   expect(report.autoResumeAttempts).toBe(1);
-  expect(judged).toBe(2);
+  expect(judged).toBe(4);
 });
 
 test("automatic retries share the original spend allowance and explain a spend pause", async () => {

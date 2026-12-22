@@ -161,14 +161,19 @@ describe("subscription CLI adapter", () => {
     expect(codex429).toMatch(/rate limit/i);
     expect(codex429).not.toContain("secret provider text");
     // OpenRouter reports an in-flight budget cap as 402 with a throttle reason; that is still a retryable limit.
-    expect(rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, metadata: {reason: "in_flight_budget_exhausted"}}})))).toMatch(/rate limit/i);
+    expect(rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, metadata: {reason: "in_flight_budget_exhausted"}}})))).toMatch(/in-flight budget/i);
     // The reason may be buried in a stringified JSON field (OpenRouter puts it in responseBody); it is still detected.
     const nested = {type: "result", subtype: "error", is_error: true, error: {statusCode: 402, responseBody: JSON.stringify({error: {code: 402, metadata: {reason: "in_flight_budget_exhausted", headers: {"Retry-After": "120"}}}})}};
-    expect(rateLimit(() => inspectEvent("claude", JSON.stringify(nested)))).toMatch(/rate limit/i);
-    // A bare 402 with no throttle reason is genuinely out of funds, not a rate limit: it stays the generic failure.
+    expect(rateLimit(() => inspectEvent("claude", JSON.stringify(nested)))).toMatch(/in-flight budget/i);
+    // A bare 402 is ambiguous: it may be a temporary in-flight cap and must not be called out-of-funds.
     const broke = rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402}})));
     expect(broke).not.toMatch(/rate limit/i);
-    expect(broke).toMatch(/could not complete/i);
+    expect(broke).toMatch(/temporary in-flight budget limit/i);
+    const funds = rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, reason: "insufficient_balance"}})));
+    expect(funds).toMatch(/out of funds/i);
+    const denied = rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {statusCode: 401, message: "secret provider text"}})));
+    expect(denied).toMatch(/rejected the saved login/i);
+    expect(denied).not.toContain("secret provider text");
     // An ordinary failure is not treated as a rate limit.
     expect(rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {message: "model unavailable"}})))).toMatch(/could not complete/i);
   });

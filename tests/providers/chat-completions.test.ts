@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import { ChatCompletionsClient, endpointRequest, jsonFromText } from "../../src/providers/chat-completions";
+import { providerHttpError, RateLimitError, ProviderStopError } from "../../src/providers/cli-protocol";
 
 const reply = (message: Record<string, unknown>) => new Response(JSON.stringify({
   choices: [{ finish_reason: "stop", message }], usage: { prompt_tokens: 10, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 4 } },
@@ -71,7 +72,31 @@ test("an endpoint without structured output gets the schema in the prompt instea
 
 test("provider errors never echo the response body", async () => {
   const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async () => new Response("secret source text", { status: 401 }));
-  await expect(client.run(agent().options)).rejects.toThrow(/^Gateway HTTP 401\. Check the API key\.$/);
+  await expect(client.run(agent().options)).rejects.toThrow(/^Gateway HTTP 401\. The API key was rejected\. Check it in Settings\.$/);
+});
+
+test("HTTP failures distinguish temporary limits, funds, and unaffordable requests without leaking provider text", async () => {
+  const secret = "private source or credential";
+  const ambiguous = await providerHttpError(new Response(JSON.stringify({error: {message: secret}}), {status: 402, headers: {"retry-after": "17"}}), "Gateway");
+  expect(ambiguous).toBeInstanceOf(RateLimitError);
+  expect((ambiguous as RateLimitError).reason).toBe("payment_check");
+  expect((ambiguous as RateLimitError).retryAfterMs).toBe(17000);
+  const funds = await providerHttpError(new Response(JSON.stringify({error: {reason: "insufficient_balance", message: secret}}), {status: 402}), "Gateway");
+  expect(funds).toBeInstanceOf(ProviderStopError);
+  expect(funds.message).toContain("out of funds");
+  const ceiling = await providerHttpError(new Response(JSON.stringify({error: {message: `This request requires more credits, or fewer max_tokens. ${secret}`}}), {status: 402}), "Gateway");
+  expect(ceiling).toBeInstanceOf(ProviderStopError);
+  expect(ceiling.message).toContain("credit ceiling");
+  const throttle = await providerHttpError(new Response(JSON.stringify({error: {metadata: {reason: "in_flight_budget_exhausted"}, message: secret}}), {status: 402}), "Gateway");
+  expect(throttle).toBeInstanceOf(RateLimitError);
+  expect((throttle as RateLimitError).reason).toBe("in_flight");
+  const spend = await providerHttpError(new Response(JSON.stringify({error: {reason: "monthly_spend_limit_exceeded", message: secret}}), {status: 402}), "Gateway");
+  expect(spend).toBeInstanceOf(ProviderStopError);
+  expect(spend.message).toContain("spending limit");
+  const plan = await providerHttpError(new Response(JSON.stringify({error: {reason: "paid_plan_required", message: secret}}), {status: 402}), "Gateway");
+  expect(plan).toBeInstanceOf(ProviderStopError);
+  expect(plan.message).toContain("paid plan");
+  for (const error of [ambiguous, funds, ceiling, throttle, spend, plan]) expect(error.message).not.toContain(secret);
 });
 
 test("keys go where the endpoint wants them", async () => {
