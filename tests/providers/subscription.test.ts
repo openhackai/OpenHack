@@ -153,6 +153,34 @@ describe("subscription CLI adapter", () => {
     expect(() => inspectEvent("claude", JSON.stringify({type: "system", subtype: "hook_started"}))).toThrow("hook");
     expect(() => inspectEvent("claude", JSON.stringify({type: "system", subtype: "init", tools: ["Read"]}))).toThrow("native tools");
   });
+  test("a provider rate limit or in-flight budget cap is surfaced as a retryable rate limit, never echoing provider text", () => {
+    // The scanner backs off when the error message says "rate limit"; a RateLimitError provides exactly that token.
+    const rateLimit = (fn: () => void) => { try { fn(); return ""; } catch (error) { return error instanceof Error ? error.message : String(error); } };
+    // Codex: a turn.failed carrying a 429 is a rate limit.
+    const codex429 = rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {statusCode: 429, message: "secret provider text and source"}})));
+    expect(codex429).toMatch(/rate limit/i);
+    expect(codex429).not.toContain("secret provider text");
+    // OpenRouter reports an in-flight budget cap as 402 with a throttle reason; that is still a retryable limit.
+    expect(rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, metadata: {reason: "in_flight_budget_exhausted"}}})))).toMatch(/rate limit/i);
+    // The reason may be buried in a stringified JSON field (OpenRouter puts it in responseBody); it is still detected.
+    const nested = {type: "result", subtype: "error", is_error: true, error: {statusCode: 402, responseBody: JSON.stringify({error: {code: 402, metadata: {reason: "in_flight_budget_exhausted", headers: {"Retry-After": "120"}}}})}};
+    expect(rateLimit(() => inspectEvent("claude", JSON.stringify(nested)))).toMatch(/rate limit/i);
+    // A bare 402 with no throttle reason is genuinely out of funds, not a rate limit: it stays the generic failure.
+    const broke = rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402}})));
+    expect(broke).not.toMatch(/rate limit/i);
+    expect(broke).toMatch(/could not complete/i);
+    // An ordinary failure is not treated as a rate limit.
+    expect(rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {message: "model unavailable"}})))).toMatch(/could not complete/i);
+  });
+  test("a rate-limit error carries the provider's Retry-After so the scanner can honor it", () => {
+    const catchError = (fn: () => void): Error => { try { fn(); throw new Error("expected a throw"); } catch (error) { return error as Error; } };
+    // Retry-After nested in the responseBody string (OpenRouter's shape): read as 120s = 120000ms.
+    const nested = {type: "turn.failed", error: {statusCode: 429, responseBody: JSON.stringify({headers: {"Retry-After": "120"}})}};
+    expect((catchError(() => inspectEvent("codex", JSON.stringify(nested))) as {retryAfterMs?: number}).retryAfterMs).toBe(120_000);
+    // No Retry-After given: the error carries none and the scanner falls back to its own delay.
+    const none = {type: "turn.failed", error: {statusCode: 429}};
+    expect((catchError(() => inspectEvent("codex", JSON.stringify(none))) as {retryAfterMs?: number}).retryAfterMs).toBeUndefined();
+  });
   test("invalid source calls never reach the scanner and invalid outputs remain incomplete", async () => {
     let called = false;
     const cli = runner([codexOutput(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 0}}]))], "codex");

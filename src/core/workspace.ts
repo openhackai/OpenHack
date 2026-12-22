@@ -38,6 +38,8 @@ export interface WorkspaceOptions {
   pentests?: Partial<Omit<PentestsOptions, "home">>;
   /** Overrides for the OpenHack account (tests use a fake app). Giving them turns the account on. */
   account?: Omit<AccountOptions, "home">;
+  /** Scan-limit overrides merged over the computed limits; tests use it to shorten retry delays. */
+  limitsOverride?: Partial<ScanLimits>;
 }
 interface ActiveScan { report: Report; abort: AbortController; control: ScanControl; done: Promise<Report> }
 
@@ -47,6 +49,7 @@ export class LocalWorkspace {
   private active = new Map<string, ActiveScan>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
+  private readonly limitsOverride?: Partial<ScanLimits>;
   private readonly modelLister: typeof listProviderModels;
   private readonly checkEndpointKey?: typeof checkEndpointKey;
   private operations: Promise<unknown> = Promise.resolve();
@@ -65,6 +68,7 @@ export class LocalWorkspace {
     this.home = dataHome(options.home);
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
+    this.limitsOverride = options.limitsOverride;
     this.modelLister = options.listModels ?? listProviderModels;
     this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
     if (options.account || accountEnabled()) this.account = new OpenHackAccount({ home: this.home, ...options.account });
@@ -449,7 +453,7 @@ export class LocalWorkspace {
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
-    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), ...this.limitsOverride};
   }
   private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
     const abort = new AbortController(), control = new ScanControl();
