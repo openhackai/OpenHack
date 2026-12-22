@@ -30,6 +30,8 @@ export const settingsSchema = z.object({
     poc: z.enum(["required", "attach", "off"]).optional(),
   }).strict().optional(),
   port: z.number().int().min(1).max(65535),
+  /** Lets new pentests target this machine or a private network unless the pentest's own rules say otherwise. Off by default. */
+  allowLocalTargets: z.boolean().optional(),
   /** Whether OpenHack checks GitHub for a newer version on its own. Unset means yes. */
   updateCheck: z.boolean().optional(),
   /** Whether the anonymous install and update event is sent. Unset means yes. */
@@ -49,7 +51,7 @@ export const settingsSchema = z.object({
 export type Settings = z.infer<typeof settingsSchema>;
 export interface SettingsView extends Settings { home: string; apiKeyConfigured: boolean; providers: ProviderStatus[] }
 export const settingsPatchSchema = settingsSchema.partial().extend({reasoning: z.enum(reasoningEfforts).nullable().optional()}).strict();
-export const startScanSchema = settingsSchema.omit({port: true, models: true, customEndpoints: true, onboarding: true, pentestDefaults: true, updateCheck: true, telemetry: true}).partial().extend({path: z.string().trim().min(1).max(4096)}).strict();
+export const startScanSchema = settingsSchema.omit({port: true, models: true, customEndpoints: true, onboarding: true, pentestDefaults: true, allowLocalTargets: true, updateCheck: true, telemetry: true}).partial().extend({path: z.string().trim().min(1).max(4096)}).strict();
 export type StartScanInput = z.infer<typeof startScanSchema>;
 export const triagePatchSchema = z.object({status: z.enum(["open", "resolved", "dismissed"]).optional(), note: z.string().max(10000).optional()}).strict().refine(value => value.status !== undefined || value.note !== undefined, "Provide status or note.");
 export type TriagePatch = z.infer<typeof triagePatchSchema>;
