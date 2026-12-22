@@ -33,7 +33,8 @@ const client: AgentClient = {async run(options) {
   return options.schema.parse(withReviews(value, options.prompt));
 }};
 function workspace(home: string, override: AgentClient = client) {
-  const result = new LocalWorkspace({home, clientFactory: () => override}); workspaces.push(result); return result;
+  // Retries run with no delay in tests, so a scan that keeps failing reaches its terminal state at once.
+  const result = new LocalWorkspace({home, clientFactory: () => override, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0}}); workspaces.push(result); return result;
 }
 
 describe("local workspace", () => {
