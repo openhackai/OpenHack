@@ -40,9 +40,9 @@ describe("run graph layout", () => {
     };
     const routes = Array.from({ length: 10 }, (_, index) => route(`/r${index}`));
     const few = centers([...routes, ...finding("one", {}, "/r9"), ...finding("two", {}, "/r9")]);
-    expect(few.findings).toEqual([few.routes[9]! - 60, few.routes[9]!]);
+    expect(few.findings).toEqual([few.routes[9]! - 72, few.routes[9]!]);
     const many = centers([...routes, ...Array.from({ length: 20 }, (_, index) => finding(`f${index}`, {}, "/r9")).flat()]);
-    expect(many.findings).toEqual(Array.from({ length: 20 }, (_, index) => many.routes[0]! + index * 60));
+    expect(many.findings).toEqual(Array.from({ length: 20 }, (_, index) => many.routes[0]! + index * 72));
   });
 
   test("the worst findings' wires are drawn last, on top", () => {
