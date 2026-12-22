@@ -512,7 +512,7 @@ export function ScanDetail({
           Progress <span>{tasks.length ? `${done}/${tasks.length}` : ""}</span>
         </button>
       </nav>
-      <ErrorBanner message={error} />
+      {!scan.paused && <ErrorBanner message={error} />}
       {scan.state === "running" && scan.providerWait && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
@@ -526,7 +526,27 @@ export function ScanDetail({
           </span>
         </div>
       )}
-      {scan.paused && scan.state !== "running" && (
+      {scan.paused?.reason === "credits" && !scan.paused.billingSetup && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>Paused because there are not enough credits. Add credits, then resume this scan from its saved checkpoint.</span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {scan.paused?.reason === "credits" && scan.paused.billingSetup && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>Paused because {scan.error ?? "API billing is not configured. Set up billing, then resume this scan."}</span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {scan.paused?.reason === "spend" && scan.state !== "running" && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
           <span>
@@ -563,7 +583,6 @@ export function ScanDetail({
           hrefFor={(key) => `${routeHash("scans", scan.id, key)}${currentQuery()}`}
           listHref={`${routeHash("scans", scan.id)}${currentQuery()}`}
           groupBy="severity"
-          initialOpenClosed="all"
           searchPlaceholder="Find a finding in this scan…"
           showScanLink={false}
           backLabel={`Scan ${number ? `#${number}` : ""}`.trim()}

@@ -4,7 +4,7 @@ import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import type { CustomEndpoint } from "../shared/providers";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
-import { providerHttpError } from "./cli-protocol";
+import { providerHttpError, ProviderStopError } from "./cli-protocol";
 
 export type Request = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -67,6 +67,9 @@ export class ChatCompletionsClient implements AgentClient {
     private request: Request = fetch,
   ) {
     if (!model.trim()) throw new Error(`Choose a ${label} model in Settings.`);
+    // Cerebras does not accept tools and response_format in the same request.
+    // Keep tool access, and ask for the output schema in the prompt instead.
+    try { this.schemaInPrompt = new URL(base).hostname.toLowerCase() === "api.cerebras.ai"; } catch { /* endpoint validation reports malformed URLs */ }
   }
 
   private async post(body: Record<string, unknown>, signal: AbortSignal, beforeRequest?: () => Promise<void>, onEvent?: (message: string) => void): Promise<z.infer<typeof completionSchema>> {
@@ -96,7 +99,15 @@ export class ChatCompletionsClient implements AgentClient {
         onEvent?.(`Provider request interrupted; retry ${attempt + 2}/3 after ${2 ** attempt}s.`);
         await wait(2 ** attempt); continue;
       }
-      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+      if (response.status === 429) {
+        const failure = await providerHttpError(response, this.label, this.base);
+        if (failure instanceof ProviderStopError || attempt === 2) throw failure;
+        const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
+        onEvent?.(`Provider HTTP 429; retry ${attempt + 2}/3 after ${seconds}s.`);
+        await wait(seconds);
+        continue;
+      }
+      if (response.status >= 500 && attempt < 2) {
         const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
         await response.body?.cancel();
         onEvent?.(`Provider HTTP ${response.status}; retry ${attempt + 2}/3 after ${seconds}s.`);
@@ -104,7 +115,7 @@ export class ChatCompletionsClient implements AgentClient {
         continue;
       }
       // An endpoint without structured output: send the schema in words from now on.
-      if ((response.status === 400 || response.status === 422) && "response_format" in body && !this.schemaInPrompt) {
+      if ((response.status === 400 || response.status === 422) && "response_format" in body) {
         await response.body?.cancel().catch(() => {});
         this.schemaInPrompt = true;
         const { response_format: format, ...rest } = body;
@@ -112,7 +123,7 @@ export class ChatCompletionsClient implements AgentClient {
         const messages = [...(rest.messages as Message[]), { role: "user", content: schemaNote(schema) }];
         return this.post({ ...rest, messages }, signal, beforeRequest, onEvent);
       }
-      throw await providerHttpError(response, this.label);
+      throw await providerHttpError(response, this.label, this.base);
     }
     throw new Error(`${this.label} retry limit reached.`);
   }

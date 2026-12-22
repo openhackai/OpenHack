@@ -9,7 +9,7 @@ import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, s
 import { buildSourceGraph } from "./source-graph";
 import { Store } from "./store";
 import type { AgentClient, ReasoningEffort } from "./openai";
-import { ProviderStopError, RateLimitError } from "../../providers/cli-protocol";
+import { ProviderBillingSetupError, ProviderCreditError, ProviderStopError, RateLimitError } from "../../providers/cli-protocol";
 
 export const fingerprint = (f: Candidate) => createHash("sha256").update(`${f.file}\0${f.cwe}\0${f.evidence.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 12);
 /** Nested excerpts of the same weakness/location are one candidate, not one per hunter. */
@@ -624,10 +624,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       event("coordinator", `Scan finished · ${report.findings.filter(f => f.validation === "validated").length} confirmed · ${coverage.completed}/${coverage.planned} source assignments completed.`, "success");
     }
   } catch (error) {
-    report.state = signal.aborted ? "cancelled" : "failed";
-    report.phase = signal.aborted ? "Scan interrupted" : "Scan needs attention";
+    const billing = !signal.aborted && error instanceof ProviderBillingSetupError;
+    const credits = !signal.aborted && error instanceof ProviderCreditError;
+    report.state = signal.aborted ? "cancelled" : credits || billing ? "partial" : "failed";
+    report.paused = billing ? {reason: "credits", billingSetup: true} : credits ? {reason: "credits"} : undefined;
+    report.phase = signal.aborted ? "Scan interrupted" : billing ? "Paused · API billing setup needed" : credits ? "Paused · not enough credits" : "Scan needs attention";
     report.error = signal.aborted ? "Interrupted. Completed tasks and partial findings were saved." : error instanceof Error ? error.message : "Scan failed.";
-    event("coordinator", report.error, signal.aborted ? "warning" : "danger");
+    event("coordinator", report.error, signal.aborted || credits || billing ? "warning" : "danger");
   } finally {
     report.providerWait = undefined;
     clearInterval(checkpointTimer);

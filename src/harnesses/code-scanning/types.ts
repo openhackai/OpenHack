@@ -91,7 +91,10 @@ export const reportSchema = z.object({
   startedAt: z.string(), finishedAt: z.string().optional(),
   state: z.enum(["running", "complete", "cancelled", "failed", "partial"]), phase: z.string(), error: z.string().optional(),
   /** Set while the scan is paused at a limit; Resume clears it and continues. */
-  paused: z.object({ reason: z.literal("spend"), limitUsd: z.number() }).optional(),
+  paused: z.discriminatedUnion("reason", [
+    z.object({ reason: z.literal("spend"), limitUsd: z.number() }),
+    z.object({ reason: z.literal("credits"), billingSetup: z.boolean().optional() }),
+  ]).optional(),
   /** Temporary provider backoff; the scan remains active and retries at this time. */
   providerWait: z.object({ reason: z.enum(["rate_limit", "in_flight", "payment_check"]), retryAt: z.string(), agents: z.number().int().positive() }).optional(),
   /**

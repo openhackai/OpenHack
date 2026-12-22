@@ -4,7 +4,7 @@ import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanToolSet } from "../harnesses/code-scanning/tools";
 import { agentFraming } from "../harnesses/code-scanning/openai";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
-import { providerHttpError } from "./cli-protocol";
+import { providerHttpError, ProviderStopError } from "./cli-protocol";
 
 type Request = (url: string, init: RequestInit) => Promise<Response>;
 type Block = { type: string; [key: string]: unknown };
@@ -86,13 +86,21 @@ export class AnthropicClient implements AgentClient {
         options.onEvent(`Provider request interrupted; retry ${attempt + 2}/3 after ${2 ** attempt}s.`);
         await retryDelay(2 ** attempt, options.signal); continue;
       }
-      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+      if (response.status === 429) {
+        const failure = await providerHttpError(response, "Anthropic", "https://api.anthropic.com/v1");
+        if (failure instanceof ProviderStopError || attempt === 2) throw failure;
+        const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
+        options.onEvent(`Provider HTTP 429; retry ${attempt + 2}/3 after ${seconds}s.`);
+        await retryDelay(seconds, options.signal);
+        continue;
+      }
+      if (response.status >= 500 && attempt < 2) {
         const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
         await response.body?.cancel();
         options.onEvent(`Provider HTTP ${response.status}; retry ${attempt + 2}/3 after ${seconds}s.`);
         await retryDelay(seconds, options.signal); continue;
       }
-      throw await providerHttpError(response, "Anthropic");
+      throw await providerHttpError(response, "Anthropic", "https://api.anthropic.com/v1");
     }
     throw new Error("Anthropic retry limit reached.");
   }

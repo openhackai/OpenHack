@@ -170,6 +170,7 @@ export function duration(start: string, end?: string): string {
     ),
   );
   if (!Number.isFinite(seconds)) return "Unknown";
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
   return seconds < 60
     ? `${seconds}s`
     : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;

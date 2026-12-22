@@ -40,8 +40,16 @@ export class RateLimitError extends Error {
 export class ProviderStopError extends Error {
   constructor(message: string) { super(message); this.name = "ProviderStopError"; }
 }
+/** The provider positively identified insufficient credits. Resuming after a top-up continues the checkpoint. */
+export class ProviderCreditError extends ProviderStopError {
+  constructor(message: string) { super(message); this.name = "ProviderCreditError"; }
+}
+/** The provider has no API billing budget configured. The user can enable billing and resume. */
+export class ProviderBillingSetupError extends ProviderCreditError {
+  constructor(message: string) { super(message); this.name = "ProviderBillingSetupError"; }
+}
 /** Reasons a provider gives for a soft throttle that clears on its own; matched only as exact structured values, never echoed. */
-const throttleReasons = new Set(["in_flight_budget_exhausted", "rate_limited", "rate_limit_exceeded", "insufficient_quota", "quota_exceeded", "overloaded_error", "concurrency_limit", "capacity"]);
+const throttleReasons = new Set(["in_flight_budget_exhausted", "openrouter_in_flight_budget", "rate_limited", "rate_limit_exceeded", "quota_exceeded", "overloaded_error", "concurrency_limit", "capacity"]);
 /**
  * A 429 status, or an allowlisted throttle reason, anywhere in the event tree. A bare 402 is NOT enough on its own.
  * A provider may nest the real status and reason inside a JSON string (OpenRouter puts them in a `responseBody`
@@ -94,15 +102,19 @@ function retryAfterMs(value: unknown, depth = 0): number | undefined {
  * True when a CLI error event describes a retryable provider throttle: a 429, or an allowlisted throttle reason such as
  * an in-flight/credit budget cap (which some providers report as a 402). Reads only known numeric status codes and an
  * allowlist of reason codes; no free-text provider message is inspected, so nothing from the provider reaches the scan.
- * A plain 402 with no throttle reason is treated as genuinely out of funds, not a throttle, and is left to fail.
+ * A plain 402 is ambiguous and remains retryable until a specific billing reason is confirmed.
  */
 export function throttled(value: unknown): boolean {
   return hasThrottleSignal(value);
 }
-const outOfFundsReasons = new Set(["insufficient_credits", "insufficient_balance", "balance_exhausted", "no_credits", "account_balance_insufficient", "credit_balance_exhausted"]);
-const spendLimitReasons = new Set(["monthly_spend_limit_exceeded", "spend_limit_exceeded", "billing_limit_exceeded", "hard_spend_limit_reached"]);
-const planRequiredReasons = new Set(["paid_plan_required", "payment_method_required", "no_active_plan"]);
-const inFlightReasons = new Set(["in_flight_budget_exhausted", "concurrency_limit"]);
+const outOfFundsReasons = new Set(["insufficient_credits", "insufficient_balance", "balance_exhausted", "no_credits", "account_balance_insufficient", "credit_balance_exhausted", "billing_wallet_depleted", "2308"]);
+const creditForRequestReasons = new Set(["openrouter_credits"]);
+const spendLimitReasons = new Set(["monthly_spend_limit_exceeded", "spend_limit_exceeded", "billing_limit_exceeded", "hard_spend_limit_reached", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "api_key_spend_limit_exceeded", "billing_customer_monthly_spending_limit_reached", "billing_spend_limit_org", "billing_spend_limit_workspace", "billing_spend_limit_user_group", "billing_spend_limit_user", "billing_spend_limit_api_key", "openrouter_key_limit", "2300", "2309", "2310", "2311", "2312", "2313"]);
+const planRequiredReasons = new Set(["paid_plan_required", "payment_method_required", "no_active_plan", "billing_no_api_budget_configured", "2314"]);
+const mistralNoApiBudgetReasons = new Set(["billing_no_api_budget_configured", "2314"]);
+const billingQuotaReasons = new Set(["insufficient_quota", "billing_error", "usage_limit_exceeded", "organization_usage_limit_exceeded", "billing_api_budget_exhausted", "billing_vibe_budget_exhausted", "billing_payment_failure", "2302", "2303", "2304"]);
+const requestBudgetReasons = new Set(["weight_exceeds_budget"]);
+const inFlightReasons = new Set(["in_flight_budget_exhausted", "openrouter_in_flight_budget", "concurrency_limit"]);
 function matchStructured(value: unknown, reasons: Set<string>, depth = 0): boolean {
   if (depth > 8) return false;
   if (typeof value === "string") {
@@ -111,15 +123,48 @@ function matchStructured(value: unknown, reasons: Set<string>, depth = 0): boole
   }
   const node = record(value);
   if (!node) return Array.isArray(value) && value.some(item => matchStructured(item, reasons, depth + 1));
-  if ([node.reason, node.type, node.code, node.error_type].some(field => typeof field === "string" && reasons.has(field.toLowerCase()))) return true;
+  if ([node.reason, node.type, node.code, node.error_type, node.limit_source].some(field => (typeof field === "string" || typeof field === "number") && reasons.has(String(field).toLowerCase()))) return true;
   return Object.values(node).some(child => matchStructured(child, reasons, depth + 1));
 }
-export function outOfFunds(value: unknown): boolean { return matchStructured(value, outOfFundsReasons); }
-export function providerSpendLimit(value: unknown): boolean { return matchStructured(value, spendLimitReasons); }
+/** Match narrow, documented billing phrases in an error.message field, without ever displaying that field. */
+function matchErrorMessage(value: unknown, pattern: RegExp, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") {
+    if (value.length > 64 * 1024 || !/^[\s]*[{[]/.test(value)) return false;
+    try { return matchErrorMessage(JSON.parse(value), pattern, depth + 1); } catch { return false; }
+  }
+  if (Array.isArray(value)) return value.some(child => matchErrorMessage(child, pattern, depth + 1));
+  const node = record(value);
+  if (!node) return false;
+  if (typeof node.message === "string" && node.message.length <= 4096 && pattern.test(node.message)) return true;
+  return Object.values(node).some(child => matchErrorMessage(child, pattern, depth + 1));
+}
+export function outOfFunds(value: unknown): boolean {
+  return matchStructured(value, outOfFundsReasons) || matchErrorMessage(value, /\b(?:out of credits|insufficient credits|no credits remaining|credit balance exhausted|insufficient balance)\b/i);
+}
+export function creditForRequest(value: unknown): boolean { return matchStructured(value, creditForRequestReasons); }
+export function providerSpendLimit(value: unknown): boolean {
+  return matchStructured(value, spendLimitReasons) || matchErrorMessage(value, /\b(?:monthly\s+)?spend(?:ing)?\s+(?:cap|limit)\b/i);
+}
 export function providerPlanRequired(value: unknown): boolean { return matchStructured(value, planRequiredReasons); }
+export function providerBillingQuota(value: unknown): boolean { return matchStructured(value, billingQuotaReasons); }
 export function inFlightLimit(value: unknown): boolean { return matchStructured(value, inFlightReasons); }
+/** Fireworks can return 412 with a prose account suspension and spending-limit signal instead of a reason code. */
+function accountSpendSuspended(value: unknown, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") {
+    if (value.length > 64 * 1024 || !/^[\s]*[{[]/.test(value)) return false;
+    try { return accountSpendSuspended(JSON.parse(value), depth + 1); } catch { return false; }
+  }
+  if (Array.isArray(value)) return value.some(child => accountSpendSuspended(child, depth + 1));
+  const node = record(value);
+  if (!node) return false;
+  if (typeof node.message === "string" && /suspend/i.test(node.message) && /spend(?:ing)? limit/i.test(node.message)) return true;
+  return Object.values(node).some(child => accountSpendSuspended(child, depth + 1));
+}
 /** Detect only a known request-affordability wording, without retaining or displaying the provider's text. */
 export function unaffordableRequest(value: unknown, depth = 0): boolean {
+  if (matchStructured(value, requestBudgetReasons)) return true;
   if (depth > 8) return false;
   if (typeof value === "string") {
     if (value.length > 64 * 1024) return false;
@@ -154,29 +199,48 @@ function cliProviderStop(value: unknown, label: string): ProviderStopError | und
   return undefined;
 }
 /** Convert an HTTP refusal to a safe, actionable error without exposing its body or headers. */
-export async function providerHttpError(response: Response, label: string): Promise<Error> {
+export async function providerHttpError(response: Response, label: string, endpoint?: string): Promise<Error> {
   let detail: unknown;
   try { detail = await readJsonLimited(response, 64 * 1024, label); }
   catch { await response.body?.cancel().catch(() => {}); }
   const retry = retryAfterMs({ retryAfter: response.headers.get("retry-after"), detail });
-  if (response.status === 402 && unaffordableRequest(detail))
-    return new ProviderStopError(`${label}: this model's request exceeds the available credit ceiling. Add credits or choose a less expensive model, then resume.`);
-  if (response.status === 402 && outOfFunds(detail))
-    return new ProviderStopError(`${label} reports that the account is out of funds or credits. Add balance, then resume.`);
-  if (response.status === 402 && providerSpendLimit(detail))
+  let host = "";
+  try { host = new URL(endpoint ?? "").hostname.toLowerCase(); } catch { /* custom endpoint without a known host */ }
+  // Mistral 2314 specifically means the organization has no API budget (including Free mode).
+  // It clears after enabling pay-as-you-go with credits or a plan that includes API usage.
+  if (response.status === 402 && host === "api.mistral.ai"
+      && matchStructured(detail, mistralNoApiBudgetReasons))
+    return new ProviderBillingSetupError(`${label} has no API budget configured. Enable pay-as-you-go with positive credits or choose a plan that includes API usage, then resume.`);
+  if (unaffordableRequest(detail))
+    return new ProviderCreditError(`${label}: available credits cannot cover this request. Add credits or choose a less expensive model, then resume.`);
+  if (outOfFunds(detail))
+    return new ProviderCreditError(`${label} reports that the account is out of credits. Add credits, then resume.`);
+  if (creditForRequest(detail))
+    return new ProviderCreditError(`${label} reports that available credits cannot cover this request. Add credits or choose a less expensive model, then resume.`);
+  if (response.status === 412 && (providerSpendLimit(detail) || accountSpendSuspended(detail)))
+    return new ProviderStopError(`${label} has paused requests at an account spending limit. Check available credits and the provider's spending limit, then resume.`);
+  if (providerSpendLimit(detail))
     return new ProviderStopError(`${label} reports that the account spending limit was reached. Raise the provider limit, then resume.`);
-  if (response.status === 402 && providerPlanRequired(detail))
+  if (providerPlanRequired(detail))
     return new ProviderStopError(`${label} requires an active paid plan or payment method for this request. Check provider billing, then resume.`);
+  if (providerBillingQuota(detail))
+    return new ProviderStopError(`${label} reports a billing or usage quota restriction. Check credits, payment status, and spending limits, then resume.`);
   if (response.status === 429 || throttled(detail)) return new RateLimitError(retry, inFlightLimit(detail) ? "in_flight" : "rate_limit");
-  if (response.status === 402) return new RateLimitError(retry, "payment_check");
+  if (response.status === 402) {
+    if (["api.anthropic.com", "api.fireworks.ai", "api.together.xyz", "us-api.together.ai", "api.mistral.ai", "api.deepseek.com", "api.morphllm.com", "api.cerebras.ai"].includes(host))
+      return new ProviderStopError(`${label} rejected this request for billing or account access (HTTP 402). Check credits, payment status, and spending limits, then resume.`);
+    return new RateLimitError(retry, "payment_check");
+  }
+  if (response.status === 412 && retry !== undefined) return new RateLimitError(retry);
   const hint = response.status === 401 ? "The API key was rejected. Check it in Settings."
     : response.status === 403 ? "This key lacks access to the model or account. Check provider access."
     : response.status === 404 ? "The model or endpoint was not found. Check the model ID and endpoint URL."
     : response.status === 400 ? "The provider rejected the request. Check model support and request settings."
     : response.status === 413 ? "The request is too large for this model. Use a model with a larger context window or scan a smaller scope."
+    : response.status === 412 ? "An account or request precondition failed. Check provider account status and billing."
     : "The provider request failed.";
   const message = `${label} HTTP ${response.status}. ${hint}`;
-  return [400, 401, 403, 404, 413, 422].includes(response.status) ? new ProviderStopError(message) : new Error(message);
+  return [400, 401, 403, 404, 412, 413, 422].includes(response.status) ? new ProviderStopError(message) : new Error(message);
 }
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
 export function inspectEvent(provider: "codex" | "claude", line: string): void {
@@ -190,10 +254,12 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
     }
     if (["turn.failed", "error"].includes(String(event.type))) {
-      if (unaffordableRequest(event)) throw new ProviderStopError("This model's request exceeds the available credit ceiling. Add credits or choose a less expensive model, then resume.");
-      if (outOfFunds(event)) throw new ProviderStopError("The provider reports that the account is out of funds or credits. Add balance, then resume.");
+      if (unaffordableRequest(event)) throw new ProviderCreditError("Available credits cannot cover this request. Add credits or choose a less expensive model, then resume.");
+      if (outOfFunds(event)) throw new ProviderCreditError("The provider reports that the account is out of credits. Add credits, then resume.");
+      if (creditForRequest(event)) throw new ProviderCreditError("The provider reports that credits cannot cover this request. Add credits or choose a less expensive model, then resume.");
       if (providerSpendLimit(event)) throw new ProviderStopError("The provider reports that the account spending limit was reached. Raise the provider limit, then resume.");
       if (providerPlanRequired(event)) throw new ProviderStopError("The provider requires an active paid plan or payment method. Check provider billing, then resume.");
+      if (providerBillingQuota(event)) throw new ProviderStopError("The provider reports a billing or usage quota restriction. Check credits, payment status, and spending limits, then resume.");
       if (throttled(event)) throw new RateLimitError(retryAfterMs(event), inFlightLimit(event) ? "in_flight" : "rate_limit");
       if (hasStatus(event, 402)) throw new RateLimitError(retryAfterMs(event), "payment_check");
       const refused = cliProviderStop(event, "Codex"); if (refused) throw refused;
@@ -212,10 +278,12 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       if (content?.type === "tool_use" && content.name !== "StructuredOutput") throw new Error("Claude Code attempted a native tool action. The scan was stopped.");
     }
     if (event.type === "result" && (event.is_error === true || event.subtype !== "success")) {
-      if (unaffordableRequest(event)) throw new ProviderStopError("This model's request exceeds the available credit ceiling. Add credits or choose a less expensive model, then resume.");
-      if (outOfFunds(event)) throw new ProviderStopError("The provider reports that the account is out of funds or credits. Add balance, then resume.");
+      if (unaffordableRequest(event)) throw new ProviderCreditError("Available credits cannot cover this request. Add credits or choose a less expensive model, then resume.");
+      if (outOfFunds(event)) throw new ProviderCreditError("The provider reports that the account is out of credits. Add credits, then resume.");
+      if (creditForRequest(event)) throw new ProviderCreditError("The provider reports that credits cannot cover this request. Add credits or choose a less expensive model, then resume.");
       if (providerSpendLimit(event)) throw new ProviderStopError("The provider reports that the account spending limit was reached. Raise the provider limit, then resume.");
       if (providerPlanRequired(event)) throw new ProviderStopError("The provider requires an active paid plan or payment method. Check provider billing, then resume.");
+      if (providerBillingQuota(event)) throw new ProviderStopError("The provider reports a billing or usage quota restriction. Check credits, payment status, and spending limits, then resume.");
       if (throttled(event)) throw new RateLimitError(retryAfterMs(event), inFlightLimit(event) ? "in_flight" : "rate_limit");
       if (hasStatus(event, 402)) throw new RateLimitError(retryAfterMs(event), "payment_check");
       const refused = cliProviderStop(event, "Claude Code"); if (refused) throw refused;

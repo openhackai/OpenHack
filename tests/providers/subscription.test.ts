@@ -170,7 +170,7 @@ describe("subscription CLI adapter", () => {
     expect(broke).not.toMatch(/rate limit/i);
     expect(broke).toMatch(/temporary in-flight budget limit/i);
     const funds = rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, reason: "insufficient_balance"}})));
-    expect(funds).toMatch(/out of funds/i);
+    expect(funds).toMatch(/out of credits/i);
     const denied = rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {statusCode: 401, message: "secret provider text"}})));
     expect(denied).toMatch(/rejected the saved login/i);
     expect(denied).not.toContain("secret provider text");

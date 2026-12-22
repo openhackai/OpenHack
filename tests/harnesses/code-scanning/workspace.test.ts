@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { LocalWorkspace } from "../../../src/core/workspace";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import { newReport, initializeExecution, scan } from "../../../src/harnesses/code-scanning/scanner";
-import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
+import { normalizeSavedOutcome, shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 import { coverageSummary, segmentKey } from "../../../src/harnesses/code-scanning/coverage";
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { CodexClient } from "../../../src/providers/subscription";
+import { ProviderBillingSetupError, ProviderCreditError, ProviderStopError } from "../../../src/providers/cli-protocol";
 import { withReviews } from "./review-fixture";
 
 const dirs: string[] = [];
@@ -36,6 +37,61 @@ function workspace(home: string, override: AgentClient = client) {
   // Retries run with no delay in tests, so a scan that keeps failing reaches its terminal state at once.
   const result = new LocalWorkspace({home, clientFactory: () => override, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0}}); workspaces.push(result); return result;
 }
+
+test("only confirmed insufficient credits pause a scan and manual resume continues its checkpoint", async () => {
+  const {home, project} = await fixture();
+  let funded = false;
+  const app = workspace(home, {async run(options) {
+    if (!funded) throw new ProviderCreditError("Provider reports insufficient credits. Add credits, then resume.");
+    return client.run(options);
+  }});
+  const started = await app.startScan({path: project});
+  const paused = await app.waitForScan(started.id);
+  expect(paused.state).toBe("partial");
+  expect(paused.paused).toEqual({reason: "credits"});
+  expect(shouldAutoResume(paused)).toBe(false);
+  expect((await app.listScans())[0]?.paused?.reason).toBe("credits");
+  funded = true;
+  await app.resumeScan(started.id);
+  const completed = await app.waitForScan(started.id);
+  expect(completed.state).toBe("complete");
+  expect(completed.paused).toBeUndefined();
+  expect(completed.id).toBe(started.id);
+
+  const blockedFixture = await fixture();
+  const other = workspace(blockedFixture.home, {async run() {
+    throw new ProviderStopError("Provider account is suspended.");
+  }});
+  const blocked = await other.startScan({path: blockedFixture.project});
+  const failed = await other.waitForScan(blocked.id);
+  expect(failed.state).toBe("failed");
+  expect(failed.paused).toBeUndefined();
+});
+
+test("Mistral's no-API-budget refusal pauses for billing setup and saved scans display the same state", async () => {
+  const {home, project} = await fixture();
+  let billingReady = false;
+  const app = workspace(home, {async run(options) {
+    if (!billingReady) throw new ProviderBillingSetupError("Mistral AI has no API budget configured. Enable pay-as-you-go with positive credits or choose a plan that includes API usage, then resume.");
+    return client.run(options);
+  }});
+  const started = await app.startScan({path: project});
+  const paused = await app.waitForScan(started.id);
+  expect(paused.state).toBe("partial");
+  expect(paused.paused).toEqual({reason: "credits", billingSetup: true});
+  expect(shouldAutoResume(paused)).toBe(false);
+  expect((await app.listScans())[0]?.paused).toEqual({reason: "credits", billingSetup: true});
+
+  const previous = normalizeSavedOutcome({...paused, state: "failed", paused: undefined,
+    error: "Mistral AI requires an active paid plan or payment method for this request. Check provider billing, then resume."});
+  expect(previous.state).toBe("partial");
+  expect(previous.paused).toEqual({reason: "credits", billingSetup: true});
+  billingReady = true;
+  await app.resumeScan(started.id);
+  const completed = await app.waitForScan(started.id);
+  expect(completed.state).toBe("complete");
+  expect(completed.paused).toBeUndefined();
+});
 
 describe("local workspace", () => {
   test("real harness persists central reports and triage across scans and independent workspaces", async () => {
@@ -246,7 +302,7 @@ async function settle(app: LocalWorkspace, id: string): Promise<import("../../..
   for (let i = 0; i < 800; i++) {
     const report = await app.getScan(id);
     const terminal = report.state !== "running" && app.activeScanCount === 0;
-    const willNotResume = report.state !== "partial" || report.paused?.reason === "spend" || (report.autoResumeAttempts ?? 0) >= 3;
+    const willNotResume = report.state !== "partial" || !!report.paused || (report.autoResumeAttempts ?? 0) >= 3;
     if (terminal && willNotResume) return report;
     await new Promise(resolve => setTimeout(resolve, 10));
   }
@@ -397,6 +453,7 @@ test("the auto-resume decision retries only recoverable partials, not spend paus
   expect(shouldAutoResume(report({ autoResumeAttempts: 2 }))).toBe(true);
   // A spend-limit pause is never resumed — that would defeat the limit.
   expect(shouldAutoResume(report({ paused: { reason: "spend", limitUsd: 10 } }))).toBe(false);
+  expect(shouldAutoResume(report({ paused: { reason: "credits" } }))).toBe(false);
   // An omission alone cannot be repaired by repeating the same source snapshot.
   expect(shouldAutoResume(report({ phase: "Review stopped · incomplete coverage", inventory: { files: 1, bytes: 0, skipped: 1, limited: true } }))).toBe(false);
   // The budget is bounded, so a scan that cannot finish stops instead of looping.
