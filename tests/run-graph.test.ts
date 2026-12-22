@@ -55,3 +55,8 @@ describe("run graph layout", () => {
     expect(edges.filter((edge) => edge.type === "wire").map((edge) => edge.source)).toEqual(["finding:rejected", "finding:candidate", "finding:critical"]);
   });
 });
+
+test("a finding whose endpoint is a full URL is linked to its known routes", () => {
+  const graph = graphFromEvents([route("/api/orders/{id}"), route("/api/me"), node("finding:c1", "finding", "x", { endpoint: "GET https://shop.example/api/orders/12?x=1; PUT https://shop.example/api/me (with a token), GET https://shop.example/unknown" })]);
+  expect(graph.edges.map((edge) => edge.target)).toEqual(["route:/api/orders/{id}", "route:/api/me"]);
+});
