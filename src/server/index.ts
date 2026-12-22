@@ -25,7 +25,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
-> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
+> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; attackPaths?: Pick<LocalWorkspace["attackPaths"], "get" | "start">; account?: DashboardAccount };
 
 export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "signOut">;
 
@@ -290,6 +290,15 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
                 "Cache-Control": "no-store",
               },
             });
+          }
+          const pathsMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs\/([a-f0-9-]{36})\/paths$/);
+          if (pathsMatch) {
+            const [, id = "", runId = ""] = pathsMatch;
+            if (!workspace.attackPaths) throw new HttpError(404, "Attack paths are not available in this install.");
+            if (method === "GET") return json({ paths: await workspace.attackPaths.get(id, runId) });
+            if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+            if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Finding attack paths expects an empty JSON object.");
+            return json({ paths: await workspace.attackPaths.start(id, runId) }, 202);
           }
           const runMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs(?:\/([a-f0-9-]{36})(?:\/(cancel|resume))?)?$/);
           if (runMatch) {
