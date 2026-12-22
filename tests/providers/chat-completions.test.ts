@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import { ChatCompletionsClient, endpointRequest, jsonFromText } from "../../src/providers/chat-completions";
+import { RateLimitError } from "../../src/providers/cli-protocol";
 
 const reply = (message: Record<string, unknown>) => new Response(JSON.stringify({
   choices: [{ finish_reason: "stop", message }], usage: { prompt_tokens: 10, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 4 } },
@@ -117,4 +118,41 @@ test("a cut-off answer is asked for again with a larger allowance before the pas
   const twice = [cut(), cut()];
   const stubborn = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async () => twice.shift()!);
   await expect(stubborn.run(agent().options)).rejects.toThrow("stopped before completing this pass");
+});
+
+test("an in-flight / concurrency cap (402 or 403 with a throttle reason) becomes a retryable RateLimitError carrying Retry-After", async () => {
+  // OpenRouter reports its in-flight budget cap as a 402 with the reason buried in the body, and a Retry-After header.
+  const body = JSON.stringify({ error: { code: 402, message: "secret source or account text", metadata: { reason: "in_flight_budget_exhausted" } } });
+  const client = new ChatCompletionsClient("key", "model-x", "https://openrouter.ai/api/v1", "OpenRouter",
+    async () => new Response(body, { status: 402, headers: { "retry-after": "120", "content-type": "application/json" } }));
+  const error = await client.run(agent().options).then(() => null, e => e);
+  expect(error).toBeInstanceOf(RateLimitError);
+  expect((error as RateLimitError).retryAfterMs).toBe(120_000);
+  // The provider's body text is never echoed.
+  expect((error as Error).message).not.toContain("secret source");
+});
+
+test("a 429 that survives the client's own retries surfaces as a RateLimitError, not a generic failure", async () => {
+  // 429 on every attempt: the client's short internal retry is exhausted, then it is raised as a rate limit to back off.
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway",
+    async () => new Response(JSON.stringify({ error: { code: 429 } }), { status: 429, headers: { "content-type": "application/json" } }));
+  await expect(client.run(agent().options)).rejects.toBeInstanceOf(RateLimitError);
+});
+
+test("a positively reported out-of-funds (an allowlisted empty-balance reason) fails with a clear add-balance message, not a rate limit", async () => {
+  // The only thing that ends a scan here: the provider positively says the account has no funds.
+  const client = new ChatCompletionsClient("key", "model-x", "https://opencode.ai/inference/openai/v1", "OpenCode",
+    async () => new Response(JSON.stringify({ error: { message: "Your balance is empty.", metadata: { reason: "insufficient_credits" } } }), { status: 402, headers: { "content-type": "application/json" } }));
+  const error = await client.run(agent().options).then(() => null, e => e);
+  expect(error).not.toBeInstanceOf(RateLimitError);
+  expect((error as Error).message).toMatch(/out of funds or credits.*Add balance/i);
+  // Still never echoes the provider's body text.
+  expect((error as Error).message).not.toContain("balance is empty");
+});
+
+test("a bare 402 with no reason is treated as a retryable throttle, never a false out-of-funds failure", async () => {
+  // OpenRouter sometimes returns the in-flight cap as a bare 402 mid-burst; it must retry, not fail the scan.
+  const client = new ChatCompletionsClient("key", "model-x", "https://openrouter.ai/api/v1", "OpenRouter",
+    async () => new Response(JSON.stringify({ error: { code: 402, message: "exceeds your in-flight budget" } }), { status: 402, headers: { "content-type": "application/json" } }));
+  await expect(client.run(agent().options)).rejects.toBeInstanceOf(RateLimitError);
 });

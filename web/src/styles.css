@@ -2196,6 +2196,17 @@ button.sidebar-link {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.new-scan-info {
+  margin-top: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--amber);
+}
+.new-scan-info svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
 /* The skip-link target takes programmatic focus; never draw a ring around the whole page. */
 #main-content:focus,
 #main-content:focus-visible {

@@ -53,7 +53,7 @@ The standalone executable includes the Bun runtime, dashboard assets and the pen
 
 Extract the archive, then run `openhack`. You can place the executable in a directory on your `PATH` to run it from any terminal. Archives also include licenses and a build manifest; a separate SHA-256 checksum file accompanies each download.
 
-An AI provider is required to scan. API-key mode needs no additional provider software. To use a Codex or Claude Code subscription, install and sign in to that provider's official CLI.
+An AI provider is required to scan. API-key mode needs no additional provider software. To use a Codex or Claude Code subscription, or any model you reach through OpenCode, install and sign in to that CLI.
 
 ## Start your first scan
 
@@ -83,6 +83,7 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | Custom endpoint | Any other OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
+| OpenCode | OpenCode CLI login (`opencode auth login`) | Whatever provider serves the model you pick |
 
 Connect a provider in **Settings** or use environment variables for API access:
 
@@ -109,7 +110,12 @@ openhack scan /path/to/project --codex
 
 claude auth login
 openhack scan /path/to/project --claude-code
+
+opencode auth login
+openhack scan /path/to/project --opencode --model openrouter/deepseek/deepseek-v4-flash
 ```
+
+OpenCode runs any model from a provider you signed in to with `opencode auth login`, named `provider/model` as `opencode models` lists them; `default` lets OpenCode choose. OpenCode has no flag to turn its tools off or to ignore your configuration, so OpenHack runs it with an empty configuration folder in place of yours (your MCP servers, plugins, instructions and custom provider settings are not loaded, and neither are Claude Code's files; free models are off), every permission denied so the model is offered no tools, a private server and an empty working folder. Because free models are off, do not pick a `-free` model from `opencode models`: the scan cannot use it and the request times out with no findings. Choose a paid model instead. Before the first request of a scan, OpenHack asks OpenCode which configuration and permissions it actually loaded, and stops unless they are exactly these, so an OpenCode update that changes how this works cannot silently loosen it. Any tool activity stops the scan, and each session is deleted when its request ends; if a deletion fails, the scan's activity names the session and the command that removes it. OpenCode has no structured-output mode, so the response schema is sent in the prompt and every reply is validated; a model that does not answer with that JSON leaves the pass incomplete. The reasoning setting does not apply; pick a model variant instead. A provider that needs settings from your `opencode.json`, such as a different base URL, can be added as a custom endpoint. OpenCode is for scans; pentests need an API provider.
 
 OpenHack keeps control of the scanning workflow and source tools. Subscription adapters invoke the provider CLI in an isolated temporary directory with its native execution tools disabled. They reuse the CLI's authentication without copying its login tokens.
 

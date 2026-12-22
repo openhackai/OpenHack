@@ -6,7 +6,7 @@ import { customRefId, isCustomRef, providerLabel, type ProviderModel, type Provi
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
 import { FolderPicker } from "../components/FolderPicker";
-import { ArrowLeft, Folder, Play } from "../components/nucleo-icons";
+import { ArrowLeft, CircleAlert, Folder, Play } from "../components/nucleo-icons";
 import { BrandMark, ProviderIcon } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
 import { projectOptions } from "../project-options";
@@ -102,6 +102,9 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     if (chosenModel && !options.some((option) => option.value === chosenModel)) options.unshift({ value: chosenModel, label: chosenModel });
     return options;
   })();
+  // OpenCode runs scans with free models off, so a free model picked here will time out with no findings.
+  // Flag it inline so the choice is informed; the model stays selectable.
+  const openCodeFreeModel = chosen === "opencode" && /(?:^|[/\-])free\b|-free$/i.test(chosenModel);
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
@@ -263,6 +266,12 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                   />
                 </label>
               </div>
+            )}
+            {openCodeFreeModel && (
+              <p className="helper new-scan-info" role="status">
+                <CircleAlert size={13} aria-hidden="true" />
+                <span>This looks like a free model. OpenCode runs scans with free models off, so this one times out with no findings. Pick a paid model instead.</span>
+              </p>
             )}
             {settings && readyProviders.length === 0 && (
               <p className="helper new-scan-warning" role="status">

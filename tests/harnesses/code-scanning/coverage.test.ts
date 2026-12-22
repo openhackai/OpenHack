@@ -226,10 +226,30 @@ test("resume retains the saved source assignment plan", async () => {
       if(o.name.includes("2/") && fail)throw Error("retry fixture");
       return o.schema.parse(withReviews(o.name==="Recon"?recon:{findings:[]},o.prompt));
     }};
-    const run=()=>scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const run=()=>scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){},limits:{transientRetryDelayMs:0}});
     await run();expect(report.state).toBe("partial");
     const first=report.execution!.tasks.find(t=>t.role==="research")!;
     first.segments!.reverse();const saved=JSON.stringify(first.segments);
     fail=false;await run();expect(report.state).toBe("complete");expect(JSON.stringify(first.segments)).toBe(saved);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("a throttle never fails a task: it retries without a cap until the provider lets it through", async () => {
+  const root = await mkdtemp(join(tmpdir(),"openhack-throttle-"));
+  try {
+    for(let i=0;i<2;i++) await writeFile(join(root,`source-${i}.ts`),"export const safe = true;");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    const attempts=new Map<string,number>();
+    // A rate-limit error on the first 20 tries of each review — far past any old fixed cap — then success.
+    // The scan must still reach complete, proving a throttle is paced through, never turned into a failure.
+    class FakeRateLimit extends Error { retryAfterMs=1; constructor(){super("Provider rate limit or in-flight budget exceeded.");} }
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      if(o.name!=="Recon"){ const n=(attempts.get(o.name)??0)+1; attempts.set(o.name,n); if(n<=20) throw new FakeRateLimit(); }
+      return o.schema.parse(withReviews(o.name==="Recon"?recon:{findings:[]},o.prompt));
+    }};
+    await scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(15000),onChange(){},limits:{retryDelayMs:1,maxRetryDelayMs:2,transientRetryDelayMs:0}});
+    expect(report.state).toBe("complete");
+    // Each review really was retried well past the old 8-retry cap before it was allowed through.
+    expect([...attempts.values()].some(n=>n>20)).toBe(true);
   } finally {await rm(root,{recursive:true,force:true});}
 });
