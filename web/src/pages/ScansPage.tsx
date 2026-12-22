@@ -19,7 +19,7 @@ import {
   SearchField,
   Status,
 } from "../components/ui";
-import { openNewScan } from "./NewScanPage";
+import { openNewScan, openScanAgain } from "./NewScanPage";
 import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
 import { ProviderMark, useEndpoints } from "../components/provider-icons";
@@ -44,7 +44,7 @@ export function ScansPage({
   const [query, setQuery] = useUrlState("q", "");
   const [status, setStatus] = useUrlState("status", "all");
   const [project, setProject] = useUrlState("project", "all");
-  const rerun = (scan: Report) => openNewScan({ path: scan.root, provider: scan.provider, model: scan.model, again: true });
+  const rerun = (scan: Report) => openScanAgain(scan);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {

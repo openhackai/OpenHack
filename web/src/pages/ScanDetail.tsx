@@ -13,7 +13,7 @@ import {
 } from "../components/nucleo-icons";
 import { ProviderMark, useProviderName } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
-import { openNewScan } from "./NewScanPage";
+import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
@@ -328,7 +328,7 @@ function Overview({ scan }: { scan: Report }) {
             {scan.error} Resume to finish validating and judging.
           </p>
         ) : (
-          <ErrorBanner message={scan.error} />
+          <ErrorBanner message={unavailableTogetherModel(scan) ? `Together AI cannot serve ${scan.model} (HTTP 404). Run again with a current model; Resume keeps this scan's unavailable model.` : scan.error} />
         ))}
       <section className="card" aria-label="Scan details">
         <div className="detail-facts">
@@ -452,7 +452,7 @@ export function ScanDetail({
               Stop scan
             </Button>
           ) : (
-            ["failed", "partial", "cancelled"].includes(scan.state) && (
+            ["failed", "partial", "cancelled"].includes(scan.state) && !unavailableTogetherModel(scan) && (
               <Button
                 className="button"
                 disabled={busy}
@@ -464,7 +464,7 @@ export function ScanDetail({
             )
           )}
           {scan.state !== "running" && (
-            <Button className="button" disabled={busy} onClick={() => openNewScan({ path: scan.root, provider, model: scan.model, again: true })}>
+            <Button className="button" disabled={busy} onClick={() => openScanAgain(scan)}>
               <RefreshCw size={12} />
               Run again
             </Button>

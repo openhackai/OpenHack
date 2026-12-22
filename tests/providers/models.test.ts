@@ -121,6 +121,38 @@ test("a custom endpoint that denies listing models (403) does not count as a rej
   await refused.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
 });
 
+test("Together's array model list shows chat models with their display names", async () => {
+  const endpoint = { id: "t", name: "Together AI", baseUrl: "https://api.together.xyz/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:t", { endpoint, key: "fixture-key", request: async (url, init) => {
+    expect(url).toBe("https://api.together.xyz/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-key");
+    return Response.json([
+      { id: "org/Chat-B", display_name: "Chat B", type: "chat" },
+      { id: "org/Embedding", type: "embedding" },
+      { id: "org/Chat-A", type: "chat" },
+    ]);
+  } });
+  expect(models).toEqual([{id: "org/Chat-A", label: "org/Chat-A"}, {id: "org/Chat-B", label: "Chat B"}]);
+});
+
+test("Together offers a working serverless model before old preview models", async () => {
+  const endpoint = { id: "t", name: "Together AI", baseUrl: "https://api.together.xyz/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:t", { endpoint, key: "fixture-key", request: async () => Response.json([
+    { id: "agentica-org/DeepCoder-14B-Preview", type: "chat", created: 1746765219 },
+    { id: "deepseek-ai/DeepSeek-V4.1-Flash-1214", type: "chat", created: 1774480496 },
+    { id: "org/Newer", type: "chat", created: 1780000000 },
+  ]) });
+  expect(models.map(model => model.id)).toEqual([
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214", "org/Newer", "agentica-org/DeepCoder-14B-Preview",
+  ]);
+});
+
+test("custom endpoints still accept an OpenAI-shaped model list", async () => {
+  const endpoint = { id: "g", name: "Gateway", baseUrl: "https://gateway.example.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  expect(await listProviderModels("custom:g", { endpoint, key: "fixture-key", request: async () => Response.json({data: [{id: "gateway-model"}]}) }))
+    .toEqual([{id: "gateway-model", label: "gateway-model"}]);
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };

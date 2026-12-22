@@ -182,14 +182,29 @@ export class ChatCompletionsClient implements AgentClient {
         options.onFinish?.(finishing ? "tool_limit" : "completed");
         return result;
       }
-      try {
-        const result = options.schema.parse(jsonFromText(message.content ?? ""));
-        // A valid answer is a finished review, even on the final no-tools step
-        // (as in the OpenAI Responses client). Only asking for more tools then is
-        // a tool-limit stop (above).
-        options.onFinish?.("completed");
-        return result;
-      } catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
+      let result = options.schema.safeParse((() => {
+        try { return jsonFromText(message.content ?? ""); } catch { return null; }
+      })());
+      if (!result.success) {
+        // Some compatible endpoints accept response_format but still wrap or omit
+        // required fields. Give the model one chance to correct its own answer.
+        options.onEvent(`${options.name} · correcting structured answer`);
+        const corrected = await this.post({
+          ...body, tool_choice: "none",
+          messages: [...messages, { role: "user", content: `Your previous answer did not match the required schema. Return only a JSON object matching this schema at the top level; do not wrap it in another property.\n${schemaNote(schema)}` }],
+        }, options.signal, options.beforeRequest, options.onEvent);
+        options.onUsage(corrected.usage?.prompt_tokens ?? 0, corrected.usage?.completion_tokens ?? 0, corrected.usage?.prompt_tokens_details?.cached_tokens ?? 0);
+        options.signal.throwIfAborted();
+        if (corrected.choices[0]?.finish_reason !== "length" && !corrected.choices[0]?.message.tool_calls?.length && !corrected.choices[0]?.message.refusal) {
+          let parsed: unknown;
+          try { parsed = jsonFromText(corrected.choices[0]?.message.content ?? ""); } catch { /* invalid JSON */ }
+          result = options.schema.safeParse(parsed);
+        }
+      }
+      if (!result.success) throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`);
+      // A valid answer is a finished review, even on the final no-tools step.
+      options.onFinish?.("completed");
+      return result.data;
     }
     throw new Error("Agent did not finish.");
   }

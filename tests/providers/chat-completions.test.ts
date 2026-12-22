@@ -69,6 +69,21 @@ test("an endpoint without structured output gets the schema in the prompt instea
   expect(bodies[1].messages.at(-1).content).toContain("JSON schema");
 });
 
+test("a model that wraps its answer corrects the schema before the scan fails", async () => {
+  const bodies: any[] = [];
+  const replies = [reply({ content: '{"project_model":{"verdict":"safe"}}' }), reply({ content: '{"verdict":"safe"}' })];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async (_url, init) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return replies.shift()!;
+  });
+  const run = agent();
+  expect(await client.run(run.options)).toEqual({ verdict: "safe" });
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1].tool_choice).toBe("none");
+  expect(bodies[1].messages.at(-1).content).toContain("do not wrap it in another property");
+  expect(run.usage).toHaveLength(2);
+});
+
 test("provider errors never echo the response body", async () => {
   const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async () => new Response("secret source text", { status: 401 }));
   await expect(client.run(agent().options)).rejects.toThrow(/^Gateway HTTP 401\. Check the API key\.$/);
