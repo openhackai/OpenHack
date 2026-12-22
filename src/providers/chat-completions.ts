@@ -4,6 +4,7 @@ import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import type { CustomEndpoint } from "../shared/providers";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
+import { RateLimitError, throttled, throttleRetryAfterMs, outOfFunds } from "./cli-protocol";
 
 export type Request = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -49,6 +50,23 @@ export function jsonFromText(text: string): unknown {
   const start = trimmed.indexOf("{"), end = trimmed.lastIndexOf("}");
   if (start !== -1 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
   throw new Error("no JSON");
+}
+
+/**
+ * A structured view of a failed response for throttle classification: the numeric status, the response headers (so a
+ * Retry-After is found), and a bounded, parsed prefix of the body (so an allowlisted reason such as
+ * `in_flight_budget_exhausted` is found). The raw body text is never kept or surfaced; only the shared throttle
+ * helpers read this, and they look only at numeric codes, Retry-After and allowlisted reason strings.
+ */
+async function classifyFailure(response: Response): Promise<{ statusCode: number; headers: Record<string, string>; body: unknown }> {
+  const headers: Record<string, string> = {};
+  for (const [key, value] of response.headers) headers[key] = value;
+  let body: unknown;
+  try {
+    const text = (await response.text()).slice(0, 64 * 1024);
+    try { body = JSON.parse(text); } catch { body = undefined; }
+  } catch { body = undefined; }
+  return { statusCode: response.status, headers, body };
 }
 
 /**
@@ -111,8 +129,21 @@ export class ChatCompletionsClient implements AgentClient {
         const messages = [...(rest.messages as Message[]), { role: "user", content: schemaNote(schema) }];
         return this.post({ ...rest, messages }, signal, beforeRequest, onEvent);
       }
-      // Never echo response bodies: provider errors may contain source or credentials.
-      await response.body?.cancel().catch(() => {});
+      // Classify the failure from the status, the headers, and an allowlisted reason code in the body — never the body's
+      // free text. A provider may report a concurrency/in-flight cap as a 402 or 403 with a throttle reason (OpenRouter's
+      // `in_flight_budget_exhausted`); that is retryable, so it becomes a RateLimitError the scanner backs off on, waiting
+      // for in-flight work to drain, honoring any Retry-After. Only the numeric status, the Retry-After and the
+      // allowlisted reason are read; the body is never echoed, so no source or credential can leak.
+      const detail = await classifyFailure(response).catch(() => undefined);
+      // Out of funds is the ONLY reason a payment/quota status ends the scan, and only when the provider positively said
+      // so (an allowlisted empty-balance reason). It is checked first so a clear, user-fixable message wins.
+      if (detail && outOfFunds(detail)) throw new Error(`${this.label} reports the account is out of funds or credits. Add balance with ${this.label}, then resume the scan.`);
+      // Any throttle is retryable: a 429, an allowlisted throttle reason (which may ride on a 403), or a 402. The
+      // scanner backs off, waits for in-flight work to drain, honors any Retry-After, and keeps going. A bare 402 with
+      // no reason is treated as a throttle too — OpenRouter sometimes omits the in-flight reason mid-burst — so a
+      // transient concurrency cap is never mistaken for an empty account and never fails the scan. Only a positively
+      // reported empty balance (handled just above) ends it. A 403 without a throttle reason stays an auth error below.
+      if (detail && (throttled(detail) || response.status === 402)) throw new RateLimitError(throttleRetryAfterMs(detail));
       const hint = response.status === 401 || response.status === 403 ? "Check the API key." : response.status === 404 ? "Check the model ID and endpoint URL." : response.status === 429 ? "Rate limit or quota exceeded." : response.status === 400 ? "Request rejected; check that the model supports tool calling." : "The provider request failed.";
       throw new Error(`${this.label} HTTP ${response.status}. ${hint}`);
     }

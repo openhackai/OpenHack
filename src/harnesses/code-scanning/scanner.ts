@@ -122,11 +122,28 @@ export interface ScanLimits {
   spendUsd?: number;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
-  /** First wait after a rate limit, doubling with each retry of the same task (20 seconds). */
+  /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
+  /** Ceiling the growing rate-limit wait holds at, so a throttled task keeps retrying at a steady cadence (2 minutes). */
+  maxRetryDelayMs?: number;
+  /** Wait before retrying a task that failed for a non-rate-limit reason, drained behind current work (2 seconds). */
+  transientRetryDelayMs?: number;
 }
 
 const isRateLimit = (error: unknown) => /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
+/** The wait a rate-limit error carries (a provider's Retry-After, set on RateLimitError), in ms, if positive and sane. */
+const retryAfterFromError = (error: unknown): number | undefined => {
+  const value = (error as { retryAfterMs?: unknown })?.retryAfterMs;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 600_000) : undefined;
+};
+/**
+ * Whether a task failure is worth retrying within the run. Deterministic failures — an isolation or native-tool stop
+ * (which must fail closed and never be re-run), an unsupported CLI or event, an exhausted tool budget, invalid tool
+ * arguments, or an over-limit request — would only fail again, so they are not retried. Everything else (a dropped
+ * connection, a timeout, a one-off "could not complete") is treated as transient. Rate limits have their own path.
+ */
+const nonRetryable = /isolation|native tool|attempted a native|exposed native|connected external|conflicting native|ran a hook|unsupported event|required scanner isolation flags|exceeded its (?:source-)?tool budget|exhausted its source-tool budget|correction limit|invalid source-tool arguments|requested invalid|exceeded its limit|context exceeded/i;
+const retryableFailure = (error: unknown) => { const message = error instanceof Error ? error.message : String(error); return !nonRetryable.test(message) && !isRateLimit(error); };
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms);
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -143,6 +160,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
+  // Separate from rate-limit retries: a task whose request fails for another reason is re-queued and retried a few
+  // times within this run before it is finally marked failed, so one transient provider error does not strand work.
+  const transientRetries = new Map<string, number>();
   // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
   // stays unknown: adding only the new requests would show part of the cost as the whole.
   const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
@@ -466,13 +486,30 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         if (++calm >= 3 && slots < ceiling) { slots += 1; calm = 0; }
       } catch (error) {
         const retries = rateRetries.get(task.id) ?? 0;
-        if (!taskSignal.aborted && isRateLimit(error) && retries < 4) {
-          // The provider is rate-limiting: retry this task later and run fewer agents at once.
+        const transient = transientRetries.get(task.id) ?? 0;
+        if (!taskSignal.aborted && isRateLimit(error)) {
+          // The provider is rate-limiting (a rate limit or an in-flight/credit budget cap): wait for in-flight work to
+          // drain, run fewer agents at once, and retry — without ever giving up. A throttle is not a failure: it means
+          // "slow down", so the scan paces down and keeps going however long the provider's window takes, rather than
+          // turning a slow scan into a partial one. A genuine out-of-funds error is not a throttle; it surfaces as a
+          // distinct failure with a clear add-balance message, so the only thing that ends a scan here is lack of funds.
+          // The per-wait delay honors the provider's Retry-After when it sent one; otherwise it grows, then holds at a
+          // ceiling so the task keeps checking back at a steady cadence instead of waiting ever longer.
           rateRetries.set(task.id, retries + 1);
           task.state = "queued";
+          const asked = retryAfterFromError(error);
+          const backoff = Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 120_000);
+          const wait = asked ?? backoff;
           slots = Math.max(1, Math.floor(slots / 2)); calm = 0;
-          resumeAt = Math.max(resumeAt, Date.now() + (limits.retryDelayMs ?? 20_000) * (retries + 1));
-          event(task.id, `The provider is rate-limiting. Retrying shortly with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
+          resumeAt = Math.max(resumeAt, Date.now() + wait);
+          event(task.id, `The provider is rate-limiting. Waiting ${Math.round(wait / 1000)}s, then retrying with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
+        } else if (!taskSignal.aborted && retryableFailure(error) && transient < 2) {
+          // A one-off provider error (not a rate limit, not a deterministic refusal): re-queue and retry within this
+          // run after current work drains, so a single transient failure does not strand the task until a resume.
+          transientRetries.set(task.id, transient + 1);
+          task.state = "queued";
+          resumeAt = Math.max(resumeAt, Date.now() + (limits.transientRetryDelayMs ?? 2_000));
+          event(task.id, `The request failed; retrying this task shortly (attempt ${transient + 2} of 3).`, "warning");
         } else {
           task.state = taskSignal.aborted ? "queued" : "failed";
           event(task.id, !taskSignal.aborted ? (error instanceof Error ? error.message : "Agent failed.")

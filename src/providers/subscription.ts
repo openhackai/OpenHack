@@ -8,11 +8,13 @@ import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
 import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection, type Envelope } from "./cli-protocol";
 import { anthropicOutputSchema } from "./anthropic";
 import { opencodeEnvironment, runCli, subscriptionEnvironment, type CliRequest, type CliResult, type CliRunner } from "./cli-process";
+import { ChatCompletionsClient, type Request } from "./chat-completions";
+import { resolveDirectEndpoint, type DirectEndpoint } from "./opencode-direct";
 
 export type SubscriptionProvider = "codex" | "claude" | "opencode";
 const labels: Record<SubscriptionProvider, string> = {codex: "Codex", claude: "Claude Code", opencode: "OpenCode"};
 export interface SubscriptionReadiness { installed: boolean; authenticated: boolean; subscription: boolean; ready: boolean; authentication?: "chatgpt" | "api-key" | "claude-subscription" | "opencode"; message: string }
-export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal }
+export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal; httpRequest?: Request }
 const claudeIsolation = ["--safe-mode", "--restricted", "--setting-sources", "", "--settings", JSON.stringify({disableAllHooks: true, apiKeyHelper: "", forceLoginMethod: "claudeai"})];
 const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_mode_host", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
 
@@ -67,10 +69,12 @@ function openCodeHasLogin(stdout: string): boolean {
 abstract class SubscriptionClient implements AgentClient {
   protected abstract provider: SubscriptionProvider;
   protected readonly runner: CliRunner;
+  protected readonly httpRequest?: Request;
   private readiness?: Promise<SubscriptionReadiness>;
   constructor(protected model: string, protected reasoning?: ReasoningEffort, private options: SubscriptionOptions = {}) {
     if (!model.trim() || model.length > 200) throw new Error("Select a valid subscription model.");
     this.runner = options.runner ?? runCli;
+    this.httpRequest = options.httpRequest;
   }
   protected env(_directory: string): NodeJS.ProcessEnv { return subscriptionEnvironment(); }
   /** One CLI invocation of a pass. Providers that need set-up or clean-up around it override this. */
@@ -214,6 +218,33 @@ export class ClaudeCodeClient extends SubscriptionClient {
 export class OpenCodeClient extends SubscriptionClient {
   protected provider = "opencode" as const;
   private isolation?: Promise<void>;
+  private direct?: Promise<ChatCompletionsClient | undefined>;
+
+  /**
+   * Prefer a direct HTTPS call to the model's provider over the opencode CLI. The CLI's background
+   * server keeps requests in flight until it settles them, which a provider counts against an
+   * in-flight budget and can exhaust (a 402 that no retry clears); a direct call opens one
+   * connection per request and closes it, so nothing accumulates, and the scan runs through
+   * OpenHack's own client — real HTTP status codes, structured output, native tool calls, and the
+   * scanner's backoff. The key comes from the login opencode already stored, and the request goes
+   * to the same provider the CLI would have used: no new destination or data egress. When no direct
+   * endpoint can be resolved (an OAuth-only login, an unlisted provider, no stored key), the CLI run
+   * is used unchanged.
+   */
+  override async run<T>(options: AgentOptions<T>): Promise<T> {
+    const client = await (this.direct ??= this.resolveDirect());
+    if (client) return client.run(options);
+    return super.run(options);
+  }
+
+  private async resolveDirect(): Promise<ChatCompletionsClient | undefined> {
+    if (this.model === "default") return undefined; // No model id to resolve a provider from; use the CLI.
+    let endpoint: DirectEndpoint | undefined;
+    try { endpoint = await resolveDirectEndpoint(this.model); } catch { return undefined; }
+    if (!endpoint) return undefined;
+    return new ChatCompletionsClient(endpoint.key, endpoint.model, endpoint.baseUrl, endpoint.label, this.httpRequest);
+  }
+
   // ponytail: reasoning is ignored; opencode picks effort per model variant (provider/model#variant in the model id).
   protected override env(directory: string): NodeJS.ProcessEnv { return opencodeEnvironment(directory); }
   protected args(): string[] {
