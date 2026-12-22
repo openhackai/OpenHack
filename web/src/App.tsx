@@ -22,6 +22,7 @@ import {
   IconNavPentests,
   IconNavProjects,
   IconNavScans,
+  IconNavSettings,
   IconNavShield,
 } from "./components/nav-icons";
 import { ScansPage } from "./pages/ScansPage";
@@ -80,6 +81,7 @@ const NAV_ITEMS = [
   { page: "findings", label: "Findings", Icon: IconNavShield },
   { page: "pentests", label: "Pentests", Icon: IconNavPentests },
   { page: "projects", label: "Projects", Icon: IconNavProjects },
+  { page: "settings", label: "Settings", Icon: IconNavSettings },
 ] as const;
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -341,7 +343,7 @@ export function App() {
             >
               <Icon size={16} />
               <span>{label}</span>
-              <ShortcutHint keys={["G", NAV_SHORTCUT_LETTERS[page]!]} />
+              {NAV_SHORTCUT_LETTERS[page] && <ShortcutHint keys={["G", NAV_SHORTCUT_LETTERS[page]!]} />}
             </a>
           ))}
         </nav>
@@ -358,8 +360,6 @@ export function App() {
           </a>
           <SidebarLinks
             rail={rail}
-            settingsHref={routeHash("settings")}
-            active={route.page === "settings"}
             theme={theme}
             onThemeChange={setTheme}
           />
