@@ -2697,9 +2697,7 @@ button.sidebar-link {
   min-width: 180px;
 }
 .new-scan-fallback {
-  margin-top: 20px;
-  padding-top: 20px;
-  border-top: 1px solid var(--line);
+  margin-top: 24px;
 }
 .new-scan-fallback .new-scan-model {
   margin-top: 12px;
@@ -2782,7 +2780,7 @@ button.sidebar-link {
 }
 .new-scan-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   max-width: 1536px;
   margin: 0 auto;
@@ -2795,7 +2793,7 @@ button.sidebar-link {
   padding: 24px;
 }
 .new-scan-model-section {
-  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
 }
 .new-scan-section-head {
   display: flex;
@@ -2913,8 +2911,6 @@ button.sidebar-link {
 @media (max-width: 920px) {
   .new-scan-page .new-scan-bar { width: calc(100% - 40px); }
   .new-scan-scroll { padding: 0 20px 40px; }
-  .new-scan-card { grid-template-columns: minmax(0, 1fr); }
-  .new-scan-model-section { border-left: 0; border-top: 1px solid var(--line); }
 }
 .update-notice {
   max-width: 440px;
