@@ -273,6 +273,7 @@ export function App() {
           <main id="main-content" className="main" tabIndex={-1}>
             <Onboarding
               preview={setupPreview}
+              onEndpointsChange={setEndpoints}
               onSkip={() => leaveSetup(() => navigate("home"))}
               onStarted={(scan) => leaveSetup(() => { navigate("scans", scan.id); void refresh(); })}
             />
@@ -416,7 +417,7 @@ export function App() {
           {route.page === "projects" && (
             <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
           )}
-          {route.page === "settings" && <SettingsPage tab={route.id} />}
+          {route.page === "settings" && <SettingsPage tab={route.id} onEndpointsChange={setEndpoints} />}
           {route.page === "pro" && <ProPage />}
         </ErrorBoundary>
       </main>

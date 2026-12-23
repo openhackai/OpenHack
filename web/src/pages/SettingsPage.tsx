@@ -19,6 +19,7 @@ import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
 import { Switch } from "../components/controls/Switch";
 import { installUpdate, loadUpdate, useUpdate } from "../update";
+import type { EndpointInfo } from "../components/provider-icons";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -31,7 +32,7 @@ export const SETTINGS_TABS = [
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
 
-export function SettingsPage({ tab: requested }: { tab?: string }) {
+export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: string; onEndpointsChange?: (endpoints: readonly EndpointInfo[]) => void }) {
   const { available: accountAvailable } = useOpenHackAccount();
   const tabs = SETTINGS_TABS.filter(([key]) => key !== "account" || accountAvailable);
   const tab: SettingsTab = tabs.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
@@ -71,6 +72,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 
   function mergeProviderMetadata(next: SettingsView) {
     setSettings(next);
+    onEndpointsChange?.(next.customEndpoints ?? []);
   }
 
   function setDefault(ref: ProviderRef) {

@@ -328,7 +328,7 @@ function Overview({ scan }: { scan: Report }) {
             {scan.error} Resume to finish validating and judging.
           </p>
         ) : (
-          <ErrorBanner message={unavailableTogetherModel(scan) ? `Together AI cannot serve ${scan.model} (HTTP 404). Run again with a current model; Resume keeps this scan's unavailable model.` : scan.error} />
+          <ErrorBanner message={unavailableTogetherModel(scan) ? `Together AI could not serve ${scan.model} (HTTP 404). Check the endpoint or model in Settings, then resume this scan; you can also run it again with a different model.` : scan.error} />
         ))}
       <section className="card" aria-label="Scan details">
         <div className="detail-facts">
@@ -452,7 +452,7 @@ export function ScanDetail({
               Stop scan
             </Button>
           ) : (
-            ["failed", "partial", "cancelled"].includes(scan.state) && !unavailableTogetherModel(scan) && (
+            ["failed", "partial", "cancelled"].includes(scan.state) && (
               <Button
                 className="button"
                 disabled={busy}
@@ -512,7 +512,7 @@ export function ScanDetail({
           Progress <span>{tasks.length ? `${done}/${tasks.length}` : ""}</span>
         </button>
       </nav>
-      {!scan.paused && <ErrorBanner message={error} />}
+      <ErrorBanner message={error} />
       {scan.state === "running" && scan.providerWait && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />

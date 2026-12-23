@@ -9,7 +9,7 @@ import { normalizeSavedOutcome, shouldAutoResume } from "../../../src/harnesses/
 import { coverageSummary, segmentKey } from "../../../src/harnesses/code-scanning/coverage";
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { CodexClient } from "../../../src/providers/subscription";
-import { ProviderBillingSetupError, ProviderCreditError, ProviderStopError } from "../../../src/providers/cli-protocol";
+import { ProviderBillingSetupError, ProviderCreditError, ProviderStopError, RateLimitError } from "../../../src/providers/cli-protocol";
 import { withReviews } from "./review-fixture";
 
 const dirs: string[] = [];
@@ -66,6 +66,28 @@ test("only confirmed insufficient credits pause a scan and manual resume continu
   const failed = await other.waitForScan(blocked.id);
   expect(failed.state).toBe("failed");
   expect(failed.paused).toBeUndefined();
+});
+
+test("an ambiguous payment refusal retries briefly, then keeps a manual checkpoint", async () => {
+  const {home, project} = await fixture();
+  let calls = 0;
+  let repaired = false;
+  const app = workspace(home, {async run(options) {
+    calls++;
+    if (!repaired) throw new RateLimitError(0, "payment_check");
+    return client.run(options);
+  }});
+  const started = await app.startScan({path: project});
+  const partial = await app.waitForScan(started.id);
+  expect(calls).toBe(4);
+  expect(partial.state).toBe("partial");
+  expect(partial.phase).toBe("Paused · provider payment response");
+  expect(shouldAutoResume(partial)).toBe(false);
+  repaired = true;
+  await app.resumeScan(started.id);
+  const completed = await app.waitForScan(started.id);
+  expect(completed.state).toBe("complete");
+  expect(completed.id).toBe(started.id);
 });
 
 test("Mistral's no-API-budget refusal pauses for billing setup and saved scans display the same state", async () => {

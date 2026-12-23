@@ -15,7 +15,7 @@ export const AUTO_RESUME_LIMIT = 3;
  * pause is never resumed, and no scan is resumed past AUTO_RESUME_LIMIT attempts, so one that cannot finish stops.
  */
 export function shouldAutoResume(report: Report): boolean {
-  if (report.state !== "partial" || report.paused || (report.autoResumeAttempts ?? 0) >= AUTO_RESUME_LIMIT) return false;
+  if (report.state !== "partial" || report.paused || report.phase === "Paused · provider payment response" || (report.autoResumeAttempts ?? 0) >= AUTO_RESUME_LIMIT) return false;
   const tasks = report.execution?.tasks ?? [];
   const coverage = coverageSummary(report);
   return tasks.some(task => task.state === "failed" || task.state === "queued")

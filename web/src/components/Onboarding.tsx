@@ -178,12 +178,14 @@ export function Onboarding({
   preview = false,
   onStarted,
   onSkip,
+  onEndpointsChange,
 }: {
   /** `?onboarding` replays setup without touching the saved progress. */
   preview?: boolean;
   onStarted: (scan: ScanResponse["scan"]) => void;
   /** Leaves setup once a provider and model are saved, without starting a scan. */
   onSkip: () => void;
+  onEndpointsChange?: (endpoints: readonly NonNullable<SettingsView["customEndpoints"]>[number][]) => void;
 }) {
   const action = useRequestGate();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -514,6 +516,7 @@ export function Onboarding({
         const result = await connect(selected, settings, signal);
         if (!result || !action.owns(signal)) return;
         setSettings(result.settings);
+        if (selected.kind === "custom") onEndpointsChange?.(result.settings.customEndpoints ?? []);
         setKey("");
         if (!result.settings.providers.find((item) => item.id === result.ref)?.ready)
           throw new Error(

@@ -131,6 +131,12 @@ test("HTTP failures distinguish temporary limits, funds, and unaffordable reques
   const funds = await providerHttpError(new Response(JSON.stringify({error: {reason: "insufficient_balance", message: secret}}), {status: 402}), "Gateway");
   expect(funds).toBeInstanceOf(ProviderCreditError);
   expect(funds.message).toContain("out of credits");
+  const anthropicFunds = await providerHttpError(Response.json({error: {type: "invalid_request_error", message: `Your credit balance is too low to access the Anthropic API. ${secret}`}}, {status: 400}), "Anthropic");
+  expect(anthropicFunds).toBeInstanceOf(ProviderCreditError);
+  expect(anthropicFunds.message).not.toContain(secret);
+  const openRouterFunds = await providerHttpError(Response.json({error: {code: 402, message: `Insufficient credits. ${secret}`}}, {status: 402}), "OpenRouter");
+  expect(openRouterFunds).toBeInstanceOf(ProviderCreditError);
+  expect(openRouterFunds.message).not.toContain(secret);
   const ceiling = await providerHttpError(new Response(JSON.stringify({error: {message: `This request requires more credits, or fewer max_tokens. ${secret}`}}), {status: 402}), "Gateway");
   expect(ceiling).toBeInstanceOf(ProviderCreditError);
   expect(ceiling.message).toContain("available credits cannot cover");
@@ -150,7 +156,7 @@ test("HTTP failures distinguish temporary limits, funds, and unaffordable reques
   const other412 = await providerHttpError(new Response(JSON.stringify({error: {message: secret}}), {status: 412}), "Gateway");
   expect(other412).toBeInstanceOf(ProviderStopError);
   expect(other412.message).toContain("account status and billing");
-  for (const error of [ambiguous, funds, ceiling, throttle, spend, plan, suspended, other412]) expect(error.message).not.toContain(secret);
+  for (const error of [ambiguous, funds, anthropicFunds, openRouterFunds, ceiling, throttle, spend, plan, suspended, other412]) expect(error.message).not.toContain(secret);
 });
 
 test("documented provider billing codes stop while temporary limits remain retryable", async () => {

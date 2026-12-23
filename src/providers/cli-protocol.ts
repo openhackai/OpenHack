@@ -48,6 +48,10 @@ export class ProviderCreditError extends ProviderStopError {
 export class ProviderBillingSetupError extends ProviderCreditError {
   constructor(message: string) { super(message); this.name = "ProviderBillingSetupError"; }
 }
+/** An ambiguous payment refusal remained after a few retries; keep the checkpoint for a manual resume. */
+export class ProviderPaymentError extends ProviderStopError {
+  constructor() { super("The provider keeps returning HTTP 402 without a retryable reason. Check billing and provider status, then resume from this checkpoint."); this.name = "ProviderPaymentError"; }
+}
 /** Reasons a provider gives for a soft throttle that clears on its own; matched only as exact structured values, never echoed. */
 const throttleReasons = new Set(["in_flight_budget_exhausted", "openrouter_in_flight_budget", "rate_limited", "rate_limit_exceeded", "quota_exceeded", "overloaded_error", "concurrency_limit", "capacity"]);
 /**
@@ -140,7 +144,7 @@ function matchErrorMessage(value: unknown, pattern: RegExp, depth = 0): boolean 
   return Object.values(node).some(child => matchErrorMessage(child, pattern, depth + 1));
 }
 export function outOfFunds(value: unknown): boolean {
-  return matchStructured(value, outOfFundsReasons) || matchErrorMessage(value, /\b(?:out of credits|insufficient credits|no credits remaining|credit balance exhausted|insufficient balance)\b/i);
+  return matchStructured(value, outOfFundsReasons) || matchErrorMessage(value, /\b(?:out of credits|insufficient credits|no credits remaining|credit balance exhausted|insufficient balance|your credit balance is too low to access the anthropic api)\b/i);
 }
 export function creditForRequest(value: unknown): boolean { return matchStructured(value, creditForRequestReasons); }
 export function providerSpendLimit(value: unknown): boolean {
