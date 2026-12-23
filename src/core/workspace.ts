@@ -74,6 +74,7 @@ export class LocalWorkspace {
       model: choice => this.pentestModel(choice),
       ...(account ? { mailbox: (count: number, label: string) => account.requestMailbox(count, label) } : {}),
       defaults: async () => (await this.getConfiguration()).pentestDefaults,
+      workers: async () => (await this.getConfiguration()).workers,
       ...options.pentests,
     });
     this.chats = new LocalChats({
