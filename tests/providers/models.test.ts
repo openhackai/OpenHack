@@ -61,12 +61,16 @@ test("Silk Compute lists the key's models, default first, with the prices that k
     return Response.json({ object: "list", data: [
       { id: "glm-5.3-uncensored", context_length: 1048576, pricing: { prompt: "0.000001", completion: "0.000003", input_cache_read: "0.0000002" } },
       { id: "deepseek-v4.1-flash-1214-uncensored", pricing: { prompt: "0.0000005", completion: "0.000002" } },
+      { id: "bad-price-model", pricing: { prompt: "0.000001", completion: "contact sales" } },
+      { id: "free-cache-model", pricing: { prompt: "0.000001", completion: "0.000002", input_cache_read: "0" } },
       { id: "unpriced-model" },
     ] });
   };
   expect(await listProviderModels("silkcompute", { key: "sk-test", request })).toEqual([
     { id: "deepseek-v4.1-flash-1214-uncensored", label: "deepseek-v4.1-flash-1214-uncensored" },
     { id: "glm-5.3-uncensored", label: "glm-5.3-uncensored" },
+    { id: "bad-price-model", label: "bad-price-model" },
+    { id: "free-cache-model", label: "free-cache-model" },
     { id: "unpriced-model", label: "unpriced-model" },
   ]);
   const prices = new Map((await silkComputeCatalog("sk-test", request)).map(model => [model.id, model.prices]));
@@ -75,6 +79,8 @@ test("Silk Compute lists the key's models, default first, with the prices that k
   expect(prices.get("glm-5.3-uncensored")!.output).toBeCloseTo(3);
   // Without a cached price, cached input counts at the full input price.
   expect(prices.get("deepseek-v4.1-flash-1214-uncensored")!.cachedInput).toBeCloseTo(0.5);
+  expect(prices.get("bad-price-model")).toBeUndefined();
+  expect(prices.get("free-cache-model")!.cachedInput).toBe(0);
   expect(prices.get("unpriced-model")).toBeUndefined();
 });
 

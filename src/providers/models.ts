@@ -169,12 +169,17 @@ export async function silkComputeCatalog(key: string | undefined, request: NonNu
   const response = await request(`${SILKCOMPUTE_BASE_URL}/models`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Silk Compute rejected the API key. Check it and try again.") : new Error(`Silk Compute could not list models (HTTP ${response.status}).`)); }
   const body = silkComputeListSchema.parse(await readJsonLimited(response, MAX_LIST_BYTES));
-  const perMillion = (value: string) => Number(value) * 1_000_000;
+  // Anything but a plain number leaves the model unpriced, so a cost never reads as NaN. Cached input may be free.
+  const perMillion = (value: string | undefined) => {
+    const rate = value?.trim() ? Number(value) : NaN;
+    return Number.isFinite(rate) && rate >= 0 ? rate * 1_000_000 : undefined;
+  };
   const first = (id: string) => id === providerDefinitions.silkcompute.defaultModel ? 0 : 1;
-  return body.data.map(({ id, pricing }) => ({
-    id, label: id,
-    ...(pricing ? { prices: { input: perMillion(pricing.prompt), cachedInput: perMillion(pricing.input_cache_read ?? pricing.prompt), output: perMillion(pricing.completion) } } : {}),
-  })).sort((a, b) => first(a.id) - first(b.id));
+  return body.data.map(({ id, pricing }) => {
+    const input = perMillion(pricing?.prompt), output = perMillion(pricing?.completion);
+    const cachedInput = perMillion(pricing?.input_cache_read ?? pricing?.prompt);
+    return { id, label: id, ...(input && output && cachedInput !== undefined ? { prices: { input, cachedInput, output } } : {}) };
+  }).sort((a, b) => first(a.id) - first(b.id));
 }
 
 /** A Silk Compute model's prices for this key, when they can be read. */
