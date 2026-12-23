@@ -15,11 +15,14 @@ import { DOCKER_INSTALL_URL } from "../shared/pentest";
 import { version } from "../../package.json";
 import { Updater } from "../core/updates";
 import { prepareTelemetry, reportVersion } from "../core/telemetry";
+import { setLang as setI18nLang, t, type Lang } from "../shared/i18n";
 
 export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace) {
   const {values, positionals} = parseCli(args);
+  const lang = values.lang;
+  if (lang === "id" || lang === "en") setI18nLang(lang as Lang);
   if (positionals[0] === "help") {
-    if (positionals.length > 2) throw new Error("Usage: openhack help [command]");
+    if (positionals.length > 2) throw new Error(t("Usage: openhack help [command]"));
     return console.log(helpFor(positionals[1]));
   }
   if (values.help) return console.log(helpFor(positionals[0]));
@@ -28,6 +31,10 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   const command = commandName(positionals[0]);
   if (command === "version") return console.log(version);
   const workspace = injectedWorkspace ?? new LocalWorkspace({home: values.home});
+  if (!lang) {
+    const savedLang = (await workspace.getConfiguration()).lang;
+    if (savedLang === "id" || savedLang === "en") setI18nLang(savedLang);
+  }
   const json = (value: unknown) => console.log(JSON.stringify(value, null, 2));
   const requireArg = (index: number, description: string) => {
     const value = positionals[index]; if (value === undefined) throw new Error(`Missing ${description}. Use openhack --help.`); return value;
@@ -39,7 +46,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const settings = await workspace.getConfiguration();
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? settings.port);
     const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
-    console.log(`OpenHack dashboard: ${dashboard.url}`);
+    console.log(`${t("OpenHack dashboard:")} ${dashboard.url}`);
     return;
   }
   if (command === "dashboard") {
@@ -49,11 +56,11 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (action !== "status" && action !== "stop") await prepare();
     if (action === "start") {
       const dashboard = await startDashboardBackground(workspace, port, {open: !values["no-open"]});
-      return console.log(`OpenHack dashboard: ${dashboard.url}`);
+      return console.log(`${t("OpenHack dashboard:")} ${dashboard.url}`);
     }
     if (action === "status" || action === "stop") {
       const status = await (action === "stop" ? stopDashboard(workspace, port) : getDashboardStatus(workspace, port));
-      return values.json ? json(status) : console.log(`Dashboard: ${status.state} · ${status.url}${status.detail ? `\n${safe(status.detail)}` : ""}`);
+      return values.json ? json(status) : console.log(`${t("Dashboard:")} ${t(status.state)} · ${status.url}${status.detail ? `\n${safe(status.detail)}` : ""}`);
     }
     return runDashboard(workspace, port, values["no-open"]);
   }
@@ -62,24 +69,24 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const view = await updater.view({check: true});
     if (positionals[1] === "check" && values.json) return json(view);
     if (!view.latest) throw new Error(view.error ?? "Could not check for updates. Check your connection and try again.");
-    if (!view.available) return console.log(`OpenHack ${view.current} is up to date.`);
-    if (positionals[1] === "check") return console.log(`OpenHack ${view.latest} is available. You have ${view.current}.\nRun: openhack update`);
+    if (!view.available) return console.log(`OpenHack ${view.current} ${t('is up to date.')}`);
+    if (positionals[1] === "check") return console.log(`OpenHack ${view.latest} ${t('is available. You have')} ${view.current}.\n${t('Run: openhack update')}`);
     const port = z.coerce.number().int().min(1).max(65535).parse(values.port ?? (await workspace.getConfiguration()).port);
     const dashboard = await getDashboardStatus(workspace, port);
     // Updating restarts the dashboard, which would stop work in progress.
     if (dashboard.activeScans > 0) throw new Error("A scan or pentest is running. Update when it finishes.");
     if (!view.canInstall) throw new Error(`${view.reason} To update, run: ${view.command}`);
-    console.log(`Downloading OpenHack ${view.latest}…`);
+    console.log(`${t('Downloading OpenHack')} ${view.latest}…`);
     await updater.install();
-    console.log(`Updated OpenHack ${view.current} to ${view.latest}.`);
+    console.log(`${t('Updated OpenHack')} ${view.current} ${t('to')} ${view.latest}.`);
     // Work may have started in the dashboard while this downloaded; restarting would stop it.
     const now = await getDashboardStatus(workspace, port);
-    if (now.state === "running" && now.activeScans > 0) return console.log("A scan or pentest started in the dashboard meanwhile, so it was left running on the old version.\nWhen it finishes, run: openhack dashboard stop, then openhack");
+    if (now.state === "running" && now.activeScans > 0) return console.log(`${t('A scan or pentest started in the dashboard meanwhile, so it was left running on the old version.')}\n${t('When it finishes, run: openhack dashboard stop, then openhack')}`);
     if (now.state === "running") {
       await stopDashboard(workspace, port);
       const started = await startDashboardBackground(workspace, port, {open: false});
-      console.log(`Restarted the dashboard: ${started.url}`);
-    } else if (now.state === "unmanaged") console.log("Restart the dashboard to use the new version.");
+      console.log(`${t('Restarted the dashboard:')} ${started.url}`);
+    } else if (now.state === "unmanaged") console.log(t('Restart the dashboard to use the new version.'));
     return;
   }
   if (command === "scan" || command === "resume") {
@@ -121,7 +128,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error("Use the full scan-id:finding-id key from openhack findings.");
     const value = requireArg(2,command === "status" ? "status" : "note text");
     const finding = await workspace.updateFinding(parts[0],parts[1],command === "status" ? {status:z.enum(statuses).parse(value)} : {note:value});
-    return values.json ? json(finding) : console.log("Finding updated.");
+    return values.json ? json(finding) : console.log(t("Finding updated."));
   }
   if (command === "docker") {
     const docker = new Docker();
@@ -136,9 +143,14 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (positionals[1] === "set") {
       const key = requireArg(2,"setting name"), raw = requireArg(3,"setting value");
       const flag = /^(on|true|yes)$/i.test(raw) ? true : /^(off|false|no)$/i.test(raw) ? false : raw;
-      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck"].includes(key) ? flag : raw;
+      const value = key === "reasoning" && raw === "default" ? null
+        : key === "lang" && raw === "default" ? null
+        : ["workers","steps","port"].includes(key) ? Number(raw)
+        : ["telemetry","updateCheck"].includes(key) ? flag
+        : raw;
       const patch = settingsPatchSchema.parse({[key]:value});
-      await workspace.updateSettings(patch);
+      const saved = await workspace.updateSettings(patch);
+      if (key === "lang" && typeof saved.lang === "string") setI18nLang(saved.lang as Lang);
     } else if (positionals[1]) throw new Error("Use openhack config or openhack config set <key> <value>.");
     return json(await workspace.getSettings());
   }
