@@ -321,7 +321,7 @@ function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boo
       <CircleAlert size={18} aria-hidden="true" />
       <div>
         <strong>Model guardrail prevented complete coverage</strong>
-        <p>{providerName}'s selected model declined part of the source review. OpenHack cannot override the model's guardrails. {hasFindings ? "Saved findings are available; " : "No findings are available to review; "}use another model or provider to review the remaining source.</p>
+        <p>{providerName}'s selected model declined part of the source review. OpenHack cannot override the model's guardrails. {hasFindings ? "This scan saved findings; check the Findings view for their status. " : "No findings were saved. "}Use another model or provider to review the remaining source.</p>
         {scan.error && <small>{scan.error}</small>}
       </div>
     </section>
@@ -530,7 +530,7 @@ export function ScanDetail({
       <ErrorBanner message={error} />
       {modelGuardrail && (
         <div className="scan-guardrail-placement">
-          <GuardrailBanner scan={scan} hasFindings={listed.length > 0} />
+          <GuardrailBanner scan={scan} hasFindings={scan.findings.length > 0} />
         </div>
       )}
       {scan.state === "running" && scan.providerWait && (
