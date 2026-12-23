@@ -247,7 +247,7 @@ export async function runChatTool(actions: ChatActions, name: string, args: Reco
     }
     case "get_pentest_run": {
       const run = await actions.pentests.getRun(String(a.pentest_id), String(a.run_id));
-      const { events: _events, report, ...rest } = run;
+      const { events: _events, context: _context, report, ...rest } = run;
       return {
         result: { ...rest, link: pentestLink(run.engagementId, "runs", run.id), stopReason: report?.stop_reason, findings: (report?.findings ?? []).map(f => ({ key: `${run.engagementId}:${run.id}:${f.id}`, title: f.title, severity: f.severity, endpoint: f.endpoint, validation: f.validation, link: findingLink(`${run.engagementId}:${run.id}:${f.id}`) })) },
         step: "Opened a pentest run",
