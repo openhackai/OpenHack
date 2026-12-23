@@ -883,6 +883,7 @@ button.sidebar-link {
   white-space: nowrap;
 }
 .scan-reason-paused { color: var(--amber); }
+.scan-reason-info { color: var(--low-fg); }
 .scan-reason-failed { color: var(--danger); }
 .severity-summary {
   display: inline-flex;
@@ -1768,6 +1769,34 @@ button.sidebar-link {
 }
 .scan-body > .error-banner {
   margin: 0;
+}
+.scan-guardrail-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--low-fg) 25%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--low-bg) 72%, var(--bg));
+  color: var(--fg);
+  line-height: 1.55;
+}
+.scan-guardrail-banner > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--low-fg);
+}
+.scan-guardrail-banner strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.scan-guardrail-banner p {
+  margin: 6px 0;
+  color: var(--fg-2);
+}
+.scan-guardrail-banner small {
+  color: var(--fg-3);
 }
 .card {
   border: 1px solid var(--line);
