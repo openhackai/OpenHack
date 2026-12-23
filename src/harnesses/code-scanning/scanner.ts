@@ -600,7 +600,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             event("coordinator", "Finding comparison was unavailable. Individual reports were retained.", "warning");
             break;
           }
-          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * ++comparisonRetries, limits.maxRetryDelayMs ?? 120_000);
+          comparisonRetries++;
+          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 120_000);
           report.providerWait = {reason: error instanceof RateLimitError ? error.reason : "rate_limit", retryAt: new Date(Date.now() + wait).toISOString(), agents: 1};
           report.phase = "Waiting for provider";
           event("coordinator", `Finding comparison is waiting for the provider. Retrying in ${Math.round(wait / 1000)}s.`, "warning");

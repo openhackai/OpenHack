@@ -467,6 +467,27 @@ test("a spend stop during comparison is saved as a spend pause", async () => {
   expect(shouldAutoResume(report)).toBe(false);
 });
 
+test("ambiguous payment replies during comparison stop after three Retry-After waits", async () => {
+  const {home, project} = await fixture();
+  const app = workspace(home);
+  const started = await app.startScan({path: project});
+  const report = await app.waitForScan(started.id);
+  expect(report.state).toBe("complete");
+  report.state = "running";
+  report.findings.push({...report.findings[0]!, id: "duplicate-finding"});
+  let calls = 0;
+  const comparison: AgentClient = {async run(options) {
+    if (options.name === "Compare findings") { calls++; throw new RateLimitError(1, "payment_check"); }
+    return client.run(options);
+  }};
+  await scan({report, store: new Store(project, home), client: comparison, steps: 2,
+    signal: AbortSignal.timeout(5000), onChange() {}});
+  expect(calls).toBe(4);
+  expect(String(report.state)).toBe("partial");
+  expect(report.phase).toBe("Paused · provider payment response");
+  expect(shouldAutoResume(report)).toBe(false);
+});
+
 test("the auto-resume decision retries only recoverable partials, not spend pauses, and stops at the limit", () => {
   const base = { version: 1 as const, id: "s", project: "p", root: "/p", model: "m", startedAt: "", phase: "", inventory: { files: 0, bytes: 0, skipped: 0, limited: false }, readFiles: [], findings: [], usage: { input: 0, output: 0, requests: 0 }, events: [] };
   const report = (over: Partial<import("../../../src/harnesses/code-scanning/types").Report>) => ({ ...base, state: "partial" as const, phase: "Finding comparison incomplete", ...over });
