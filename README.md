@@ -101,6 +101,8 @@ A custom endpoint is set up in **Settings · Provider**: its name, base URL (usu
 
 Source scans work with every provider above. Pentests need OpenAI, Morph, or an OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 
+For temporary Codex diagnostics, set `OPENHACK_CODEX_DIAGNOSTICS=1` in the OpenHack process environment before starting it. Each Codex CLI invocation emits at most four `openhack.codex.failure` records to standard error. Records contain only fixed event/classification or local-stage labels; they contain no status numbers, request IDs, raw messages, prompts, source, targets, tokens, or exception text. Recognized message categories are anchored, version-specific hints labeled `message_heuristic`, not proof of root cause; unknown or ambiguous messages remain `unknown`. Hints never control retries. Local stages distinguish startup, nonzero exit, timeout and output-limit failures. No correlation identifier is emitted. When run as a systemd service with stderr routed to the journal, inspect records using `journalctl -u openhack.service` and restrict journal access; other launchers may redirect stderr elsewhere. Diagnostics are off by default. A top-level `error` can be nonterminal: only a subsequently completed, schema-valid turn succeeds. Allowing the CLI's own reconnects can use additional time or provider resources; the existing deadline, output limits and cancellation still apply, and scheduler retries are unchanged. Enabling this in an already running service requires a coordinated restart, which interrupts active work.
+
 For existing subscriptions:
 
 ```sh

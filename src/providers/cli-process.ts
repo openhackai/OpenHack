@@ -10,6 +10,7 @@ export interface CliRequest {
   signal: AbortSignal;
   timeoutMs?: number;
   onStdoutLine?: (line: string) => void;
+  onFailureStage?: (stage: "startup" | "timeout" | "output_limit") => void;
 }
 export interface CliResult { stdout: string; stderr: string; exitCode: number }
 export type CliRunner = (request: CliRequest) => Promise<CliResult>;
@@ -49,19 +50,20 @@ export const runCli: CliRunner = request => new Promise((resolve, reject) => {
   const killGroup = (signal: NodeJS.Signals) => {
     try { if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* Child may already have exited. */ }
   };
-  const stop = (error: Error) => {
+  const stage = (value: "startup" | "timeout" | "output_limit") => { try { request.onFailureStage?.(value); } catch { /* Diagnostics must not affect execution. */ } };
+  const stop = (error: Error, diagnostic?: "timeout" | "output_limit") => {
     if (failure) return;
-    failure = error; killGroup("SIGTERM");
+    failure = error; if (diagnostic) stage(diagnostic); killGroup("SIGTERM");
     escalation = setTimeout(() => killGroup("SIGKILL"), 1000);
   };
   const aborted = () => stop(new Error("Subscription CLI request cancelled."));
   request.signal.addEventListener("abort", aborted, {once: true});
   if (request.signal.aborted) aborted();
-  const deadline = setTimeout(() => stop(new Error("Subscription CLI request timed out.")), request.timeoutMs ?? 300_000);
+  const deadline = setTimeout(() => stop(new Error("Subscription CLI request timed out."), "timeout"), request.timeoutMs ?? 300_000);
   const cleanup = () => { clearTimeout(deadline); clearTimeout(escalation); request.signal.removeEventListener("abort", aborted); };
   const receive = (chunk: string, channel: "stdout" | "stderr") => {
     bytes += Buffer.byteLength(chunk);
-    if (bytes > 8 * 1024 * 1024) { stop(new Error("Subscription CLI output exceeded its limit.")); return; }
+    if (bytes > 8 * 1024 * 1024) { stop(new Error("Subscription CLI output exceeded its limit."), "output_limit"); return; }
     const text = chunk;
     if (channel === "stderr") { stderr += text; return; }
     stdout += text; lineBuffer += text;
@@ -76,7 +78,7 @@ export const runCli: CliRunner = request => new Promise((resolve, reject) => {
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", chunk => receive(chunk, "stdout"));
   child.stderr.on("data", chunk => receive(chunk, "stderr"));
-  child.on("error", () => { failure ??= new Error(`${request.command} could not start. Install the official CLI and make it available on PATH.`); });
+  child.on("error", () => { if (!failure) { failure = new Error(`${request.command} could not start. Install the official CLI and make it available on PATH.`); stage("startup"); } });
   child.stdin.on("error", () => { /* EPIPE is reported through the child exit result. */ });
   child.on("close", code => {
     if (lineBuffer.trim()) {

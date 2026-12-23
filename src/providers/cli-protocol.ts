@@ -20,8 +20,27 @@ function parsed(line: string): JsonRecord | undefined {
   try { const item = record(JSON.parse(line)); if (!item) throw new Error(); return item; }
   catch { throw new Error("Subscription CLI returned an invalid JSON event."); }
 }
+
+export interface CodexFailureDiagnostic {
+  event: "error" | "turn.failed";
+  errorClass: "rate_limit_hint" | "usage_limit_hint" | "quota_hint" | "authentication_hint" | "server_error_hint" | "unknown";
+  classificationSource: "message_heuristic" | "unknown";
+}
+
+/** Codex 0.179.0's JSONL does not expose a typed status: never export numbers or arbitrary text. */
+function codexFailureDiagnostic(event: JsonRecord): CodexFailureDiagnostic {
+  const nested = record(event.error);
+  const message = (typeof nested?.message === "string" ? nested.message : typeof event.message === "string" ? event.message : "").slice(0, 4096);
+  let errorClass: CodexFailureDiagnostic["errorClass"] = "unknown";
+  if (/^(?:You've|You have) hit your usage limit(?:[.!]|$)/.test(message)) errorClass = "usage_limit_hint";
+  else if (/^Rate limit (?:exceeded|reached)(?:[.!]|$)/.test(message)) errorClass = "rate_limit_hint";
+  else if (/^You exceeded your current quota(?:[,.!]|$)/.test(message)) errorClass = "quota_hint";
+  else if (/^(?:unexpected status |Reconnecting\.\.\. [1-9]\d{0,2}\/[1-9]\d{0,2} \(unexpected status )401 Unauthorized(?:[: )]|$)/.test(message)) errorClass = "authentication_hint";
+  else if (/^(?:unexpected status |Reconnecting\.\.\. [1-9]\d{0,2}\/[1-9]\d{0,2} \(unexpected status )503 Service Unavailable(?:[: )]|$)/.test(message)) errorClass = "server_error_hint";
+  return {event: event.type as CodexFailureDiagnostic["event"], errorClass, classificationSource: errorClass === "unknown" ? "unknown" : "message_heuristic"};
+}
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
-export function inspectEvent(provider: "codex" | "claude", line: string): void {
+export function inspectEvent(provider: "codex" | "claude", line: string, onCodexFailure?: (diagnostic: CodexFailureDiagnostic) => void): void {
   const event = parsed(line); if (!event) return;
   if (provider === "codex") {
     if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
@@ -31,7 +50,14 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       // They execute no tool; turn.failed and missing final results still fail closed.
       if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
     }
-    if (["turn.failed", "error"].includes(String(event.type))) throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+    if (event.type === "turn.failed" || event.type === "error") {
+      if (onCodexFailure) {
+        try { onCodexFailure(codexFailureDiagnostic(event)); } catch { /* Diagnostics must not change failure behavior. */ }
+      }
+      // In Codex 0.179.0 a top-level error can precede a successful retry.
+      // The final response must still complete and pass the schema check.
+      if (event.type === "turn.failed") throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+    }
   } else {
     if (!["system", "assistant", "user", "result", "rate_limit_event"].includes(String(event.type))) throw new Error("Claude Code emitted an unsupported event; the scan was stopped.");
     if (event.type === "system" && typeof event.subtype === "string" && event.subtype.includes("hook")) throw new Error("Claude Code ran a hook despite scanner restrictions.");
@@ -144,6 +170,8 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
   for (const event of events) {
     if (provider === "codex") {
       const item = record(event.item);
+      if (event.type === "turn.started") { completed = false; text = undefined; }
+      if (event.type === "error") { if (completed) text = undefined; completed = false; }
       if (event.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") text = item.text;
       if (event.type === "turn.completed") {
         completed = true; const usage = record(event.usage);
