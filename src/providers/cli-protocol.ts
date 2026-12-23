@@ -116,6 +116,7 @@ const creditForRequestReasons = new Set(["openrouter_credits"]);
 const spendLimitReasons = new Set(["monthly_spend_limit_exceeded", "spend_limit_exceeded", "billing_limit_exceeded", "hard_spend_limit_reached", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "api_key_spend_limit_exceeded", "billing_customer_monthly_spending_limit_reached", "billing_spend_limit_org", "billing_spend_limit_workspace", "billing_spend_limit_user_group", "billing_spend_limit_user", "billing_spend_limit_api_key", "openrouter_key_limit", "2300", "2309", "2310", "2311", "2312", "2313"]);
 const planRequiredReasons = new Set(["paid_plan_required", "payment_method_required", "no_active_plan", "billing_no_api_budget_configured", "2314"]);
 const mistralNoApiBudgetReasons = new Set(["billing_no_api_budget_configured", "2314"]);
+const mistralNoPlanReasons = new Set(["2306"]);
 const billingQuotaReasons = new Set(["insufficient_quota", "billing_error", "usage_limit_exceeded", "organization_usage_limit_exceeded", "billing_api_budget_exhausted", "billing_vibe_budget_exhausted", "billing_payment_failure", "2302", "2303", "2304"]);
 const requestBudgetReasons = new Set(["weight_exceeds_budget"]);
 const inFlightReasons = new Set(["in_flight_budget_exhausted", "openrouter_in_flight_budget", "concurrency_limit"]);
@@ -215,6 +216,9 @@ export async function providerHttpError(response: Response, label: string, endpo
   if (response.status === 402 && host === "api.mistral.ai"
       && matchStructured(detail, mistralNoApiBudgetReasons))
     return new ProviderBillingSetupError(`${label} has no API budget configured. Enable pay-as-you-go with positive credits or choose a plan that includes API usage, then resume.`);
+  if (response.status === 402 && host === "api.mistral.ai"
+      && matchStructured(detail, mistralNoPlanReasons))
+    return new ProviderStopError(`${label} requires a paid plan or pay-as-you-go for this organization. Set up billing, then resume.`);
   if (unaffordableRequest(detail))
     return new ProviderCreditError(`${label}: available credits cannot cover this request. Add credits or choose a less expensive model, then resume.`);
   if (outOfFunds(detail))

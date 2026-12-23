@@ -172,11 +172,13 @@ test("documented provider billing codes stop while temporary limits remain retry
   await stopped(402, {type: "billing_error"}, "https://api.anthropic.com/v1", "billing or usage quota");
   await stopped(402, {code: "2308", type: "billing_wallet_depleted"}, "https://api.mistral.ai/v1", "out of credits");
   await stopped(402, {code: "2313"}, "https://api.mistral.ai/v1", "spending limit");
+  await stopped(402, {code: 2306, message: "private source or credential"}, "https://api.mistral.ai/v1", "paid plan or pay-as-you-go");
+  expect(await error(402, {code: 402, message: "unspecified"}, "https://api.mistral.ai/v1")).toBeInstanceOf(RateLimitError);
   const noApiBudget = await error(402, {code: "2314", type: "billing_no_api_budget_configured", message: "private source or credential"}, "https://api.mistral.ai/v1");
   expect(noApiBudget).toBeInstanceOf(ProviderBillingSetupError);
   expect(noApiBudget.message).toContain("no API budget configured");
   expect(noApiBudget.message).not.toContain("private source or credential");
-  for (const endpoint of ["https://api.mistral.ai/v1", "https://api.together.xyz/v1", "https://api.fireworks.ai/inference/v1", "https://api.deepseek.com/v1", "https://api.morphllm.com/v1", "https://api.cerebras.ai/v1", "https://us-api.together.ai/v1"]) {
+  for (const endpoint of ["https://api.together.xyz/v1", "https://api.fireworks.ai/inference/v1", "https://api.deepseek.com/v1", "https://api.morphllm.com/v1", "https://api.cerebras.ai/v1", "https://us-api.together.ai/v1"]) {
     const ambiguous = await error(402, {code: 402, message: "unspecified"}, endpoint);
     expect(ambiguous).toBeInstanceOf(RateLimitError);
     expect((ambiguous as RateLimitError).reason).toBe("payment_check");
