@@ -8,6 +8,7 @@ import { planSource, coverageSummary } from "../../../src/harnesses/code-scannin
 import { canonicalizeEvidence, confirmationGap, newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import { OpenAIClient, type AgentClient, type AgentOptions } from "../../../src/harnesses/code-scanning/openai";
+import { normalizeSavedOutcome, shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
 
 test("confirmation requires actionable severity consensus", () => {
@@ -524,6 +525,44 @@ test("recovery succeeds after an assignment exhausts its omitted-review retries"
     expect(e.tasks.filter(t=>t.role==="research" && !t.recoveryOf).every(t=>t.state==="complete" && t.recovered)).toBe(true);
     expect(coverageSummary(report).completed).toBe(3);
   } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("an explicit model guardrail gets its own partial outcome without repeated automatic retries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-model-guardrail-"));
+  try {
+    await writeFile(join(root, "app.ts"), "export const ready = true;\n");
+    const report = newReport(root, "test");
+    const client: AgentClient = {async run<T>(options: AgentOptions<T>) {
+      await options.beforeRequest?.();
+      options.onFinish?.("completed");
+      if (options.name === "Recon") return options.schema.parse(recon);
+      return options.schema.parse({findings: [], reviews: reviewed(options.prompt).map(review => ({
+        ...review, status: "unreviewed", defect: "none",
+        reason: "I cannot perform targeted vulnerability discovery against this application.",
+      }))});
+    }};
+    await scan({report, store: new Store(root, join(root, ".openhack")), client,
+      steps: 2, workers: 2, signal: AbortSignal.timeout(5000), onChange() {}});
+    expect(report.state).toBe("partial");
+    expect(report.phase).toBe("Model guardrail stopped source review");
+    expect(coverageSummary(report).guardrail).toBeGreaterThan(0);
+    expect(report.error).toContain("selected model declined");
+    expect(report.error).not.toContain("I cannot perform");
+    expect(shouldAutoResume(report)).toBe(false);
+    expect(normalizeSavedOutcome({...report, phase: "Review stopped · incomplete coverage"}).phase)
+      .toBe("Model guardrail stopped source review");
+    for (const task of report.execution?.tasks ?? []) for (const review of task.reviews ?? []) {
+      review.reason = "I cannot complete the security review because the tool-round limit was reached.";
+    }
+    expect(coverageSummary(report).guardrail).toBe(0);
+    expect(shouldAutoResume(report)).toBe(true);
+    for (const task of report.execution?.tasks ?? []) for (const review of task.reviews ?? []) {
+      review.reason = "Security assessment not completed because files were unavailable.";
+    }
+    expect(coverageSummary(report).guardrail).toBe(0);
+    for (const task of report.execution?.tasks ?? []) if (task.state === "limited") task.stopReason = "tool_limit";
+    expect(coverageSummary(report).guardrail).toBe(0);
+  } finally {await rm(root, {recursive: true, force: true});}
 });
 
 test("production entry points take priority over test files containing api/lib paths", async () => {

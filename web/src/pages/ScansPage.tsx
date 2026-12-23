@@ -28,6 +28,8 @@ import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import { SCANS_PER_PAGE, scanPage } from "../scan-pagination";
 
 function scanReason(scan: Report): string | undefined {
+  if (scan.state === "partial" && scan.phase === "Model guardrail stopped source review")
+    return `Model guardrail prevented complete coverage. ${scan.error ?? "Some source remains unreviewed."}`;
   if (scan.paused?.reason === "credits" && scan.paused.billingSetup)
     return `Paused because ${scan.error ?? "API billing is not configured. Set up billing, then resume this scan."}`;
   if (scan.paused?.reason === "credits") return "Paused because there are not enough credits. Add credits, then resume this scan.";
@@ -315,7 +317,7 @@ export function ScansPage({
                       </td>
                     </tr>
                     {reason && <tr className="scan-row-reason"><td colSpan={6}>
-                      <a href={`${href}?view=progress`} title={reason} className={`scan-reason ${scan.paused ? "scan-reason-paused" : "scan-reason-failed"}`}>{reason}</a>
+                      <a href={`${href}?view=progress`} title={reason} className={`scan-reason ${scan.phase === "Model guardrail stopped source review" ? "scan-reason-info" : scan.paused ? "scan-reason-paused" : "scan-reason-failed"}`}>{reason}</a>
                     </td></tr>}
                     </Fragment>
                   );

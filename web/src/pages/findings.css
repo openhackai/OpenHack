@@ -4,6 +4,22 @@
   min-height: 0;
   display: flex;
 }
+.page:not(.pentest-page-findings) .findings-inbox:not(.run-trace-inbox) {
+  /* Subtract the app frame's 8px top/bottom inset and 1px borders, plus the tabs. */
+  min-height: calc(100dvh - 18px - 41px);
+}
+/* A page header can push that screen-height inbox below the fold. */
+#main-content:has(.page:not(.pentest-page-findings) .findings-inbox:not(.run-trace-inbox)) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+/* The page header may scroll away, but the Findings tab stays clear of the frame. */
+#main-content .page:not(.pentest-page-findings):has(.findings-inbox:not(.run-trace-inbox)) .view-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+}
 
 /* ---------- Left pane ---------- */
 .inbox-list {

@@ -638,7 +638,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     } else if (coverage.reasons.length) {
       if (spendStop) pauseForSpend();
       else {
-        report.state = "partial"; report.phase = "Review stopped · incomplete coverage"; report.error = coverage.reasons.join(" ");
+        report.state = "partial";
+        report.phase = coverage.guardrail > 0 ? "Model guardrail stopped source review" : "Review stopped · incomplete coverage";
+        report.error = coverage.reasons.join(" ");
         event("coordinator", report.error, "warning");
       }
     } else {
