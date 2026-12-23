@@ -71,6 +71,10 @@ describe("i18n tLang", () => {
     expect(tLang("id", "1h 2m")).toBe("1 jam 2 mnt");
     expect(tLang("id", "3 routes")).toBe("3 rute");
     expect(tLang("id", "1 endpoint")).toBe("1 endpoint");
+    expect(tLang("id", "just now")).toBe("baru saja");
+    expect(tLang("id", "5m ago")).toBe("5 mnt lalu");
+    expect(tLang("id", "2h ago")).toBe("2 jam lalu");
+    expect(tLang("id", "3d ago")).toBe("3 hr lalu");
   });
 
   test("matches paused limit pattern", () => {

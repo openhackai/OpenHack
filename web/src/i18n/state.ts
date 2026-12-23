@@ -23,7 +23,7 @@ export function getLang(): Lang {
   return current;
 }
 
-export function setLang(next: Lang) {
+export function setLang(next: Lang, opts?: { reload?: boolean }) {
   if (current === next) return;
   current = next;
   try {
@@ -33,7 +33,7 @@ export function setLang(next: Lang) {
   }
   for (const listener of listeners) listener(next);
   // The JSX runtime reads the global lang; reload so the full tree re-renders.
-  if (typeof window !== "undefined") window.location.reload();
+  if (opts?.reload !== false && typeof window !== "undefined") window.location.reload();
 }
 
 export function subscribeLang(listener: (lang: Lang) => void) {
