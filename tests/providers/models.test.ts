@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listProviderModels, morphPrices } from "../../src/providers/models";
+import { KeyRejectedError, listProviderModels, morphPrices, silkComputeCatalog } from "../../src/providers/models";
 import type { CliRequest } from "../../src/providers/cli-process";
 import { LocalWorkspace } from "../../src/core/workspace";
 
@@ -52,6 +52,37 @@ test("Morph still lists the key's models when the public catalog is unavailable"
   const models = await listProviderModels("morph", { key: "mk-test", request: async (url) =>
     url.startsWith("https://morphllm.com") ? new Response("down", { status: 503 }) : Response.json({ data: [{ id: "morph-ergo-abliterated" }, { id: "morph-v3-large" }] }) });
   expect(models).toEqual([{ id: "morph-ergo-abliterated", label: "morph-ergo-abliterated" }]);
+});
+
+test("Silk Compute lists the key's models, default first, with the prices that key pays", async () => {
+  const request = async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.silkcompute.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-test");
+    return Response.json({ object: "list", data: [
+      { id: "glm-5.3-uncensored", context_length: 1048576, pricing: { prompt: "0.000001", completion: "0.000003", input_cache_read: "0.0000002" } },
+      { id: "deepseek-v4.1-flash-1214-uncensored", pricing: { prompt: "0.0000005", completion: "0.000002" } },
+      { id: "unpriced-model" },
+    ] });
+  };
+  expect(await listProviderModels("silkcompute", { key: "sk-test", request })).toEqual([
+    { id: "deepseek-v4.1-flash-1214-uncensored", label: "deepseek-v4.1-flash-1214-uncensored" },
+    { id: "glm-5.3-uncensored", label: "glm-5.3-uncensored" },
+    { id: "unpriced-model", label: "unpriced-model" },
+  ]);
+  const prices = new Map((await silkComputeCatalog("sk-test", request)).map(model => [model.id, model.prices]));
+  expect(prices.get("glm-5.3-uncensored")!.input).toBeCloseTo(1);
+  expect(prices.get("glm-5.3-uncensored")!.cachedInput).toBeCloseTo(0.2);
+  expect(prices.get("glm-5.3-uncensored")!.output).toBeCloseTo(3);
+  // Without a cached price, cached input counts at the full input price.
+  expect(prices.get("deepseek-v4.1-flash-1214-uncensored")!.cachedInput).toBeCloseTo(0.5);
+  expect(prices.get("unpriced-model")).toBeUndefined();
+});
+
+test("Silk Compute rejects a bad key without echoing the response, and needs one to list models", async () => {
+  const refused = await listProviderModels("silkcompute", { key: "bad", request: async () => new Response("secret detail", { status: 401 }) }).catch((failure: Error) => failure);
+  expect(refused).toBeInstanceOf(KeyRejectedError);
+  expect((refused as Error).message).toBe("Silk Compute rejected the API key. Check it and try again.");
+  await expect(listProviderModels("silkcompute", {})).rejects.toThrow("Connect a Silk Compute API key");
 });
 
 test("Anthropic lists models in its own order with display names; errors never echo the body", async () => {
