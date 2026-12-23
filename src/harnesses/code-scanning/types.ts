@@ -87,6 +87,10 @@ export const executionSchema = z.object({
 });
 export const reportSchema = z.object({
   provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)).optional(),
+  /** Optional user-selected model used once if the primary model declines source review. */
+  fallback: z.object({provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)), model: z.string().min(1).max(200)}).strict().optional(),
+  fallbackUsed: z.boolean().optional(),
+  primaryProvider: z.string().optional(), primaryModel: z.string().optional(),
   version: z.literal(1), id: z.string(), project: z.string(), root: z.string(), model: z.string(),
   startedAt: z.string(), finishedAt: z.string().optional(),
   state: z.enum(["running", "complete", "cancelled", "failed", "partial"]), phase: z.string(), error: z.string().optional(),

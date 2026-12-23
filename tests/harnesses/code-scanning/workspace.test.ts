@@ -10,7 +10,7 @@ import { coverageSummary, segmentKey } from "../../../src/harnesses/code-scannin
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { CodexClient } from "../../../src/providers/subscription";
 import { ProviderBillingSetupError, ProviderCreditError, ProviderStopError, RateLimitError } from "../../../src/providers/cli-protocol";
-import { withReviews } from "./review-fixture";
+import { reviewed, withReviews } from "./review-fixture";
 
 const dirs: string[] = [];
 const workspaces: LocalWorkspace[] = [];
@@ -37,6 +37,34 @@ function workspace(home: string, override: AgentClient = client) {
   // Retries run with no delay in tests, so a scan that keeps failing reaches its terminal state at once.
   const result = new LocalWorkspace({home, clientFactory: () => override, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0}}); workspaces.push(result); return result;
 }
+
+test("a saved per-scan fallback finishes refused source reviews without repeating completed work", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, name: options.name});
+    await options.beforeRequest?.();
+    options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (settings.provider === "openai") return options.schema.parse({findings: [], reviews: reviewed(options.prompt).map(review => ({
+      ...review, status: "unreviewed", defect: "none", reason: "I cannot perform targeted vulnerability discovery against this application.",
+    }))});
+    return options.schema.parse(withReviews({findings: []}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", fallback: {provider: "anthropic", model: "fallback-model"}});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.fallbackUsed).toBe(true);
+  expect(finished.primaryProvider).toBe("openai");
+  expect(finished.primaryModel).toBe("primary-model");
+  expect(finished.provider).toBe("anthropic");
+  expect(finished.model).toBe("fallback-model");
+  expect(finished.fallback).toEqual({provider: "anthropic", model: "fallback-model"});
+  expect(calls.filter(call => call.name === "Recon")).toHaveLength(1);
+  expect(calls.some(call => call.provider === "anthropic" && call.name !== "Recon")).toBe(true);
+  expect((await new Store(project, home).latest(started.id)).fallbackUsed).toBe(true);
+});
 
 test("only confirmed insufficient credits pause a scan and manual resume continues its checkpoint", async () => {
   const {home, project} = await fixture();

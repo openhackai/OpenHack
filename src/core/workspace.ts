@@ -13,6 +13,7 @@ const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { stateFor, type Report } from "../harnesses/code-scanning/types";
 import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
+import { coverageSummary } from "../harnesses/code-scanning/coverage";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
@@ -419,22 +420,27 @@ export class LocalWorkspace {
       if (!(await stat(root)).isDirectory()) throw new Error("Scan path must be a directory.");
       const current = await this.getConfiguration();
       const switched = valid.provider !== undefined && valid.provider !== current.provider;
-      const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...valid};
+      const {fallback, ...scanOptions} = valid;
+      const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...scanOptions};
       this.requireModel(merged.provider, merged.model, merged);
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
+      if (fallback && fallback.provider === settings.provider && fallback.model === settings.model) throw new Error("Choose a different fallback model or provider.");
+      if (fallback) this.requireModel(fallback.provider, fallback.model, settings);
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
+      if (fallback && this.checkProvider) await requireProvider(fallback.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       const report = newReport(root, settings.model);
       report.provider = settings.provider;
+      report.fallback = fallback;
       initializeExecution(report, settings);
       await new Store(root, this.home).save(report);
       this.launch(report, settings, client, await this.scanLimits(settings));
       return structuredClone(report);
     });
   }
-  async resumeScan(id: string, options: {steps?: number; auto?: boolean; attempts?: number} = {}): Promise<Report> {
-    const valid = z.object({steps: z.number().int().min(1).max(30).optional(), auto: z.boolean().optional(), attempts: z.number().int().nonnegative().optional()}).strict().parse(options);
+  async resumeScan(id: string, options: {steps?: number; auto?: boolean; attempts?: number; fallback?: boolean} = {}): Promise<Report> {
+    const valid = z.object({steps: z.number().int().min(1).max(30).optional(), auto: z.boolean().optional(), attempts: z.number().int().nonnegative().optional(), fallback: z.boolean().optional()}).strict().parse(options);
     return this.exclusive(async () => {
       if (this.closing) throw new Error("The scanner is shutting down.");
       if (this.active.has(id)) throw new Error("This scan is already running.");
@@ -442,16 +448,26 @@ export class LocalWorkspace {
       if (await store.isRunning(id)) throw new Error("This scan is running in another process.");
       if (report.state === "complete") throw new Error("This scan is already complete. Start a new scan to review changes.");
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
-      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      if (valid.fallback && (!report.fallback || report.fallbackUsed || report.state !== "partial" || coverageSummary(report).guardrail === 0)) throw new Error("No model guardrail fallback is available for this scan.");
+      const choice = valid.fallback ? report.fallback! : {provider: report.provider ?? "openai", model: report.model};
+      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: choice.provider, model: choice.model, reasoning: valid.fallback ? undefined : report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
       const credentials = await readCredentials(this.home);
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      if (valid.fallback) {
+        report.primaryProvider = report.provider ?? "openai";
+        report.primaryModel = report.model;
+        report.provider = settings.provider;
+        report.model = settings.model;
+        report.fallbackUsed = true;
+        report.execution.reasoning = undefined;
+      }
       report.execution.steps = settings.steps;
       // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
       report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
       if (!valid.auto) report.autoResumeSpentUsd = 0;
-      report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
-      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true);
+      report.state = "running"; report.phase = valid.fallback ? "Resuming with fallback model" : valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
+      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true || valid.fallback === true);
       return structuredClone(report);
     });
   }
@@ -497,6 +513,16 @@ export class LocalWorkspace {
     let entry = initial;
     while (true) {
       const report = await entry.done;
+      if (!this.closing && report.state === "partial" && !report.paused && report.fallback && !report.fallbackUsed && coverageSummary(report).guardrail > 0) {
+        try {
+          await this.resumeScan(report.id, {fallback: true});
+          entry = this.active.get(report.id)!;
+          continue;
+        } catch {
+          // A removed provider or another owner leaves the original partial result available.
+          return report;
+        }
+      }
       if (this.closing || !shouldAutoResume(report)) return report;
       try {
         await this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1});

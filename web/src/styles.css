@@ -2696,6 +2696,14 @@ button.sidebar-link {
   flex: 1;
   min-width: 180px;
 }
+.new-scan-fallback {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.new-scan-fallback .new-scan-model {
+  margin-top: 12px;
+}
 /* Scans table: the row's "…" menu takes the place of the start time on hover (company/app Scans). */
 .date-cell-inner {
   position: relative;

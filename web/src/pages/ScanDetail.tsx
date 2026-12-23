@@ -331,6 +331,8 @@ function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boo
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
   const providerName = useProviderName(provider);
+  const fallbackProviderName = useProviderName((scan.fallback?.provider ?? "openai") as ProviderRef);
+  const primaryProviderName = useProviderName((scan.primaryProvider ?? "openai") as ProviderRef);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -367,6 +369,10 @@ function Overview({ scan }: { scan: Report }) {
           <Fact label="Model">
             <code>{scan.model}</code>
           </Fact>
+          {scan.fallback && <Fact label="Fallback">
+            <span>{scan.fallbackUsed ? "Used" : "Ready"} · {fallbackProviderName} · <code>{scan.fallback.model}</code></span>
+          </Fact>}
+          {scan.fallbackUsed && scan.primaryModel && <Fact label="Initial model">{primaryProviderName} · <code>{scan.primaryModel}</code></Fact>}
           <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>
           <Fact label="Tokens">{tokens.toLocaleString()}</Fact>
           <Fact label="Cost">

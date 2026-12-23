@@ -5,6 +5,7 @@ import type { DirectoryPickResponse, Report, ScanResponse, SettingsResponse } fr
 import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
+import { Switch } from "../components/controls/Switch";
 import { FolderPicker } from "../components/FolderPicker";
 import { Play } from "../components/nucleo-icons";
 import { ProviderMark } from "../components/provider-icons";
@@ -21,11 +22,12 @@ const OTHER = "";
  * The Run a scan page's address. `path`, `provider` and `model` prefill it:
  * a project's folder, or a whole earlier scan to run again.
  */
-export function newScanHash(prefill: { path?: string; provider?: string; model?: string; again?: boolean; unavailableModel?: boolean } = {}) {
+export function newScanHash(prefill: { path?: string; provider?: string; model?: string; fallback?: {provider: string; model: string}; again?: boolean; unavailableModel?: boolean } = {}) {
   const params = new URLSearchParams();
   if (prefill.path) params.set("path", prefill.path);
   if (prefill.provider) params.set("provider", prefill.provider);
   if (prefill.model) params.set("model", prefill.model);
+  if (prefill.fallback) { params.set("fallbackProvider", prefill.fallback.provider); params.set("fallbackModel", prefill.fallback.model); }
   if (prefill.again) params.set("again", "1");
   if (prefill.unavailableModel) params.set("unavailableModel", "1");
   const query = params.toString();
@@ -35,7 +37,7 @@ export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0]) => { wi
 export const unavailableTogetherModel = (scan: Report) => !!scan.error?.startsWith("Together AI HTTP 404.");
 export const openScanAgain = (scan: Report) => {
   const unavailableModel = unavailableTogetherModel(scan);
-  openNewScan({ path: scan.root, provider: scan.provider, model: unavailableModel ? undefined : scan.model, again: true, unavailableModel });
+  openNewScan({ path: scan.root, provider: scan.primaryProvider ?? scan.provider, model: unavailableModel ? undefined : scan.primaryModel ?? scan.model, fallback: scan.fallback, again: true, unavailableModel });
 };
 
 /**
@@ -52,7 +54,9 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   // Read once: what the link that opened this page asked to prefill.
   const [prefill] = useState(() => {
     const { params } = hashParts();
-    return { path: params.get("path") ?? "", provider: (params.get("provider") ?? undefined) as ProviderRef | undefined, model: params.get("model") ?? undefined, again: params.get("again") === "1", unavailableModel: params.get("unavailableModel") === "1" };
+    return { path: params.get("path") ?? "", provider: (params.get("provider") ?? undefined) as ProviderRef | undefined, model: params.get("model") ?? undefined,
+      fallbackProvider: (params.get("fallbackProvider") ?? undefined) as ProviderRef | undefined, fallbackModel: params.get("fallbackModel") ?? undefined,
+      again: params.get("again") === "1", unavailableModel: params.get("unavailableModel") === "1" };
   });
   // Projects scanned before, most recently scanned first.
   const projects = projectOptions(scans).map((option) => {
@@ -77,13 +81,21 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   // Provider and model for this scan: the defaults from Settings, changeable here.
   const [provider, setProvider] = useState<ProviderRef>();
   const [model, setModel] = useState("");
+  const [fallbackEnabled, setFallbackEnabled] = useState<boolean | undefined>(prefill.fallbackProvider ? true : undefined);
+  const [fallbackProvider, setFallbackProvider] = useState<ProviderRef | undefined>(prefill.fallbackProvider);
+  const [fallbackModel, setFallbackModel] = useState(prefill.fallbackModel ?? "");
   const [models, setModels] = useState<Partial<Record<ProviderRef, ProviderModel[]>>>({});
   const [modelErrors, setModelErrors] = useState<Partial<Record<ProviderRef, string>>>({});
+  const recentFallback = [...scans].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).find(scan => scan.fallback)?.fallback;
+  const useFallback = fallbackEnabled ?? !!recentFallback;
   const readyProviders = (settings?.providers ?? []).filter((item) => item.ready).map((item) => item.id as ProviderRef);
   const prefillReady = !!prefill.provider && readyProviders.includes(prefill.provider);
   const chosen = provider ?? (settings ? (prefillReady ? prefill.provider : readyProviders.includes(settings.provider as ProviderRef) ? (settings.provider as ProviderRef) : readyProviders[0] ?? (settings.provider as ProviderRef)) : undefined);
   const savedModel = (ref: ProviderRef) => settings?.models?.[ref] ?? (ref === settings?.provider ? settings?.model : undefined);
   const chosenModel = model || (chosen ? (prefillReady && chosen === prefill.provider && prefill.unavailableModel ? models[chosen]?.[0]?.id ?? "" : prefillReady && chosen === prefill.provider && prefill.model ? prefill.model : savedModel(chosen) ?? models[chosen]?.[0]?.id ?? "") : "");
+  const fallbackChosen = fallbackProvider ?? (recentFallback?.provider as ProviderRef | undefined) ?? readyProviders.find(ref => ref !== chosen) ?? chosen;
+  const fallbackChosenModel = fallbackModel || (fallbackChosen ? (fallbackChosen === recentFallback?.provider ? recentFallback.model : undefined) ?? savedModel(fallbackChosen) ?? models[fallbackChosen]?.find(item => fallbackChosen !== chosen || item.id !== chosenModel)?.id ?? "" : "");
+  const fallbackReady = !!fallbackChosen && readyProviders.includes(fallbackChosen);
   const providerName = settings && chosen ? providerLabel(chosen, settings.customEndpoints) : "";
   const providerStatus = settings?.providers.find((item) => item.id === chosen);
   useEffect(() => {
@@ -100,11 +112,27 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       } });
     return () => controller.abort();
   }, [chosen, providerStatus?.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!useFallback || !fallbackChosen || fallbackChosen === chosen || models[fallbackChosen] || !settings?.providers.find(item => item.id === fallbackChosen)?.ready) return;
+    const controller = new AbortController();
+    void request<ProviderModelsResponse>(`/providers/${fallbackChosen}/models`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setModels(current => ({...current, [fallbackChosen]: result.models})); })
+      .catch(failure => { if (!controller.signal.aborted) {
+        setModelErrors(current => ({...current, [fallbackChosen]: errorMessage(failure)}));
+        setModels(current => ({...current, [fallbackChosen]: []}));
+      }});
+    return () => controller.abort();
+  }, [useFallback, fallbackChosen, chosen, settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const modelOptions = (() => {
     const listed = (chosen && models[chosen]) || [];
     const options = listed.map((item) => ({ value: item.id, label: item.label }));
     // The saved model stays choosable even when the live list leaves it out or could not load.
     if (chosenModel && !options.some((option) => option.value === chosenModel)) options.unshift({ value: chosenModel, label: chosenModel });
+    return options;
+  })();
+  const fallbackModelOptions = (() => {
+    const options = (fallbackChosen ? models[fallbackChosen] ?? [] : []).map(item => ({value: item.id, label: item.label}));
+    if (fallbackChosenModel && !options.some(item => item.value === fallbackChosenModel)) options.unshift({value: fallbackChosenModel, label: fallbackChosenModel});
     return options;
   })();
   useEffect(() => {
@@ -152,6 +180,10 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       if (selected === OTHER) input.current?.focus();
       return;
     }
+    if (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel))) {
+      setError(fallbackReady ? "Choose a fallback model different from the primary model." : "Connect the fallback provider or choose another one.");
+      return;
+    }
     const signal = action.begin();
     if (!signal) return;
     setBusy(true);
@@ -160,7 +192,8 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       const result = await request<ScanResponse>("/scans", {
         method: "POST",
         signal,
-        body: JSON.stringify({ path: target, ...(chosen ? { provider: chosen } : {}), ...(chosenModel ? { model: chosenModel } : {}) }),
+        body: JSON.stringify({ path: target, ...(chosen ? { provider: chosen } : {}), ...(chosenModel ? { model: chosenModel } : {}),
+          ...(useFallback && fallbackChosen ? {fallback: {provider: fallbackChosen, model: fallbackChosenModel}} : {}) }),
       });
       if (action.owns(signal)) onStarted(result.scan);
     } catch (failure) {
@@ -265,6 +298,36 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                 </label>
               </div>
             )}
+            {settings && readyProviders.length > 0 && (
+              <div className="new-scan-fallback">
+                <label className="checkbox-label">
+                  <Switch checked={useFallback} onCheckedChange={setFallbackEnabled} disabled={busy} />
+                  Use a fallback model if the primary model declines source review
+                </label>
+                {useFallback && (
+                  <>
+                    <p className="helper">OpenHack will continue unfinished review from the saved checkpoint. It will not rerun completed tasks.</p>
+                    <div className="new-scan-model">
+                      <label className="field">
+                        <span className="field-label">Fallback provider</span>
+                        <Select aria-label="Fallback provider" value={fallbackChosen ?? ""} disabled={busy}
+                          onValueChange={value => {setFallbackProvider(value as ProviderRef); setFallbackModel("");}}
+                          options={readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />}))} />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Fallback model</span>
+                        <Select aria-label="Fallback model" value={fallbackChosenModel} disabled={busy || !fallbackModelOptions.length}
+                          onValueChange={setFallbackModel}
+                          options={fallbackModelOptions.length ? fallbackModelOptions : [{value: "", label: fallbackChosen && modelErrors[fallbackChosen] ? "Could not load models" : "Loading models…"}]} />
+                      </label>
+                    </div>
+                    {fallbackChosen && modelErrors[fallbackChosen] && <p className="helper new-scan-warning" role="status">{modelErrors[fallbackChosen]}</p>}
+                    {!fallbackReady && <p className="helper new-scan-warning" role="status">The saved fallback provider is not connected. Connect it in Settings or choose another provider.</p>}
+                    {fallbackChosen === chosen && fallbackChosenModel === chosenModel && <p className="helper new-scan-warning" role="status">Choose a different model for the fallback.</p>}
+                  </>
+                )}
+              </div>
+            )}
             {chosen && modelErrors[chosen] && <p className="helper new-scan-warning" role="status">{modelErrors[chosen]}</p>}
             {prefill.unavailableModel && !model && <p className="helper new-scan-warning" role="status">The previous model returned HTTP 404. Choose a currently available model for this new scan.</p>}
             {settings && readyProviders.length === 0 && (
@@ -281,7 +344,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
           <ErrorBanner id="new-scan-error" message={error} />
           <div className="settings-section-actions">
             <Button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</Button>
-            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || (prefill.unavailableModel && !chosenModel)}>
+            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || (prefill.unavailableModel && !chosenModel) || (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel)))}>
               <Play size={12} />
               {busy ? "Starting…" : "Run scan"}
             </Button>
