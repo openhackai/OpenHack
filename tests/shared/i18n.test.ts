@@ -21,6 +21,13 @@ describe("i18n tLang", () => {
     expect(tLang("id", "")).toBe("");
   });
 
+  test("does not return inherited prototype properties", () => {
+    expect(tLang("id", "constructor")).toBe("constructor");
+    expect(tLang("id", "toString")).toBe("toString");
+    expect(tLang("id", "__proto__")).toBe("__proto__");
+    expect(tLang("id", "hasOwnProperty")).toBe("hasOwnProperty");
+  });
+
   test("translates strings with surrounding whitespace", () => {
     expect(tLang("id", "  Scan failed  ")).toBe("  Pemindaian gagal  ");
   });

@@ -12,6 +12,7 @@ const TRANSLATED_PROPS = new Set([
   "buttonLabel", "helper",
 ]);
 const SKIP_ELEMENTS = new Set(["code", "pre", "script", "style"]);
+const CODE_COMPONENT_NAMES = new Set(["SourceCode", "SyntaxTokens", "CodeSnippet"]);
 
 export function translateElement(type: unknown, props: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!props) return props ?? {};
@@ -19,6 +20,11 @@ export function translateElement(type: unknown, props: Record<string, unknown> |
   if (lang === "en") return props;
   const tag = typeof type === "string" ? type.toLowerCase() : "";
   if (SKIP_ELEMENTS.has(tag)) return props;
+  const typeName = typeof type === "function"
+    ? ((type as { displayName?: string; name?: string }).displayName || (type as { name?: string }).name || "")
+    : "";
+  // Never translate code/evidence content or snippets (findings, proofs, source).
+  if (CODE_COMPONENT_NAMES.has(typeName) || (typeof type === "function" && ("language" in props || "source" in props))) return props;
 
   let out: Record<string, unknown> | undefined;
   const set = (key: string, value: unknown) => {

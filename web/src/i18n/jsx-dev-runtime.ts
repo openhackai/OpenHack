@@ -1,4 +1,4 @@
-import { jsxDEV as realJsxDEV, Fragment } from "../../../node_modules/react/jsx-dev-runtime.js";
+import { jsxDEV as realJsxDEV, Fragment } from "react/jsx-dev-runtime";
 import { translateElement } from "./runtime";
 
 export { Fragment };

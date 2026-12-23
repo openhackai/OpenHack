@@ -80,11 +80,12 @@ function format(template: string, params: Params): string {
 }
 
 function lookup(dict: Messages, value: string): string | undefined {
-  if (value in dict) return dict[value];
+  if (Object.hasOwn(dict, value)) return dict[value];
   const trimmed = value.trim();
   if (!trimmed || trimmed === value) return undefined;
+  if (!Object.hasOwn(dict, trimmed)) return undefined;
   const translated = dict[trimmed];
-  if (!translated) return undefined;
+  if (translated === undefined) return undefined;
   const start = value.indexOf(trimmed);
   return value.slice(0, start) + translated + value.slice(start + trimmed.length);
 }
@@ -93,8 +94,9 @@ function matchPattern(dict: Messages, value: string): string | undefined {
   for (const p of patterns) {
     const m = value.match(p.re);
     if (!m) continue;
+    if (!Object.hasOwn(dict, p.key)) continue;
     const template = dict[p.key];
-    if (!template) continue;
+    if (template === undefined) continue;
     // map positional captures to named params by order of appearance in key
     const names = [...p.key.matchAll(/\{(\w+)\}/g)].map(x => x[1]).filter((n): n is string => Boolean(n));
     const params: Params = {};
@@ -109,7 +111,7 @@ export function t(text: string, params?: Params): string {
   const dict = dicts[current];
   if (!dict || !text) return text;
   if (params) {
-    const template = dict[text] ?? text;
+    const template = Object.hasOwn(dict, text) ? (dict[text] ?? text) : text;
     return format(template, params);
   }
   return lookup(dict, text) ?? matchPattern(dict, text) ?? text;
@@ -120,7 +122,7 @@ export function tLang(lang: Lang, text: string, params?: Params): string {
   const dict = dicts[lang];
   if (!dict || !text) return text;
   if (params) {
-    const template = dict[text] ?? text;
+    const template = Object.hasOwn(dict, text) ? (dict[text] ?? text) : text;
     return format(template, params);
   }
   return lookup(dict, text) ?? matchPattern(dict, text) ?? text;

@@ -5,10 +5,10 @@ const STORAGE_KEY = "openhack.lang";
 
 function readInitial(): Lang {
   try {
-    const query = new URLSearchParams(window.location.search).get("lang");
-    if (query === "id" || query === "en") return query;
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === "id" || saved === "en") return saved;
+    const query = new URLSearchParams(window.location.search).get("lang");
+    if (query === "id" || query === "en") return query;
     if (navigator.language.toLowerCase().startsWith("id")) return "id";
   } catch {
     // localStorage or URLSearchParams unavailable
