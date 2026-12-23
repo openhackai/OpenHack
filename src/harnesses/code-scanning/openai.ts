@@ -3,6 +3,7 @@ import { systemPrompt } from "./prompts";
 
 import { scanTools, scanToolSet, type ToolSet } from "./tools";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "../../providers/bounded-json";
+import { providerHttpError, ProviderStopError } from "../../providers/cli-protocol";
 const tools = scanTools.map(tool => ({type: "function", strict: true, ...tool}));
 export interface AgentOptions<T> {
   name: string; prompt: string; schema: z.ZodType<T>; signal: AbortSignal; steps: number;
@@ -79,26 +80,22 @@ export class OpenAIClient implements AgentClient {
         onEvent?.(`Provider request interrupted; retry ${attempt + 2}/3 after ${2 ** attempt}s.`);
         await wait(2 ** attempt); continue;
       }
-      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+      if (response.status === 429) {
+        const failure = await providerHttpError(response, this.label, this.base);
+        if (failure instanceof ProviderStopError || attempt === 2) throw failure;
+        const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
+        onEvent?.(`Provider HTTP 429; retry ${attempt + 2}/3 after ${seconds}s.`);
+        await wait(seconds);
+        continue;
+      }
+      if (response.status >= 500 && attempt < 2) {
         const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
         await response.body?.cancel();
         onEvent?.(`Provider HTTP ${response.status}; retry ${attempt + 2}/3 after ${seconds}s.`);
         await wait(seconds);
         continue;
       }
-      // Do not echo response bodies: provider errors may contain source or credentials.
-      let detail = "";
-      if (response.status === 400) {
-        const value: unknown = await readJsonLimited(response, 1024 * 1024).catch(() => null);
-        const body = value && typeof value === "object" ? value as {error?: {param?: unknown}} : {};
-        const param = body.error?.param;
-        // Only known API field names; never reflect the provider message or arbitrary values.
-        if (typeof param === "string" && /^(model|reasoning(?:\.effort)?|text\.format(?:\.(?:name|schema))?|input|max_output_tokens|tools)$/.test(param)) detail = ` (${param})`;
-
-      }
-      await response.body?.cancel().catch(() => {});
-      const hint = response.status === 401 ? "Check OPENAI_API_KEY." : response.status === 400 ? "Request rejected; check model support and request parameters." : response.status === 404 ? "Check the model ID and endpoint." : response.status === 429 ? "Rate limit or quota exceeded." : "The provider request failed.";
-      throw new Error(`${this.label} HTTP ${response.status}${detail}. ${hint}`);
+      throw await providerHttpError(response, this.label, this.base);
     }
     throw new Error(`${this.label} retry limit reached.`);
   }

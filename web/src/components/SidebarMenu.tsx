@@ -1,7 +1,7 @@
-import { File, GitHub, IconNavSettings, Monitor, Moon, Sun } from "./nucleo-icons";
+import { FileContent, GitHub, Monitor, Moon, Sun } from "./nucleo-icons";
 
 const LINKS = [
-  { href: "https://openhack.com/docs", label: "Docs", Icon: File },
+  { href: "https://openhack.com/docs", label: "Docs", Icon: FileContent },
   { href: "https://github.com/openhackai/OpenHack", label: "GitHub", Icon: GitHub },
 ] as const;
 
@@ -14,21 +14,16 @@ const THEMES = [
 ] as const;
 
 /**
- * The bottom of the sidebar, shown in place: Docs, GitHub, Settings and the
+ * The bottom of the sidebar, shown in place: Docs, GitHub and the
  * theme switch. On the collapsed rail the links are icons and the theme switch
  * is one button that steps through the three themes.
  */
 export function SidebarLinks({
   rail,
-  settingsHref,
-  active,
   theme,
   onThemeChange,
 }: {
   rail: boolean;
-  settingsHref: string;
-  /** Settings is the current page. */
-  active: boolean;
   theme: ThemeChoice;
   onThemeChange: (theme: ThemeChoice) => void;
 }) {
@@ -43,10 +38,6 @@ export function SidebarLinks({
           <span>{label}</span>
         </a>
       ))}
-      <a className="sidebar-link" href={settingsHref} aria-label="Settings" title={rail ? "Settings" : undefined} aria-current={active ? "page" : undefined}>
-        <IconNavSettings size={16} />
-        <span>Settings</span>
-      </a>
       {rail ? (
         <button
           type="button"

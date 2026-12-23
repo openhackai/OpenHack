@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
@@ -11,9 +11,9 @@ import {
   Square,
   CircleAlert,
 } from "../components/nucleo-icons";
-import { ProviderIcon } from "../components/provider-icons";
+import { ProviderMark, useProviderName } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
-import { openNewScan } from "./NewScanPage";
+import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
@@ -125,7 +125,7 @@ function Progress({ scan }: { scan: Report }) {
   })).filter((stage) => stage.tasks.length);
   const done = tasks.filter((task) => DONE.includes(task.state)).length;
   const percent = tasks.length ? (done / tasks.length) * 100 : 0;
-  const tone = SCAN_STATUS[scan.state].tone;
+  const tone = scan.providerWait && scan.state === "running" ? "warning" : SCAN_STATUS[scan.state].tone;
 
   return (
     <section className="card" aria-label="Scan progress">
@@ -316,6 +316,7 @@ const scanCost = (usd: number) => usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toF
 
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
+  const providerName = useProviderName(provider);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -327,7 +328,7 @@ function Overview({ scan }: { scan: Report }) {
             {scan.error} Resume to finish validating and judging.
           </p>
         ) : (
-          <ErrorBanner message={scan.error} />
+          <ErrorBanner message={unavailableTogetherModel(scan) ? `Together AI could not serve ${scan.model} (HTTP 404). Check the endpoint or model in Settings, then resume this scan; you can also run it again with a different model.` : scan.error} />
         ))}
       <section className="card" aria-label="Scan details">
         <div className="detail-facts">
@@ -337,7 +338,7 @@ function Overview({ scan }: { scan: Report }) {
             </Tooltip>
           </Fact>
           <Fact label="Status">
-            <Status value={scan.paused ? "paused" : scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
           </Fact>
           <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
           <Fact label="Duration">
@@ -345,8 +346,8 @@ function Overview({ scan }: { scan: Report }) {
           </Fact>
           <Fact label="Provider">
             <span className="fact-provider">
-              <ProviderIcon provider={provider} size={13} />
-              {providerLabel(provider)}
+              <ProviderMark provider={provider} size={13} />
+              {providerName}
             </span>
           </Fact>
           <Fact label="Model">
@@ -429,9 +430,9 @@ export function ScanDetail({
             </h1>
           </Tooltip>
           <span className="scan-bar-meta">
-            <Status value={scan.paused ? "paused" : scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
             <span className="fact-provider">
-              <ProviderIcon provider={provider} size={12} />
+              <ProviderMark provider={provider} size={12} />
               <code>{scan.model}</code>
             </span>
             <span>{duration(scan.startedAt, scan.finishedAt)}</span>
@@ -463,7 +464,7 @@ export function ScanDetail({
             )
           )}
           {scan.state !== "running" && (
-            <Button className="button" disabled={busy} onClick={() => openNewScan({ path: scan.root, provider, model: scan.model, again: true })}>
+            <Button className="button" disabled={busy} onClick={() => openScanAgain(scan)}>
               <RefreshCw size={12} />
               Run again
             </Button>
@@ -512,7 +513,40 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
-      {scan.paused && scan.state !== "running" && (
+      {scan.state === "running" && scan.providerWait && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            {scan.providerWait.reason === "payment_check"
+              ? "The provider returned HTTP 402. This may be a temporary in-flight budget limit; OpenHack is retrying."
+              : scan.providerWait.reason === "in_flight"
+                ? "The provider's in-flight budget is full. OpenHack reduced concurrency and is retrying."
+              : "The provider is rate-limiting this scan. OpenHack reduced concurrency and is retrying."}{" "}
+            Next retry: {dateTime(scan.providerWait.retryAt)} with {scan.providerWait.agents} {scan.providerWait.agents === 1 ? "agent" : "agents"}.
+          </span>
+        </div>
+      )}
+      {scan.paused?.reason === "credits" && !scan.paused.billingSetup && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>Paused because there are not enough credits. Add credits, then resume this scan from its saved checkpoint.</span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {scan.paused?.reason === "credits" && scan.paused.billingSetup && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>Paused because {scan.error ?? "API billing is not configured. Set up billing, then resume this scan."}</span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {scan.paused?.reason === "spend" && scan.state !== "running" && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
           <span>
@@ -549,7 +583,6 @@ export function ScanDetail({
           hrefFor={(key) => `${routeHash("scans", scan.id, key)}${currentQuery()}`}
           listHref={`${routeHash("scans", scan.id)}${currentQuery()}`}
           groupBy="severity"
-          initialOpenClosed="all"
           searchPlaceholder="Find a finding in this scan…"
           showScanLink={false}
           backLabel={`Scan ${number ? `#${number}` : ""}`.trim()}

@@ -1,7 +1,15 @@
-import { useId, type SVGProps } from "react";
-import { isCustomRef, type ProviderRef } from "../../../src/shared/providers";
+import { createContext, useContext, useId, type SVGProps } from "react";
+import { customRefId, isCustomRef, providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import { Plug } from "./nucleo-icons";
 import { brandMarks } from "./provider-brand-marks";
+import { presetForUrl } from "../provider-presets";
+
+/** The saved custom endpoints, so any provider mark or label can resolve a preset by base URL. */
+export type EndpointInfo = { id: string; name: string; baseUrl: string };
+const EndpointsContext = createContext<readonly EndpointInfo[]>([]);
+/** Makes the saved custom endpoints available to ProviderMark and providerName below. */
+export const EndpointsProvider = EndpointsContext.Provider;
+export const useEndpoints = () => useContext(EndpointsContext);
 
 /**
  * Official provider marks. Claude and Codex match company/app
@@ -108,4 +116,34 @@ export function BrandMark({ brand, size = 16, ...props }: Props & { brand: strin
       ))}
     </svg>
   );
+}
+
+/**
+ * A provider's logo anywhere it is shown: a hosted preset (OpenRouter, OrcaRouter, …) saved as a
+ * custom endpoint shows that preset's brand mark; a base provider shows its own mark; only a genuine
+ * (non-preset) custom endpoint shows the plug glyph. Pass the saved endpoints so a custom ref can be
+ * matched to its preset by base URL — the same resolution the Settings provider list uses.
+ */
+export function ProviderMark({
+  provider,
+  endpoints,
+  ...props
+}: Props & { provider: ProviderRef; endpoints?: readonly { id: string; baseUrl: string }[] }) {
+  const fallback = useEndpoints();
+  const list = endpoints ?? fallback;
+  if (isCustomRef(provider)) {
+    const endpoint = list.find((item) => item.id === customRefId(provider));
+    const brand = endpoint ? presetForUrl(endpoint.baseUrl)?.brand : undefined;
+    if (brand) return <BrandMark brand={brand} {...props} />;
+  }
+  return <ProviderIcon provider={provider} {...props} />;
+}
+
+/**
+ * A provider's display name, resolving a preset custom endpoint to its saved name (OrcaRouter, …) the
+ * same way ProviderMark resolves its logo. Pass endpoints, or rely on EndpointsProvider via context.
+ */
+export function useProviderName(provider: ProviderRef, endpoints?: readonly EndpointInfo[]): string {
+  const fallback = useEndpoints();
+  return providerLabel(provider, endpoints ?? fallback);
 }

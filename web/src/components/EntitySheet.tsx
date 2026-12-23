@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import type { PentestFindingRecord, PentestResponse, PentestRunDetail, PentestRunResponse } from "../../../src/shared/pentest";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { useEndpoints } from "./provider-icons";
 import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { RunStatus, money, runDuration } from "../pages/pentests/parts";
@@ -10,6 +11,7 @@ import { FindingDetail, isPentestFinding, type InboxFinding } from "./FindingsIn
 import { PentestFindingDetail } from "./PentestFindingDetail";
 import { ArrowLeft, ArrowUpRight, X } from "./nucleo-icons";
 import { ErrorBanner, Loading, Status, dateTime } from "./ui";
+import { VirtualRows } from "./VirtualRows";
 
 /**
  * The chat's side sheet (company/app citation sheet): anything an answer cites
@@ -112,6 +114,7 @@ function FindingView({ findingKey, findings, onSaved }: { findingKey: string; fi
 
 function coverage(scan: Report): string | undefined {
   if (scan.state === "running") return "This scan is still running; findings appear when it finishes.";
+  if (scan.paused?.reason === "spend") return `This scan is partial because it reached the $${scan.paused.limitUsd} spend limit. Resume after reviewing the limit to continue.`;
   if (scan.state === "failed" || scan.state === "cancelled") return `This scan ${scan.state === "failed" ? "failed" : "was stopped"} before it finished, so its results have partial coverage.`;
   if (scan.state === "partial") return "Some analysis did not complete, so these results have partial coverage.";
   if (scan.inventory.limited) return "The project was larger than the file limit, so some files were not reviewed.";
@@ -120,6 +123,7 @@ function coverage(scan: Report): string | undefined {
 
 function ScanView({ scanId, scans, onOpen, onChanged }: { scanId: string; scans: Report[]; onOpen: (entry: SheetEntry) => void; onChanged: () => Promise<void> }) {
   const scan = scans.find((item) => item.id === scanId);
+  const endpoints = useEndpoints();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!scan) return <SheetMessage>This scan is no longer available.</SheetMessage>;
@@ -146,9 +150,9 @@ function ScanView({ scanId, scans, onOpen, onChanged }: { scanId: string; scans:
         </div>
       </div>
       <Facts items={[
-        ["Status", <Status key="s" value={scan.state} />],
+        ["Status", <Status key="s" value={scan.paused ? "paused" : scan.state} />],
         ["Phase", scan.phase],
-        ["Model", `${scan.provider ? `${providerLabel(scan.provider as ProviderRef)} · ` : ""}${scan.model}`],
+        ["Model", `${scan.provider ? `${providerLabel(scan.provider as ProviderRef, endpoints)} · ` : ""}${scan.model}`],
         ["Started", dateTime(scan.startedAt)],
         ...(scan.finishedAt ? [["Finished", dateTime(scan.finishedAt)] as [string, ReactNode]] : []),
         ["Files", `${scan.inventory.files} reviewed`],
@@ -160,9 +164,8 @@ function ScanView({ scanId, scans, onOpen, onChanged }: { scanId: string; scans:
         <h3>Findings <span className="muted">{findings.length}</span></h3>
         {scan.state === "running" ? <p className="muted">Findings appear when the scan finishes.</p>
           : findings.length === 0 ? <p className="muted">No findings.</p>
-          : findings.map((finding) => (
-            <SheetRow key={finding.id} severity={finding.severity} title={finding.title} meta={`${finding.file}:${finding.line}`} onClick={() => onOpen({ kind: "finding", key: `${scan.id}:${finding.id}` })} />
-          ))}
+          : <VirtualRows items={findings} itemKey={(finding) => finding.id} estimateSize={38}
+              render={(finding) => <SheetRow severity={finding.severity} title={finding.title} meta={`${finding.file}:${finding.line}`} onClick={() => onOpen({ kind: "finding", key: `${scan.id}:${finding.id}` })} />} />}
       </section>
     </div>
   );
@@ -212,7 +215,8 @@ function PentestView({ pentestId, findings, onOpen }: { pentestId: string; findi
       <section className="sheet-section">
         <h3>Findings <span className="muted">{own.length}</span></h3>
         {own.length === 0 ? <p className="muted">{runs.length ? "No findings in the latest run." : "Not run yet."}</p>
-          : own.map((finding) => <SheetRow key={finding.key} severity={finding.severity} title={finding.title} meta={finding.endpoint} onClick={() => onOpen({ kind: "finding", key: finding.key })} />)}
+          : <VirtualRows items={own} itemKey={(finding) => finding.key} estimateSize={38}
+              render={(finding) => <SheetRow severity={finding.severity} title={finding.title} meta={finding.endpoint} onClick={() => onOpen({ kind: "finding", key: finding.key })} />} />}
       </section>
       <section className="sheet-section">
         <h3>Runs <span className="muted">{runs.length}</span></h3>
@@ -251,10 +255,10 @@ function RunView({ pentestId, runId, findings, onOpen }: { pentestId: string; ru
         <h3>Findings <span className="muted">{reported.length}</span></h3>
         {run.state === "running" || run.state === "queued" ? <p className="muted">Findings appear when the run finishes.</p>
           : reported.length === 0 ? <p className="muted">No findings.</p>
-          : reported.map((finding) => {
+          : <VirtualRows items={reported} itemKey={(finding) => finding.id} estimateSize={38} render={(finding) => {
             const key = `${pentestId}:${runId}:${finding.id}`;
-            return <SheetRow key={key} severity={finding.severity} title={finding.title} meta={finding.endpoint} onClick={listed.has(key) ? () => onOpen({ kind: "finding", key }) : undefined} />;
-          })}
+            return <SheetRow severity={finding.severity} title={finding.title} meta={finding.endpoint} onClick={listed.has(key) ? () => onOpen({ kind: "finding", key }) : undefined} />;
+          }} />}
       </section>
     </div>
   );
