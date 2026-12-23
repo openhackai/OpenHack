@@ -1,17 +1,9 @@
-import { id as idDictionary } from "./id";
 import { getLang } from "./state";
+import { tLang } from "../../../src/shared/i18n";
 
-const dictionaries: Record<string, Record<string, string>> = { id: idDictionary };
-
-/** Exact-match lookup. Unknown strings (data, code, findings) are never altered. */
-export function lookup(dict: Record<string, string>, value: string): string {
-  if (value in dict) return dict[value] ?? value;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed === value) return value;
-  const translated = dict[trimmed];
-  if (!translated) return value;
-  const start = value.indexOf(trimmed);
-  return value.slice(0, start) + translated + value.slice(start + trimmed.length);
+/** Translate a string for the active web UI language. */
+export function lookupText(value: string): string {
+  return tLang(getLang(), value);
 }
 
 const TRANSLATED_PROPS = new Set([
@@ -24,8 +16,7 @@ const SKIP_ELEMENTS = new Set(["code", "pre", "script", "style"]);
 export function translateElement(type: unknown, props: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!props) return props ?? {};
   const lang = getLang();
-  const dict = dictionaries[lang] ?? {};
-  if (!Object.keys(dict).length) return props;
+  if (lang === "en") return props;
   const tag = typeof type === "string" ? type.toLowerCase() : "";
   if (SKIP_ELEMENTS.has(tag)) return props;
 
@@ -34,14 +25,15 @@ export function translateElement(type: unknown, props: Record<string, unknown> |
     if (!out) out = { ...props };
     out[key] = value;
   };
+  const tr = (value: string) => tLang(lang, value);
   for (const key of Object.keys(props)) {
     if (TRANSLATED_PROPS.has(key) && typeof props[key] === "string") {
-      const next = lookup(dict, props[key] as string);
+      const next = tr(props[key] as string);
       if (next !== props[key]) set(key, next);
     }
   }
   const translateChild = (child: unknown): unknown => {
-    if (typeof child === "string") return lookup(dict, child);
+    if (typeof child === "string") return tr(child);
     if (Array.isArray(child)) return child.map(translateChild);
     return child;
   };
