@@ -19,6 +19,8 @@ import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
 import { Checkbox } from "../components/controls/Checkbox";
 import { installUpdate, loadUpdate, useUpdate } from "../update";
+import { useI18n, LANGS, LANG_LABELS } from "../i18n";
+import { Select } from "../components/controls/Select";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -388,6 +390,7 @@ function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange:
 }
 
 function WorkspaceTab({ settings }: { settings: SettingsView }) {
+  const { lang, setLang } = useI18n();
   const [port, setPort] = useState(settings.port);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<number>();
@@ -424,6 +427,21 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
           </div>
           <div className="settings-row-control">
             <NumberInput id="settings-port" aria-label="Dashboard port" min={1} max={65535} value={port} onValueChange={setPort} required />
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <span className="settings-row-title">Display language</span>
+            <span className="settings-row-desc">Choose the language used in the dashboard.</span>
+          </div>
+          <div className="settings-row-control">
+            <Select
+              id="settings-language"
+              aria-label="Display language"
+              value={lang}
+              onValueChange={value => setLang(value as typeof lang)}
+              options={LANGS.map(value => ({ value, label: LANG_LABELS[value] }))}
+            />
           </div>
         </div>
         <div className="settings-row">

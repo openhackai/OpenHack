@@ -13,7 +13,7 @@ export function parseCli(args: string[]) {
     provider: { type: "string" }, port: { type: "string" }, home: { type: "string" }, model: { type: "string" },
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
     context: { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
-    severity: { type: "string" },
+    severity: { type: "string" }, lang: { type: "string" },
   } });
 }
 export type CliValues = ReturnType<typeof parseCli>["values"];
@@ -53,7 +53,7 @@ export function validateCli(positionals: string[], values: CliValues): void {
   const name = commandName(positionals[0]);
   const definition = name === undefined ? { flags: ["port", "no-open"], min: 0, max: 0, usage: "[--port PORT] [--no-open]" } : commands[name];
   if (!definition) throw new Error(`Unknown command: ${safe(name)}. Use openhack help.`);
-  const allowed = new Set(["home", "help", "version", ...definition.flags]);
+  const allowed = new Set(["home", "help", "version", "lang", ...definition.flags]);
   for (const key of Object.keys(values)) if (!allowed.has(key)) throw new Error(`--${safe(key)} is not supported here. Use openhack help ${name ?? ""}.`);
   const count = Math.max(0, positionals.length - 1);
   if (count < definition.min || count > definition.max) throw new Error(`Usage: openhack ${definition.usage}`);

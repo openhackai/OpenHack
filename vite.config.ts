@@ -1,6 +1,14 @@
 import { defineConfig } from "vite";
+import { resolve } from "node:path";
+
 export default defineConfig({
   root: "web",
+  resolve: {
+    alias: [
+      { find: /^react\/jsx-runtime$/, replacement: resolve(import.meta.dirname, "web/src/i18n/jsx-runtime.ts") },
+      { find: /^react\/jsx-dev-runtime$/, replacement: resolve(import.meta.dirname, "web/src/i18n/jsx-dev-runtime.ts") },
+    ],
+  },
   build: {
     outDir: "../dist/web",
     emptyOutDir: true,
