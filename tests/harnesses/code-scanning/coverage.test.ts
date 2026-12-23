@@ -234,6 +234,17 @@ test("an explicit model guardrail gets its own partial outcome without repeated 
     expect(shouldAutoResume(report)).toBe(false);
     expect(normalizeSavedOutcome({...report, phase: "Review stopped · incomplete coverage"}).phase)
       .toBe("Model guardrail stopped source review");
+    for (const task of report.execution?.tasks ?? []) for (const review of task.reviews ?? []) {
+      review.reason = "I cannot complete the security review because the tool-round limit was reached.";
+    }
+    expect(coverageSummary(report).guardrail).toBe(0);
+    expect(shouldAutoResume(report)).toBe(true);
+    for (const task of report.execution?.tasks ?? []) for (const review of task.reviews ?? []) {
+      review.reason = "Security assessment not completed because files were unavailable.";
+    }
+    expect(coverageSummary(report).guardrail).toBe(0);
+    for (const task of report.execution?.tasks ?? []) if (task.state === "limited") task.stopReason = "tool_limit";
+    expect(coverageSummary(report).guardrail).toBe(0);
   } finally {await rm(root, {recursive: true, force: true});}
 });
 

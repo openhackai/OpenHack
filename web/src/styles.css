@@ -1781,6 +1781,9 @@ button.sidebar-link {
   color: var(--fg);
   line-height: 1.55;
 }
+.scan-guardrail-placement {
+  padding: 20px 32px 0;
+}
 .scan-guardrail-banner > svg {
   flex: none;
   margin-top: 2px;
