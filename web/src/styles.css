@@ -2754,13 +2754,71 @@ button.sidebar-link {
   .date-cell-text { visibility: hidden; }
 }
 
-/* Run a scan (page): previously scanned projects as a choice list, then another folder. */
-.settings-cards.new-scan {
-  max-width: 760px;
-  margin: 0;
+/* Run a scan follows the wide New Pentest page shell, with all controls on one page. */
+.new-scan-page {
+  overflow: hidden;
 }
-.new-scan .settings-card:first-child {
-  border-top: 0;
+.new-scan-page .new-scan-bar {
+  width: calc(100% - 64px);
+  max-width: 1536px;
+  margin: 0 auto;
+  padding-left: 0;
+  padding-right: 0;
+}
+.new-scan-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.new-scan-title p {
+  font-size: 13px;
+  line-height: 20px;
+}
+.new-scan-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 32px 64px;
+}
+.new-scan-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  width: 100%;
+  max-width: 1536px;
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.new-scan-section {
+  min-width: 0;
+  padding: 24px;
+}
+.new-scan-model-section {
+  border-left: 1px solid var(--line);
+}
+.new-scan-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.new-scan-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--icon);
+}
+.new-scan-section-title h2 {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.new-scan-section-head p {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-3);
 }
 .new-scan-projects {
   display: flex;
@@ -2843,17 +2901,20 @@ button.sidebar-link {
   margin-top: 6px;
 }
 .new-scan .error-banner {
-  margin-top: 16px;
+  grid-column: 1 / -1;
+  margin: 0 24px 16px;
 }
-/* The title bar shares the cards' 760px left-aligned column, so "Run a scan" sits directly above
-   the Project card at any width instead of centring in the wider page column. */
-.new-scan-bar {
-  max-width: 760px;
+.new-scan-actions {
+  grid-column: 1 / -1;
   margin: 0;
+  padding: 20px 24px;
+  border-top: 1px solid var(--line);
 }
-.new-scan-bar .page-title {
-  align-items: center;
-  gap: 2px;
+@media (max-width: 920px) {
+  .new-scan-page .new-scan-bar { width: calc(100% - 40px); }
+  .new-scan-scroll { padding: 0 20px 40px; }
+  .new-scan-card { grid-template-columns: minmax(0, 1fr); }
+  .new-scan-model-section { border-left: 0; border-top: 1px solid var(--line); }
 }
 .update-notice {
   max-width: 440px;

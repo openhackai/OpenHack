@@ -7,7 +7,7 @@ import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
 import { Switch } from "../components/controls/Switch";
 import { FolderPicker } from "../components/FolderPicker";
-import { Play } from "../components/nucleo-icons";
+import { ChevronRight, Folder, Microchip, Play } from "../components/nucleo-icons";
 import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
 import { projectOptions } from "../project-options";
@@ -228,20 +228,28 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   );
 
   return (
-    <section className="page settings-layout">
-      <div className="pagebar new-scan-bar">
-        <div className="page-title">
-          <h1>{prefill.again ? "Run this scan again" : "Run a scan"}</h1>
+    <section className="page new-scan-page">
+      <header className="pagebar scan-bar new-scan-bar">
+        <div className="scan-bar-main">
+          <nav className="breadcrumb" aria-label="Breadcrumb">
+            <a href="#/scans">Scans</a>
+            <ChevronRight size={10} aria-hidden="true" />
+            <span aria-current="page">{prefill.again ? "Run again" : "New scan"}</span>
+          </nav>
+          <div className="new-scan-title">
+            <h1 className="page-heading">{prefill.again ? "Run this scan again" : "Run a scan"}</h1>
+            <p className="muted">Choose a source folder and models. Nothing runs until you start the scan.</p>
+          </div>
         </div>
-      </div>
-      <form className="settings-scroll" onSubmit={submit} noValidate>
-        <div className="settings-cards new-scan">
-          <section className="settings-card">
-            <div className="settings-card-header">
-              <div>
+      </header>
+      <form className="new-scan-scroll" onSubmit={submit} noValidate>
+        <div className="new-scan-card new-scan">
+          <section className="new-scan-section">
+            <div className="new-scan-section-head">
+              <span className="new-scan-section-title"><Folder size={15} aria-hidden="true" />
                 <h2>Project</h2>
+              </span>
                 <p>{projects.length ? "Choose a project you have scanned before, or another folder. It's scanned on this machine." : "Choose the folder to scan. It's scanned on this machine."}</p>
-              </div>
             </div>
             {projects.length ? (
               <RadioGroup className="new-scan-projects" aria-label="Project" value={selected ?? null} disabled={busy} onValueChange={(value) => { setChoice(String(value)); setError(null); }}>
@@ -267,12 +275,12 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
               </RadioGroup>
             ) : folder}
           </section>
-          <section className="settings-card">
-            <div className="settings-card-header">
-              <div>
+          <section className="new-scan-section new-scan-model-section">
+            <div className="new-scan-section-head">
+              <span className="new-scan-section-title"><Microchip size={15} aria-hidden="true" />
                 <h2>Model</h2>
+              </span>
                 <p>The provider and model this scan uses. Your defaults are in <a href="#/settings">Settings</a>.</p>
-              </div>
             </div>
             {settings && readyProviders.length > 0 && (
               <div className="new-scan-model">
@@ -342,7 +350,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
             )}
           </section>
           <ErrorBanner id="new-scan-error" message={error} />
-          <div className="settings-section-actions">
+          <div className="settings-section-actions new-scan-actions">
             <Button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</Button>
             <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || (prefill.unavailableModel && !chosenModel) || (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel)))}>
               <Play size={12} />
