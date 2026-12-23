@@ -2696,12 +2696,6 @@ button.sidebar-link {
   flex: 1;
   min-width: 180px;
 }
-.new-scan-fallback {
-  margin-top: 24px;
-}
-.new-scan-fallback .new-scan-model {
-  margin-top: 12px;
-}
 /* Scans table: the row's "…" menu takes the place of the start time on hover (company/app Scans). */
 .date-cell-inner {
   position: relative;
@@ -2792,7 +2786,8 @@ button.sidebar-link {
   min-width: 0;
   padding: 24px;
 }
-.new-scan-model-section {
+.new-scan-model-section,
+.new-scan-fallback-section {
   border-top: 1px solid var(--line);
 }
 .new-scan-section-head {
@@ -2817,6 +2812,36 @@ button.sidebar-link {
   font-size: 13px;
   line-height: 20px;
   color: var(--fg-3);
+}
+.new-scan-fallback-head {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.new-scan-fallback-head > div {
+  min-width: 0;
+}
+.new-scan-optional {
+  margin-left: 4px;
+  color: var(--fg-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.new-scan-fallback-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  color: var(--fg-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .new-scan-fallback-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 .new-scan-projects {
   display: flex;

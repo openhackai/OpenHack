@@ -7,7 +7,7 @@ import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
 import { Switch } from "../components/controls/Switch";
 import { FolderPicker } from "../components/FolderPicker";
-import { ChevronRight, Folder, Microchip, Play } from "../components/nucleo-icons";
+import { ChevronRight, Folder, Microchip, Play, RefreshCw } from "../components/nucleo-icons";
 import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
 import { projectOptions } from "../project-options";
@@ -306,36 +306,6 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                 </label>
               </div>
             )}
-            {settings && readyProviders.length > 0 && (
-              <div className="new-scan-fallback">
-                <label className="checkbox-label">
-                  <Switch checked={useFallback} onCheckedChange={setFallbackEnabled} disabled={busy} />
-                  Use a fallback model if the primary model declines source review
-                </label>
-                {useFallback && (
-                  <>
-                    <p className="helper">OpenHack will continue unfinished review from the saved checkpoint. It will not rerun completed tasks.</p>
-                    <div className="new-scan-model">
-                      <label className="field">
-                        <span className="field-label">Fallback provider</span>
-                        <Select aria-label="Fallback provider" value={fallbackChosen ?? ""} disabled={busy}
-                          onValueChange={value => {setFallbackProvider(value as ProviderRef); setFallbackModel("");}}
-                          options={readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />}))} />
-                      </label>
-                      <label className="field">
-                        <span className="field-label">Fallback model</span>
-                        <Select aria-label="Fallback model" value={fallbackChosenModel} disabled={busy || !fallbackModelOptions.length}
-                          onValueChange={setFallbackModel}
-                          options={fallbackModelOptions.length ? fallbackModelOptions : [{value: "", label: fallbackChosen && modelErrors[fallbackChosen] ? "Could not load models" : "Loading models…"}]} />
-                      </label>
-                    </div>
-                    {fallbackChosen && modelErrors[fallbackChosen] && <p className="helper new-scan-warning" role="status">{modelErrors[fallbackChosen]}</p>}
-                    {!fallbackReady && <p className="helper new-scan-warning" role="status">The saved fallback provider is not connected. Connect it in Settings or choose another provider.</p>}
-                    {fallbackChosen === chosen && fallbackChosenModel === chosenModel && <p className="helper new-scan-warning" role="status">Choose a different model for the fallback.</p>}
-                  </>
-                )}
-              </div>
-            )}
             {chosen && modelErrors[chosen] && <p className="helper new-scan-warning" role="status">{modelErrors[chosen]}</p>}
             {prefill.unavailableModel && !model && <p className="helper new-scan-warning" role="status">The previous model returned HTTP 404. Choose a currently available model for this new scan.</p>}
             {settings && readyProviders.length === 0 && (
@@ -349,6 +319,44 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
               </p>
             )}
           </section>
+          {settings && readyProviders.length > 0 && (
+            <section className="new-scan-section new-scan-fallback-section">
+              <div className="new-scan-section-head new-scan-fallback-head">
+                <div>
+                  <span className="new-scan-section-title"><RefreshCw size={15} aria-hidden="true" />
+                    <h2>Fallback model</h2>
+                    <span className="new-scan-optional">Optional</span>
+                  </span>
+                  <p>Continue unfinished source review from the saved checkpoint if the primary model declines it.</p>
+                </div>
+                <label className="new-scan-fallback-control">
+                  <span>Use fallback</span>
+                  <Switch checked={useFallback} onCheckedChange={setFallbackEnabled} disabled={busy} />
+                </label>
+              </div>
+              {useFallback && (
+                <>
+                  <div className="new-scan-model">
+                    <label className="field">
+                      <span className="field-label">Fallback provider</span>
+                      <Select aria-label="Fallback provider" value={fallbackChosen ?? ""} disabled={busy}
+                        onValueChange={value => {setFallbackProvider(value as ProviderRef); setFallbackModel("");}}
+                        options={readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />}))} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Fallback model</span>
+                      <Select aria-label="Fallback model" value={fallbackChosenModel} disabled={busy || !fallbackModelOptions.length}
+                        onValueChange={setFallbackModel}
+                        options={fallbackModelOptions.length ? fallbackModelOptions : [{value: "", label: fallbackChosen && modelErrors[fallbackChosen] ? "Could not load models" : "Loading models…"}]} />
+                    </label>
+                  </div>
+                  {fallbackChosen && modelErrors[fallbackChosen] && <p className="helper new-scan-warning" role="status">{modelErrors[fallbackChosen]}</p>}
+                  {!fallbackReady && <p className="helper new-scan-warning" role="status">The saved fallback provider is not connected. Connect it in Settings or choose another provider.</p>}
+                  {fallbackChosen === chosen && fallbackChosenModel === chosenModel && <p className="helper new-scan-warning" role="status">Choose a different model for the fallback.</p>}
+                </>
+              )}
+            </section>
+          )}
           <ErrorBanner id="new-scan-error" message={error} />
           <div className="settings-section-actions new-scan-actions">
             <Button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</Button>
