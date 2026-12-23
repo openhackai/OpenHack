@@ -101,6 +101,8 @@ A custom endpoint is set up in **Settings · Provider**: its name, base URL (usu
 
 Source scans work with every provider above. Pentests need OpenAI, Morph, or an OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 
+For temporary Codex failure diagnostics, set `OPENHACK_CODEX_DIAGNOSTICS=1` in the OpenHack process environment before starting it. Codex `error` and `turn.failed` events then emit `openhack.codex.failure` records to standard error containing only the event type, an HTTP status when recognized, and a fixed error classification. An unrecognized value is `null` or `unknown`; the classification and status can be inferred from a limited set of message patterns and are not guaranteed to identify the root cause. Raw messages, prompts, source, tokens, and request IDs are not logged. Diagnostics are off by default and do not alter retries or provider behavior. Restrict access to application logs; enabling this for a running service requires a coordinated restart, which interrupts active work.
+
 For existing subscriptions:
 
 ```sh

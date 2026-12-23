@@ -20,8 +20,40 @@ function parsed(line: string): JsonRecord | undefined {
   try { const item = record(JSON.parse(line)); if (!item) throw new Error(); return item; }
   catch { throw new Error("Subscription CLI returned an invalid JSON event."); }
 }
+
+export interface CodexFailureDiagnostic {
+  event: "error" | "turn.failed";
+  status: number | null;
+  errorClass: "rate_limit" | "authentication" | "permission" | "server_error" | "unknown";
+}
+
+/** Produce only fixed labels and a bounded status; never retain arbitrary provider text or IDs. */
+function codexFailureDiagnostic(event: JsonRecord): CodexFailureDiagnostic {
+  const nested = record(event.error);
+  // Accept only numeric aliases; a non-numeric early alias must not hide a valid later one.
+  let status: number | null = null;
+  for (const candidate of [nested?.status, nested?.status_code, nested?.http_status, event.status, event.status_code, event.http_status]) {
+    if (typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) { status = candidate; break; }
+  }
+  const message = (typeof nested?.message === "string" ? nested.message : typeof event.message === "string" ? event.message : "").slice(0, 4096);
+  if (status === null) {
+    const match = /\b(?:unexpected status|http status|status code)\s*[:=]?\s*([1-5]\d\d)\b/i.exec(message);
+    if (match) status = Number(match[1]);
+  }
+  const code = nested?.code ?? event.code;
+  let errorClass: CodexFailureDiagnostic["errorClass"] = "unknown";
+  // A known structured code outranks message text; only unknown/missing codes use the heuristic.
+  if (code === "rate_limit_exceeded") errorClass = "rate_limit";
+  else if (code === "authentication_error") errorClass = "authentication";
+  else if (code === "permission_denied") errorClass = "permission";
+  else if (code === "server_error") errorClass = "server_error";
+  else if (code === undefined || code === null) {
+    if (/\b(?:rate limit|usage limit|quota exceeded|too many requests)\b/i.test(message)) errorClass = "rate_limit";
+  }
+  return {event: event.type as CodexFailureDiagnostic["event"], status, errorClass};
+}
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
-export function inspectEvent(provider: "codex" | "claude", line: string): void {
+export function inspectEvent(provider: "codex" | "claude", line: string, onCodexFailure?: (diagnostic: CodexFailureDiagnostic) => void): void {
   const event = parsed(line); if (!event) return;
   if (provider === "codex") {
     if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
@@ -31,7 +63,12 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       // They execute no tool; turn.failed and missing final results still fail closed.
       if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
     }
-    if (["turn.failed", "error"].includes(String(event.type))) throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+    if (event.type === "turn.failed" || event.type === "error") {
+      if (onCodexFailure) {
+        try { onCodexFailure(codexFailureDiagnostic(event)); } catch { /* Diagnostics must not change failure behavior. */ }
+      }
+      throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+    }
   } else {
     if (!["system", "assistant", "user", "result", "rate_limit_event"].includes(String(event.type))) throw new Error("Claude Code emitted an unsupported event; the scan was stopped.");
     if (event.type === "system" && typeof event.subtype === "string" && event.subtype.includes("hook")) throw new Error("Claude Code ran a hook despite scanner restrictions.");
