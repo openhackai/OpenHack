@@ -97,7 +97,7 @@ export MORPH_API_KEY='your-api-key'
 openhack scan /path/to/project --provider morph
 ```
 
-A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID in Settings; scans and the assistant refuse to use an endpoint that has no model and say so. Scans need a model that supports tool calling.
+A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID in Settings; scans and the assistant refuse to use an endpoint that has no model and say so. Scans need a model that supports tool calling. For a model server with a small context window, set a context limit: pentest testers then shorten older command output instead of running into the window. Testers run at the same time, so divide a window they share.
 
 Source scans work with every provider above. Pentests need OpenAI, Morph, or an OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 

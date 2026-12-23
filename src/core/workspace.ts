@@ -209,6 +209,7 @@ export class LocalWorkspace {
     return {
       ok: true, label: endpoint.name, ref: provider, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key: credentials[customKeyName(endpoint.id)] ?? "",
       ...(endpoint.auth === "header" ? {authHeader: endpoint.header} : {}), ...(endpoint.auth === "none" ? {noAuth: true} : {}),
+      ...(endpoint.api === "chat_completions" && endpoint.contextTokens ? {contextTokens: endpoint.contextTokens} : {}),
     };
   }
   listChats() { return this.chats.list(); }
