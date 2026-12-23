@@ -439,7 +439,10 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
               id="settings-language"
               aria-label="Display language"
               value={lang}
-              onValueChange={value => setLang(value as typeof lang)}
+              onValueChange={value => {
+                const next = value as typeof lang;
+                void request("/settings", { method: "PATCH", body: JSON.stringify({ lang: next }) }).catch(() => {}).finally(() => setLang(next));
+              }}
               options={LANGS.map(value => ({ value, label: LANG_LABELS[value] }))}
             />
           </div>

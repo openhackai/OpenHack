@@ -31,6 +31,10 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   const command = commandName(positionals[0]);
   if (command === "version") return console.log(version);
   const workspace = injectedWorkspace ?? new LocalWorkspace({home: values.home});
+  if (!lang) {
+    const savedLang = (await workspace.getConfiguration()).lang;
+    if (savedLang === "id" || savedLang === "en") setI18nLang(savedLang);
+  }
   const json = (value: unknown) => console.log(JSON.stringify(value, null, 2));
   const requireArg = (index: number, description: string) => {
     const value = positionals[index]; if (value === undefined) throw new Error(`Missing ${description}. Use openhack --help.`); return value;
@@ -139,9 +143,14 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (positionals[1] === "set") {
       const key = requireArg(2,"setting name"), raw = requireArg(3,"setting value");
       const flag = /^(on|true|yes)$/i.test(raw) ? true : /^(off|false|no)$/i.test(raw) ? false : raw;
-      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck"].includes(key) ? flag : raw;
+      const value = key === "reasoning" && raw === "default" ? null
+        : key === "lang" && raw === "default" ? null
+        : ["workers","steps","port"].includes(key) ? Number(raw)
+        : ["telemetry","updateCheck"].includes(key) ? flag
+        : raw;
       const patch = settingsPatchSchema.parse({[key]:value});
-      await workspace.updateSettings(patch);
+      const saved = await workspace.updateSettings(patch);
+      if (key === "lang" && typeof saved.lang === "string") setI18nLang(saved.lang as Lang);
     } else if (positionals[1]) throw new Error("Use openhack config or openhack config set <key> <value>.");
     return json(await workspace.getSettings());
   }

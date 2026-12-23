@@ -2,6 +2,7 @@ import { clearLine, cursorTo } from "node:readline";
 import type { Report } from "../harnesses/code-scanning/types";
 import { providerLabel } from "../shared/providers";
 import { safe } from "./display";
+import { t } from "../shared/i18n";
 
 const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const elapsedLabel = (milliseconds: number) => {
@@ -10,12 +11,12 @@ const elapsedLabel = (milliseconds: number) => {
 };
 
 export function progressSummary(report: Report | undefined, elapsed: number, cancelling = false): string {
-  if (cancelling) return `Stopping scan · saving checkpoint · ${elapsedLabel(elapsed)}`;
-  if (!report) return `Preparing scan · ${elapsedLabel(elapsed)}`;
+  if (cancelling) return `${t("Stopping scan · saving checkpoint")} · ${elapsedLabel(elapsed)}`;
+  if (!report) return `${t("Preparing scan")} · ${elapsedLabel(elapsed)}`;
   const tasks = report.execution?.tasks ?? [];
   const active = tasks.filter(task => task.state === "running").length;
   const done = tasks.filter(task => task.state === "complete").length;
-  return `${safe(report.phase)} · ${elapsedLabel(elapsed)} · ${active} active · ${done}/${tasks.length} tasks · ${report.readFiles.length}/${report.inventory.files} files read · ${report.findings.length} findings · ${report.usage.requests} requests`;
+  return `${safe(report.phase)} · ${elapsedLabel(elapsed)} · ${active} ${t("active")} · ${done}/${tasks.length} ${t("tasks")} · ${report.readFiles.length}/${report.inventory.files} ${t("files read")} · ${report.findings.length} ${t("findings")} · ${report.usage.requests} ${t("requests")}`;
 }
 
 /** One live terminal line; plain logs for pipes. Never changes raw mode or signal handlers. */
@@ -59,9 +60,9 @@ export function startScanProgress(read: (id: string) => Promise<Report>) {
   }, 750);
   return {
     attach(next: Report) {
-      line(`Scanning ${next.root}`);
-      line(`Provider: ${providerLabel(next.provider ?? "openai")} · Model: ${next.model}`);
-      line(`Scan: ${next.id} · Ctrl+C to stop and save`);
+      line(`${t("Scanning")} ${next.root}`);
+      line(`${t("Provider:")} ${providerLabel(next.provider ?? "openai")} · ${t("Model:")} ${next.model}`);
+      line(`${t("Scan:")} ${next.id} · ${t("Ctrl+C to stop and save")}`);
       update(next);
     },
     cancel() { cancelling = true; lastLog = 0; draw(); },

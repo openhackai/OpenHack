@@ -58,4 +58,17 @@ describe("i18n tLang", () => {
     expect(tLang("id", "Scan not found: abc123")).toBe("Pemindaian tidak ditemukan: abc123");
     expect(tLang("id", "No project found at /tmp/demo.")).toBe("Proyek tidak ditemukan di /tmp/demo.");
   });
+
+  test("matches duration and count patterns", () => {
+    expect(tLang("id", "5m 30s")).toBe("5 mnt 30 dtk");
+    expect(tLang("id", "1h 2m")).toBe("1 jam 2 mnt");
+    expect(tLang("id", "3 routes")).toBe("3 rute");
+    expect(tLang("id", "1 endpoint")).toBe("1 endpoint");
+  });
+
+  test("matches paused limit pattern", () => {
+    expect(tLang("id", "Paused at the spend limit. Resume continues it.")).toBe(
+      "Dijeda pada batas spend. Lanjutkan untuk meneruskannya.",
+    );
+  });
 });
