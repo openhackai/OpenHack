@@ -442,6 +442,22 @@ export const ChevronDown = (p: IconProps) => (
   </NucleoSvg>
 );
 
+/** Nucleo UI: outline/18px/Arrows/chevron-maximize-diagonal.svg */
+export const Maximize = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <polyline points="8.25 14.25 3.75 14.25 3.75 9.75" />
+    <polyline points="9.75 3.75 14.25 3.75 14.25 8.25" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Arrows/chevron-minimize-diagonal.svg */
+export const Minimize = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <polyline points="14.75 7.75 10.25 7.75 10.25 3.25" />
+    <polyline points="3.25 10.25 7.75 10.25 7.75 14.75" />
+  </NucleoSvg>
+);
+
 /** OpenHack app: components/ui/nucleo-icons.tsx#IconPlus */
 export const Plus = (p: IconProps) => (
   <NucleoSvg {...p}>

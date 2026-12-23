@@ -384,6 +384,18 @@
       "renderedFrom": "app",
       "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
       "note": "Engagement target glyph on the app Pentesting pages."
+    },
+    "Maximize": {
+      "source": "outline/18px/Arrows/chevron-maximize-diagonal.svg",
+      "sha256": "48e49ab9d263f6a076cd23f84ccda4ce66737b116fb935796d9671bf88c625eb",
+      "renderedFrom": "desktop-nucleo",
+      "note": "Run graph: expand."
+    },
+    "Minimize": {
+      "source": "outline/18px/Arrows/chevron-minimize-diagonal.svg",
+      "sha256": "36994975f32b16283f4e0261a2e492f8277924f39d69795c8c9ec8df1fee57b8",
+      "renderedFrom": "desktop-nucleo",
+      "note": "Run graph: exit the expanded view."
     }
   },
   "appSourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app"
