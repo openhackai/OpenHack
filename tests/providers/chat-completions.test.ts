@@ -176,13 +176,11 @@ test("documented provider billing codes stop while temporary limits remain retry
   expect(noApiBudget).toBeInstanceOf(ProviderBillingSetupError);
   expect(noApiBudget.message).toContain("no API budget configured");
   expect(noApiBudget.message).not.toContain("private source or credential");
-  await stopped(402, {code: "2306"}, "https://api.mistral.ai/v1", "billing or account access");
-  await stopped(402, {message: "unspecified"}, "https://api.together.xyz/v1", "billing or account access");
-  await stopped(402, {message: "unspecified"}, "https://api.fireworks.ai/inference/v1", "billing or account access");
-  await stopped(402, {message: "unspecified"}, "https://api.deepseek.com/v1", "billing or account access");
-  await stopped(402, {message: "unspecified"}, "https://api.morphllm.com/v1", "billing or account access");
-  await stopped(402, {message: "unspecified"}, "https://api.cerebras.ai/v1", "billing or account access");
-  await stopped(402, {message: "unspecified"}, "https://us-api.together.ai/v1", "billing or account access");
+  for (const endpoint of ["https://api.mistral.ai/v1", "https://api.together.xyz/v1", "https://api.fireworks.ai/inference/v1", "https://api.deepseek.com/v1", "https://api.morphllm.com/v1", "https://api.cerebras.ai/v1", "https://us-api.together.ai/v1"]) {
+    const ambiguous = await error(402, {code: 402, message: "unspecified"}, endpoint);
+    expect(ambiguous).toBeInstanceOf(RateLimitError);
+    expect((ambiguous as RateLimitError).reason).toBe("payment_check");
+  }
   await stopped(402, {metadata: {limit_source: "openrouter_credits"}}, "https://openrouter.ai/api/v1", "credits cannot cover");
   await stopped(402, {metadata: {limit_source: "openrouter_key_limit"}}, "https://openrouter.ai/api/v1", "spending limit");
   await stopped(402, {metadata: {reason: "weight_exceeds_budget"}}, "https://openrouter.ai/api/v1", "available credits cannot cover");

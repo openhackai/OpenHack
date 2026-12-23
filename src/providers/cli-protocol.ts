@@ -230,11 +230,9 @@ export async function providerHttpError(response: Response, label: string, endpo
   if (providerBillingQuota(detail))
     return new ProviderStopError(`${label} reports a billing or usage quota restriction. Check credits, payment status, and spending limits, then resume.`);
   if (response.status === 429 || throttled(detail)) return new RateLimitError(retry, inFlightLimit(detail) ? "in_flight" : "rate_limit");
-  if (response.status === 402) {
-    if (["api.anthropic.com", "api.fireworks.ai", "api.together.xyz", "us-api.together.ai", "api.mistral.ai", "api.deepseek.com", "api.morphllm.com", "api.cerebras.ai"].includes(host))
-      return new ProviderStopError(`${label} rejected this request for billing or account access (HTTP 402). Check credits, payment status, and spending limits, then resume.`);
-    return new RateLimitError(retry, "payment_check");
-  }
+  // A bare 402 can also be a temporary in-flight cap. Retry it briefly; the scanner then saves
+  // a partial checkpoint if the provider still has not supplied a specific reason.
+  if (response.status === 402) return new RateLimitError(retry, "payment_check");
   if (response.status === 412 && retry !== undefined) return new RateLimitError(retry);
   const hint = response.status === 401 ? "The API key was rejected. Check it in Settings."
     : response.status === 403 ? "This key lacks access to the model or account. Check provider access."
