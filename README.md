@@ -6,6 +6,8 @@
  </a>
 </p>
 
+[Bahasa Indonesia](README.id.md)
+
 OpenHack is a local AI security scanner. It reviews source code, and it pentests running web apps you are authorized to test. Pick a project or a target, connect your AI provider, and review findings in a browser dashboard or your terminal.
 
 ![OpenHack v2 demo showing onboarding, scanning, and reviewing findings](docs/assets/openhack-v2-demo.gif)
