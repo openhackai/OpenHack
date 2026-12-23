@@ -105,7 +105,7 @@ describe("Codex 0.179.0 nonterminal JSONL errors",()=>{
   test("combined output cap remains enforced",async()=>{
     const dir=await mkdtemp(join(tmpdir(),"codex-cap-"));
     try {
-      await writeFile(join(dir,"codex"),"#!/bin/sh\n" + Bun.which("python3") + " -c 'import sys; sys.stdout.write(\"x\"*(9*1024*1024))'\n",{mode:0o700});
+      await writeFile(join(dir,"codex"),"#!/bin/sh\n" + JSON.stringify(Bun.which("python3")) + " -c 'import sys; sys.stdout.write(\"x\"*(9*1024*1024))'\n",{mode:0o700});
       await expect(runCli({command:"codex",args:[],cwd:dir,env:{PATH:dir},signal:new AbortController().signal,timeoutMs:5000})).rejects.toThrow("output exceeded");
     } finally {await rm(dir,{recursive:true,force:true});}
   });
