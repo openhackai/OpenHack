@@ -314,24 +314,28 @@ function useScanFindings(scan: Report) {
 /** A scan's estimated spend; small scans cost less than a cent. */
 const scanCost = (usd: number) => usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
 
+function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boolean }) {
+  const providerName = useProviderName((scan.provider ?? "openai") as ProviderRef);
+  return (
+    <section className="scan-guardrail-banner" role="status" aria-label="Model guardrail">
+      <CircleAlert size={18} aria-hidden="true" />
+      <div>
+        <strong>Model guardrail prevented complete coverage</strong>
+        <p>{providerName}'s selected model declined part of the source review. OpenHack cannot override the model's guardrails. {hasFindings ? "Saved findings are available; " : "No findings are available to review; "}use another model or provider to review the remaining source.</p>
+        {scan.error && <small>{scan.error}</small>}
+      </div>
+    </section>
+  );
+}
+
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
   const providerName = useProviderName(provider);
   const tokens = scan.usage.input + scan.usage.output;
-  const modelGuardrail = scan.state === "partial" && scan.phase === "Model guardrail stopped source review";
   return (
     <div className="detail-scroll scan-body">
-      {scan.error &&
-        (modelGuardrail ? (
-          <section className="scan-guardrail-banner" role="status" aria-label="Model guardrail">
-            <CircleAlert size={18} aria-hidden="true" />
-            <div>
-              <strong>Model guardrail prevented complete coverage</strong>
-              <p>{providerName}'s selected model declined part of the source review. OpenHack cannot override the model's guardrails. Saved findings are available; use another model or provider to review the remaining source.</p>
-              <small>{scan.error}</small>
-            </div>
-          </section>
-        ) : scan.paused ? (
+      {scan.error && scan.phase !== "Model guardrail stopped source review" &&
+        (scan.paused ? (
           <p className="scan-note" role="status">{scan.error}</p>
         ) : scan.state === "cancelled" ? (
           <p className="scan-note" role="status">
@@ -410,6 +414,7 @@ export function ScanDetail({
   // a pending one can still be rejected. A resumed scan keeps its judged
   // findings in view while it re-checks the rest.
   const running = scan.state === "running";
+  const modelGuardrail = scan.state === "partial" && scan.phase === "Model guardrail stopped source review";
   const listed = (records ?? []).filter(
     (f) => f.validation !== "rejected" && !(running && f.validation === "pending"),
   );
@@ -523,6 +528,11 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
+      {modelGuardrail && (
+        <div className="scan-guardrail-placement">
+          <GuardrailBanner scan={scan} hasFindings={listed.length > 0} />
+        </div>
+      )}
       {scan.state === "running" && scan.providerWait && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
@@ -620,7 +630,9 @@ export function ScanDetail({
                   ? "Each finding shows here once the council has validated and judged it, so nothing you see is later rejected. You can leave this page."
                   : scan.findings.length
                     ? "Every candidate was rejected during validation."
-                    : "This scan didn't report any vulnerabilities."}
+                    : modelGuardrail
+                      ? "The model declined part of the source review, so this scan cannot establish whether the remaining source has vulnerabilities."
+                      : "This scan didn't report any vulnerabilities."}
               </p>
               <Button className="button" onClick={() => setView("overview")}>
                 View progress
