@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import { ChatCompletionsClient, endpointRequest, jsonFromText } from "../../src/providers/chat-completions";
+import { providerHttpError, ProviderBillingSetupError, ProviderCreditError, RateLimitError, ProviderStopError } from "../../src/providers/cli-protocol";
 
 const reply = (message: Record<string, unknown>) => new Response(JSON.stringify({
   choices: [{ finish_reason: "stop", message }], usage: { prompt_tokens: 10, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 4 } },
@@ -69,9 +70,138 @@ test("an endpoint without structured output gets the schema in the prompt instea
   expect(bodies[1].messages.at(-1).content).toContain("JSON schema");
 });
 
+test("Cerebras sends tools with a prompt schema without combining response_format", async () => {
+  const bodies: Record<string, any>[] = [];
+  const client = new ChatCompletionsClient("key", "gpt-oss-120b", "https://api.cerebras.ai/v1", "Cerebras", async (_url, init) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return reply({content: '{"verdict":"fixed"}'});
+  });
+  expect(await client.run(agent().options)).toEqual({verdict: "fixed"});
+  expect(bodies[0]?.tools).toHaveLength(4);
+  expect(bodies[0]?.response_format).toBeUndefined();
+  expect(bodies[0]?.messages.at(-1).content).toContain("JSON schema");
+});
+
+test("two in-flight structured-output refusals both retry with prompt schemas", async () => {
+  let arrivals = 0;
+  let release!: () => void;
+  const bothSent = new Promise<void>(resolve => { release = resolve; });
+  const bodies: Record<string, any>[] = [];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async (_url, init) => {
+    const body = JSON.parse(String(init.body));
+    bodies.push(body);
+    if (body.response_format) {
+      if (++arrivals === 2) release();
+      await bothSent;
+      return new Response("{}", {status: 400});
+    }
+    return reply({content: '{"verdict":"fixed"}'});
+  });
+  expect(await Promise.all([client.run(agent().options), client.run(agent().options)])).toEqual([{verdict: "fixed"}, {verdict: "fixed"}]);
+  expect(bodies.filter(body => body.response_format)).toHaveLength(2);
+  expect(bodies.filter(body => !body.response_format)).toHaveLength(2);
+});
+
+test("a model that wraps its answer corrects the schema before the scan fails", async () => {
+  const bodies: any[] = [];
+  const replies = [reply({ content: '{"project_model":{"verdict":"safe"}}' }), reply({ content: '{"verdict":"safe"}' })];
+  const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async (_url, init) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return replies.shift()!;
+  });
+  const run = agent();
+  expect(await client.run(run.options)).toEqual({ verdict: "safe" });
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1].tool_choice).toBe("none");
+  expect(bodies[1].messages.at(-1).content).toContain("do not wrap it in another property");
+  expect(run.usage).toHaveLength(2);
+});
+
 test("provider errors never echo the response body", async () => {
   const client = new ChatCompletionsClient("key", "model-x", "https://gateway.test/v1", "Gateway", async () => new Response("secret source text", { status: 401 }));
-  await expect(client.run(agent().options)).rejects.toThrow(/^Gateway HTTP 401\. Check the API key\.$/);
+  await expect(client.run(agent().options)).rejects.toThrow(/^Gateway HTTP 401\. The API key was rejected\. Check it in Settings\.$/);
+});
+
+test("HTTP failures distinguish temporary limits, funds, and unaffordable requests without leaking provider text", async () => {
+  const secret = "private source or credential";
+  const ambiguous = await providerHttpError(new Response(JSON.stringify({error: {message: secret}}), {status: 402, headers: {"retry-after": "17"}}), "Gateway");
+  expect(ambiguous).toBeInstanceOf(RateLimitError);
+  expect((ambiguous as RateLimitError).reason).toBe("payment_check");
+  expect((ambiguous as RateLimitError).retryAfterMs).toBe(17000);
+  const funds = await providerHttpError(new Response(JSON.stringify({error: {reason: "insufficient_balance", message: secret}}), {status: 402}), "Gateway");
+  expect(funds).toBeInstanceOf(ProviderCreditError);
+  expect(funds.message).toContain("out of credits");
+  const anthropicFunds = await providerHttpError(Response.json({error: {type: "invalid_request_error", message: `Your credit balance is too low to access the Anthropic API. ${secret}`}}, {status: 400}), "Anthropic");
+  expect(anthropicFunds).toBeInstanceOf(ProviderCreditError);
+  expect(anthropicFunds.message).not.toContain(secret);
+  const openRouterFunds = await providerHttpError(Response.json({error: {code: 402, message: `Insufficient credits. ${secret}`}}, {status: 402}), "OpenRouter");
+  expect(openRouterFunds).toBeInstanceOf(ProviderCreditError);
+  expect(openRouterFunds.message).not.toContain(secret);
+  const ceiling = await providerHttpError(new Response(JSON.stringify({error: {message: `This request requires more credits, or fewer max_tokens. ${secret}`}}), {status: 402}), "Gateway");
+  expect(ceiling).toBeInstanceOf(ProviderCreditError);
+  expect(ceiling.message).toContain("available credits cannot cover");
+  const throttle = await providerHttpError(new Response(JSON.stringify({error: {metadata: {reason: "in_flight_budget_exhausted"}, message: secret}}), {status: 402}), "Gateway");
+  expect(throttle).toBeInstanceOf(RateLimitError);
+  expect((throttle as RateLimitError).reason).toBe("in_flight");
+  const spend = await providerHttpError(new Response(JSON.stringify({error: {reason: "monthly_spend_limit_exceeded", message: secret}}), {status: 402}), "Gateway");
+  expect(spend).toBeInstanceOf(ProviderStopError);
+  expect(spend.message).toContain("spending limit");
+  const plan = await providerHttpError(new Response(JSON.stringify({error: {reason: "paid_plan_required", message: secret}}), {status: 402}), "Gateway");
+  expect(plan).toBeInstanceOf(ProviderStopError);
+  expect(plan.message).toContain("paid plan");
+  const suspended = await providerHttpError(new Response(JSON.stringify({error: {code: "PRECONDITION_FAILED", message: `Account suspended after reaching its spending limit. ${secret}`}}), {status: 412}), "Fireworks AI");
+  expect(suspended).toBeInstanceOf(ProviderStopError);
+  expect(suspended.message).toContain("Check available credits");
+  expect(suspended.message).toContain("spending limit");
+  const other412 = await providerHttpError(new Response(JSON.stringify({error: {message: secret}}), {status: 412}), "Gateway");
+  expect(other412).toBeInstanceOf(ProviderStopError);
+  expect(other412.message).toContain("account status and billing");
+  for (const error of [ambiguous, funds, anthropicFunds, openRouterFunds, ceiling, throttle, spend, plan, suspended, other412]) expect(error.message).not.toContain(secret);
+});
+
+test("documented provider billing codes stop while temporary limits remain retryable", async () => {
+  const error = async (status: number, detail: unknown, endpoint: string) => providerHttpError(Response.json({error: detail}, {status}), "Provider", endpoint);
+  const stopped = async (status: number, detail: unknown, endpoint: string, reason: string) => {
+    const result = await error(status, detail, endpoint);
+    expect(result).toBeInstanceOf(ProviderStopError);
+    expect(result.message).toContain(reason);
+  };
+  await stopped(429, {code: "credit_balance_exhausted"}, "https://api.openai.com/v1", "out of credits");
+  await stopped(429, {code: "insufficient_quota"}, "https://api.openai.com/v1", "billing or usage quota");
+  await stopped(429, {code: "project_spend_limit_exceeded"}, "https://api.openai.com/v1", "spending limit");
+  await stopped(402, {type: "billing_error"}, "https://api.anthropic.com/v1", "billing or usage quota");
+  await stopped(402, {code: "2308", type: "billing_wallet_depleted"}, "https://api.mistral.ai/v1", "out of credits");
+  await stopped(402, {code: "2313"}, "https://api.mistral.ai/v1", "spending limit");
+  await stopped(402, {code: 2306, message: "private source or credential"}, "https://api.mistral.ai/v1", "paid plan or pay-as-you-go");
+  expect(await error(402, {code: 402, message: "unspecified"}, "https://api.mistral.ai/v1")).toBeInstanceOf(RateLimitError);
+  const noApiBudget = await error(402, {code: "2314", type: "billing_no_api_budget_configured", message: "private source or credential"}, "https://api.mistral.ai/v1");
+  expect(noApiBudget).toBeInstanceOf(ProviderBillingSetupError);
+  expect(noApiBudget.message).toContain("no API budget configured");
+  expect(noApiBudget.message).not.toContain("private source or credential");
+  for (const endpoint of ["https://api.together.xyz/v1", "https://api.fireworks.ai/inference/v1", "https://api.deepseek.com/v1", "https://api.morphllm.com/v1", "https://api.cerebras.ai/v1", "https://us-api.together.ai/v1"]) {
+    const ambiguous = await error(402, {code: 402, message: "unspecified"}, endpoint);
+    expect(ambiguous).toBeInstanceOf(RateLimitError);
+    expect((ambiguous as RateLimitError).reason).toBe("payment_check");
+  }
+  await stopped(402, {metadata: {limit_source: "openrouter_credits"}}, "https://openrouter.ai/api/v1", "credits cannot cover");
+  await stopped(402, {metadata: {limit_source: "openrouter_key_limit"}}, "https://openrouter.ai/api/v1", "spending limit");
+  await stopped(402, {metadata: {reason: "weight_exceeds_budget"}}, "https://openrouter.ai/api/v1", "available credits cannot cover");
+  const temporary = await error(429, {code: "rate_limit_exceeded"}, "https://api.openai.com/v1");
+  expect(temporary).toBeInstanceOf(RateLimitError);
+  const inFlight = await error(402, {metadata: {reason: "in_flight_budget_exhausted"}}, "https://openrouter.ai/api/v1");
+  expect(inFlight).toBeInstanceOf(RateLimitError);
+  expect((inFlight as RateLimitError).reason).toBe("in_flight");
+  expect(await error(402, {message: "unspecified"}, "https://openrouter.ai/api/v1")).toBeInstanceOf(RateLimitError);
+});
+
+test("a compatible endpoint does not retry a billing 429 as a rate limit", async () => {
+  let calls = 0;
+  const client = new ChatCompletionsClient("key", "model-x", "https://api.openai.com/v1", "OpenAI", async () => {
+    calls++;
+    return Response.json({error: {code: "organization_spend_limit_exceeded", message: "private provider data"}}, {status: 429});
+  });
+  await expect(client.run(agent().options)).rejects.toThrow("spending limit");
+  expect(calls).toBe(1);
 });
 
 test("keys go where the endpoint wants them", async () => {

@@ -1,5 +1,4 @@
 import { Button } from "./controls/Button";
-import { Checkbox } from "./controls/Checkbox";
 import { Select } from "./controls/Select";
 import { Textarea } from "./controls/Textarea";
 import { Tooltip } from "./controls/Tooltip";
@@ -109,7 +108,6 @@ export function FindingsInbox({
   listHref,
   groupBy,
   searchPlaceholder = "Find a finding…",
-  initialOpenClosed = "open",
   onSaved,
   loadMissing = false,
   showScanLink = true,
@@ -125,7 +123,6 @@ export function FindingsInbox({
   listHref: string;
   groupBy: GroupBy;
   searchPlaceholder?: string;
-  initialOpenClosed?: OpenClosed;
   onSaved: (finding: InboxFinding) => Promise<void>;
   /** Fetch a selected finding that is not in `findings` (older scans). */
   loadMissing?: boolean;
@@ -143,8 +140,8 @@ export function FindingsInbox({
   // Search and filters live in the URL, so a refresh keeps the same list.
   const [query, setQuery] = useUrlState("search", "");
   const [severity, setSeverity] = useUrlState("severity", "all");
-  const [stateParam, setOpenClosed] = useUrlState("state", initialOpenClosed);
-  const openClosed = (["open", "closed", "all"].includes(stateParam) ? stateParam : initialOpenClosed) as OpenClosed;
+  const [stateParam, setOpenClosed] = useUrlState("state", "all");
+  const openClosed = (["open", "closed", "all"].includes(stateParam) ? stateParam : "all") as OpenClosed;
   // Off by default: uncertain findings are still worth a look.
   const [validatedParam, setValidatedParam] = useUrlState("validated", "");
   const validatedOnly = validatedParam === "1";
@@ -384,30 +381,18 @@ export function FindingsInbox({
         </label>
         <div className="inbox-filters">
           <div className="inbox-tabs" role="group" aria-label="Status">
-            {(["open", "closed", "all"] as const).map((value) => (
+            {(["open", "closed"] as const).map((value) => (
               <button
                 key={value}
                 type="button"
                 aria-pressed={openClosed === value}
-                onClick={() => setOpenClosed(value)}
+                onClick={() => setOpenClosed(openClosed === value ? "all" : value)}
               >
-                {value === "open"
-                  ? "Open"
-                  : value === "closed"
-                    ? "Closed"
-                    : "All"}
+                {value === "open" ? "Open" : "Closed"}
               </button>
             ))}
           </div>
           <div className="inbox-filters-end">
-            <label className="checkbox-label inbox-validated">
-              <Checkbox
-                checked={validatedOnly}
-                onCheckedChange={(checked) => setValidatedParam(checked ? "1" : "")}
-                aria-label="Show only validated findings"
-              />
-              Validated
-            </label>
             <Select
               className="inbox-severity"
               aria-label="Filter severity"
@@ -421,6 +406,8 @@ export function FindingsInbox({
                 { value: "low", label: "Low" },
               ]}
             />
+            <button type="button" className="inbox-validated" aria-pressed={validatedOnly}
+              aria-label="Show only validated findings" onClick={() => setValidatedParam(validatedOnly ? "" : "1")}>Validated</button>
           </div>
         </div>
         <div className="inbox-groups" ref={listRef}>

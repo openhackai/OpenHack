@@ -226,10 +226,83 @@ test("resume retains the saved source assignment plan", async () => {
       if(o.name.includes("2/") && fail)throw Error("retry fixture");
       return o.schema.parse(withReviews(o.name==="Recon"?recon:{findings:[]},o.prompt));
     }};
-    const run=()=>scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const run=()=>scan({report,store,client,steps:2,workers:4,limits:{transientRetryDelayMs:0},signal:AbortSignal.timeout(2000),onChange(){}});
     await run();expect(report.state).toBe("partial");
     const first=report.execution!.tasks.find(t=>t.role==="research")!;
     first.segments!.reverse();const saved=JSON.stringify(first.segments);
     fail=false;await run();expect(report.state).toBe("complete");expect(JSON.stringify(first.segments)).toBe(saved);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("a source review that fails a transient error is retried within the run and can still complete", async () => {
+  const root = await mkdtemp(join(tmpdir(),"openhack-transient-"));
+  try {
+    for (let i=0;i<4;i++) await writeFile(join(root,`source-${i}.ts`),"export const safe = true;");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    const failures=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      // Each non-Recon task fails once with a non-rate-limit, non-deterministic error, then succeeds on retry.
+      if(o.name!=="Recon"){ const n=failures.get(o.name)??0; if(n<1){failures.set(o.name,n+1); throw new Error("Subscription CLI request timed out.");}}
+      return o.schema.parse(withReviews(o.name==="Recon"?recon:{findings:[]},o.prompt));
+    }};
+    await scan({report,store,client,steps:2,workers:4,limits:{transientRetryDelayMs:0},signal:AbortSignal.timeout(4000),onChange(){}});
+    // Every review failed once but was re-queued and retried, so coverage is complete rather than partial.
+    expect(report.state).toBe("complete");
+    expect([...failures.values()].every(n=>n===1)).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("a review that keeps failing a retryable error is retried a bounded number of times, never an infinite loop", async () => {
+  const root = await mkdtemp(join(tmpdir(),"openhack-transient-cap-"));
+  try {
+    for (let i=0;i<3;i++) await writeFile(join(root,`source-${i}.ts`),"export const safe = true;");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    const attempts=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      if(o.name!=="Recon"){ attempts.set(o.name,(attempts.get(o.name)??0)+1); throw new Error("Subscription CLI request timed out."); }
+      return o.schema.parse(withReviews(recon,o.prompt));
+    }};
+    await scan({report,store,client,steps:2,workers:4,limits:{transientRetryDelayMs:0},signal:AbortSignal.timeout(4000),onChange(){}});
+    // Every review failed, so the scan ends failed; the point here is the retry count is bounded.
+    expect(report.state).toBe("failed");
+    // One initial try plus at most two retries: a persistent failure is bounded, never an infinite loop.
+    expect(attempts.size).toBeGreaterThan(0);
+    expect([...attempts.values()].every(n=>n<=3)).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("an isolation or native-tool failure is never retried and fails the scan at once", async () => {
+  const root = await mkdtemp(join(tmpdir(),"openhack-noretry-"));
+  try {
+    for (let i=0;i<2;i++) await writeFile(join(root,`source-${i}.ts`),"export const safe = true;");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    const attempts=new Map<string,number>();
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      if(o.name!=="Recon"){ attempts.set(o.name,(attempts.get(o.name)??0)+1); throw new Error("OpenCode attempted a native tool action. The scan was stopped."); }
+      return o.schema.parse(withReviews(recon,o.prompt));
+    }};
+    await scan({report,store,client,steps:2,workers:4,limits:{transientRetryDelayMs:0},signal:AbortSignal.timeout(4000),onChange(){}});
+    // A deterministic security stop is not retried: each such task runs exactly once.
+    expect([...attempts.values()].every(n=>n===1)).toBe(true);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("a rate-limited review honors the provider's Retry-After and retries beyond the transient cap", async () => {
+  const root = await mkdtemp(join(tmpdir(),"openhack-retryafter-"));
+  try {
+    for (let i=0;i<2;i++) await writeFile(join(root,`source-${i}.ts`),"export const safe = true;");
+    const report=newReport(root,"test"), store=new Store(root, join(root, ".openhack"));
+    const attempts=new Map<string,number>();
+    // A rate-limit error carrying a tiny Retry-After (10ms): succeeds on the 5th try — past the transient cap of 2,
+    // proving rate-limit retries are more patient and that the carried wait is accepted.
+    class FakeRateLimit extends Error { retryAfterMs=10; constructor(){super("Provider rate limit or in-flight budget exceeded.");} }
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      if(o.name!=="Recon"){ const n=(attempts.get(o.name)??0)+1; attempts.set(o.name,n); if(n<5) throw new FakeRateLimit(); }
+      return o.schema.parse(withReviews(o.name==="Recon"?recon:{findings:[]},o.prompt));
+    }};
+    await scan({report,store,client,steps:2,workers:4,signal:AbortSignal.timeout(8000),onChange(){}});
+    expect(report.state).toBe("complete");
+    // Each review was retried past the transient limit (5 tries), which only the rate-limit path allows.
+    expect([...attempts.values()].some(n=>n>=5)).toBe(true);
   } finally {await rm(root,{recursive:true,force:true});}
 });
