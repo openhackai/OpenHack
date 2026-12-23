@@ -187,14 +187,24 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
   if (!response.ok) { await response.body?.cancel().catch(() => {});
     throw (response.status === 401 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
-  const model = z.object({ id: z.string(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional(),
-    capabilities: z.array(z.string()).optional(), info: z.object({ name: z.string().optional() }).passthrough().optional() }).passthrough();
+  const model = z.object({ id: z.string(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional() }).passthrough();
   const body = z.union([z.object({ data: z.array(model) }), z.array(model)]).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
   const listed = Array.isArray(body.data) ? body.data : body.data.data;
+  if (aimlapi) {
+    // Catalog rows for other API types can have different metadata shapes. Inspect
+    // each chat row independently so one malformed entry cannot hide the list.
+    const details = z.object({ capabilities: z.array(z.string()), info: z.object({ name: z.string().optional() }).nullable().optional() }).passthrough();
+    return listed.flatMap(item => {
+      if (item.type !== "openai/chat-completions") return [];
+      const parsed = details.safeParse(item);
+      if (!parsed.success || !parsed.data.capabilities.includes("tools")) return [];
+      return [{ id: item.id, label: parsed.data.info?.name || item.id }];
+    }).sort((a, b) => a.id.localeCompare(b.id));
+  }
   const host = endpointHost(endpoint);
   const together = ["together.xyz", "together.ai"].some(domain => host === domain || host.endsWith(`.${domain}`));
-  const choices = listed.filter(item => aimlapi ? item.type === "openai/chat-completions" && item.capabilities?.includes("tools") : !together || !item.type || item.type === "chat");
+  const choices = listed.filter(item => !together || !item.type || item.type === "chat");
   // Together's catalog also includes old chat models that no longer have a serverless route.
   // Put a current, verified serverless model first so an untouched picker can run a scan.
   // Keep the rest available for accounts with dedicated endpoints and explicit selections.
@@ -202,7 +212,7 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
     Number(b.id === "deepseek-ai/DeepSeek-V4.1-Flash-1214") - Number(a.id === "deepseek-ai/DeepSeek-V4.1-Flash-1214") ||
     (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id));
   else choices.sort((a, b) => a.id.localeCompare(b.id));
-  return choices.map(item => ({ id: item.id, label: aimlapi ? item.info?.name || item.id : together ? item.display_name || item.id : item.id }));
+  return choices.map(item => ({ id: item.id, label: together ? item.display_name || item.id : item.id }));
 }
 
 async function inTempDirectory<T>(run: (cwd: string) => Promise<T>): Promise<T> {

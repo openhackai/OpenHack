@@ -153,6 +153,20 @@ test("custom endpoints still accept an OpenAI-shaped model list", async () => {
     .toEqual([{id: "gateway-model", label: "gateway-model"}]);
 });
 
+test("provider-specific metadata on one row does not reject another custom endpoint's catalog", async () => {
+  const endpoint = { id: "g", name: "Gateway", baseUrl: "https://gateway.example.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:g", { endpoint, key: "fixture-key", request: async () => Response.json({ data: [
+    { id: "valid" },
+    { id: "object-capabilities", capabilities: { tools: true } },
+    { id: "null-info", info: null },
+  ] }) });
+  expect(models).toEqual([
+    { id: "null-info", label: "null-info" },
+    { id: "object-capabilities", label: "object-capabilities" },
+    { id: "valid", label: "valid" },
+  ]);
+});
+
 const aimlapi = { id: "a", name: "AI/ML API", baseUrl: "https://api.aimlapi.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
 
 test("AI/ML API shows only tool-capable Chat Completions models with catalog names", async () => {
@@ -163,11 +177,13 @@ test("AI/ML API shows only tool-capable Chat Completions models with catalog nam
       { id: "chat-z", type: "openai/chat-completions", capabilities: ["tools"], info: { name: "Z Chat" } },
       { id: "chat-a", type: "openai/chat-completions", capabilities: ["tools", "streaming"], info: { name: "A Chat" } },
       { id: "no-tools", type: "openai/chat-completions", capabilities: ["streaming"] },
+      { id: "bad-capabilities", type: "openai/chat-completions", capabilities: { tools: true } },
+      { id: "null-info", type: "openai/chat-completions", capabilities: ["tools"], info: null },
       { id: "image", type: "openai/image-generations", capabilities: ["tools"] },
       { id: "unknown", capabilities: ["tools"] },
     ] });
   } });
-  expect(models).toEqual([{ id: "chat-a", label: "A Chat" }, { id: "chat-z", label: "Z Chat" }]);
+  expect(models).toEqual([{ id: "chat-a", label: "A Chat" }, { id: "chat-z", label: "Z Chat" }, { id: "null-info", label: "null-info" }]);
   const lookalike = { ...aimlapi, baseUrl: "https://api.aimlapi.com.example/v1" };
   const other = await listProviderModels("custom:a", { endpoint: lookalike, key: "k", request: async url => {
     expect(url).toBe("https://api.aimlapi.com.example/v1/models");
