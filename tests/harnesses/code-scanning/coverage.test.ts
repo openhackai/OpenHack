@@ -395,6 +395,40 @@ test("an earlier unreported defect is kept when a retry reports a different defe
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
+test("a normal retry can clear a carried defect once it reports it accounted for", async () => {
+  const root=await mkdtemp(join(tmpdir(),"openhack-review-accounted-retry-"));
+  try {
+    await writeFile(join(root,"a.ts"),"export const a = true;");
+    await writeFile(join(root,"b.ts"),"export const b = true;");
+    const report=newReport(root,"test"), attempts=new Map<string,number>(); let recoverCalls=0;
+    const earlierReason="The a.ts review described a missing authorization guard.";
+    const finding={title:"Missing authorization guard",severity:"medium" as const,cwe:"CWE-862",file:"a.ts",line:1,endLine:1,
+      evidence:"export const a = true;",summary:"No guard",dataFlow:"a.ts entry",impact:"Unauthorized access",remediation:"Add a guard"};
+    const client:AgentClient={async run<T>(o:AgentOptions<T>){
+      await o.beforeRequest?.(); o.onFinish?.("completed");
+      if(o.name==="Recon")return o.schema.parse(recon);
+      if(o.name.startsWith("Recover ")){ recoverCalls++; return o.schema.parse({findings:[],reviews:reviewed(o.prompt)}); }
+      if(["Advocacy","Validation","Judgment"].includes(o.name))return o.schema.parse({verdict:"rejected",severity:"medium",reason:"Fixture"});
+      const attempt=(attempts.get(o.name)??0)+1; attempts.set(o.name,attempt);
+      const reviews=reviewed(o.prompt);
+      expect(reviews.length).toBe(2);
+      if(attempt===1)return o.schema.parse({findings:[],reviews:[{...reviews[0]!,defect:"unreported",reason:earlierReason}]});
+      expect(o.prompt).toContain(earlierReason);
+      return o.schema.parse({findings:[finding],reviews:[
+        {...reviews[0]!,defect:"reported",outstanding:"accounted",reason:"Filed the described defect."},
+        {...reviews[1]!,defect:"none",outstanding:"none"},
+      ]});
+    }};
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:2,workers:4,signal:AbortSignal.timeout(2000),onChange(){}});
+    const e=report.execution!;
+    expect(report.state).toBe("complete");
+    expect(recoverCalls).toBe(0);
+    expect(e.tasks.filter(t=>t.recoveryOf)).toEqual([]);
+    expect(e.tasks.filter(t=>t.role==="research").every(t=>t.state==="complete")).toBe(true);
+    expect(report.findings.map(f=>f.title)).toEqual(["Missing authorization guard"]);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
 test("a resumed recovery can clear its earlier unreported defect by reporting it", async () => {
   const root=await mkdtemp(join(tmpdir(),"openhack-review-resume-recovery-"));
   try {

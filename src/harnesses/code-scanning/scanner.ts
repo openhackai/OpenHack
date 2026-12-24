@@ -423,14 +423,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             const latest = matches[0]!;
             const carriedDefect = earlier?.status === "reviewed" && earlier.defect === "unreported";
             const latestOutstanding = "outstanding" in latest ? latest.outstanding : undefined;
-            const recoveryAccounted = !!task.recoveryOf && latest.status === "reviewed" && latest.defect === "reported" && latestOutstanding === "accounted";
+            const outstandingAccounted = latest.status === "reviewed" && latest.defect === "reported" && latestOutstanding === "accounted";
             // A retry must not erase a defect a previous attempt described but
             // never filed, even if the retry now claims there is nothing to report
-            // or reports a different defect in the same segment. A recovery agent
-            // may clear it only when its retry explicitly reports that the listed
-            // outstanding defect was accounted for, since a recovery task cannot
-            // spawn another recovery on resume.
-            if (carriedDefect && !recoveryAccounted) {
+            // or reports a different defect in the same segment. Any retry may
+            // clear it only when it explicitly reports the defect and confirms
+            // that the listed outstanding defect was accounted for.
+            if (carriedDefect && !outstandingAccounted) {
               const retryAssessment = latest.status === "reviewed" && latest.defect !== "none" && latest.reason !== earlier!.reason
                 ? `\nRetry assessment: ${latest.reason}`
                 : "";
