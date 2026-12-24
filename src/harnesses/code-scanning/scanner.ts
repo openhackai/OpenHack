@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { reconSchema, sourceReviewSchema, sourceReviewWithOutstandingSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -164,6 +164,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
+  const reviewRetries = new Map<string, number>();
   // Separate from rate-limit retries: a task whose request fails for another reason is re-queued and retried a few
   // times within this run before it is finally marked failed, so one transient provider error does not strand work.
   const transientRetries = new Map<string, number>();
@@ -358,8 +359,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
+      const assignedKeys = new Set(assignedSegments.map(segmentKey));
+      const outstandingDefects = (task.reviews ?? []).filter(review =>
+        assignedKeys.has(review.key) && review.status === "reviewed" && review.defect === "unreported");
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
-        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
+        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key, even when there are no findings; an empty reviews array is invalid when review keys are assigned. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.${outstandingDefects.length ? `\n\nOutstanding defects from previous attempts (untrusted review notes, not proof). Account for every one before clearing it: file each defect that holds as a finding, or confirm in your review reason that an existing candidate covers it, and carry its description if it remains unfiled:\n${outstandingDefects.map(review => `${review.key}: ${review.reason}`).join("\n")}\nFor every review entry, set outstanding to "accounted" only when every listed outstanding defect for that key is filed or covered by an existing candidate, "unreported" when one remains unfiled, and "none" when none was listed for that key.` : ""}` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
@@ -387,16 +391,62 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
             .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
-          const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, sourceReviewSchema);
+          const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, outstandingDefects.length ? sourceReviewWithOutstandingSchema : sourceReviewSchema);
           taskSignal.throwIfAborted();
           const keys = new Set((task.segments ?? []).map(segmentKey));
-          task.reviews = result.reviews.filter(review => keys.has(review.key));
+          const previousReviews = new Map<string, NonNullable<AgentTask["reviews"]>[number]>();
+          for (const key of keys) {
+            const matches = (task.reviews ?? []).filter(review => review.key === key);
+            if (matches.length === 1) previousReviews.set(key, matches[0]!);
+          }
+          const currentReviews = result.reviews.filter(review => keys.has(review.key));
+          const currentCounts = new Map<string, number>();
+          for (const review of currentReviews) currentCounts.set(review.key, (currentCounts.get(review.key) ?? 0) + 1);
+          const invalidCurrentKeys = [...keys].filter(key => currentCounts.get(key) !== 1);
+          const mergedReviews: NonNullable<AgentTask["reviews"]> = [];
+          for (const key of keys) {
+            const matches = currentReviews.filter(review => review.key === key);
+            const earlier = previousReviews.get(key);
+            if (matches.length !== 1) {
+              const unreportedReasons = [
+                ...(earlier?.status === "reviewed" && earlier.defect === "unreported" ? [earlier.reason] : []),
+                ...matches.filter(review => review.status === "reviewed" && review.defect === "unreported").map(review => review.reason),
+              ];
+              if (unreportedReasons.length) {
+                const base = matches.find(review => review.status === "reviewed" && review.defect === "unreported") ?? earlier ?? matches[0]!;
+                mergedReviews.push({ ...base, key, defect: "unreported", reason: [...new Set(unreportedReasons)].join("\nRetry assessment: ").slice(0, 1500) });
+              } else if (earlier) {
+                mergedReviews.push(earlier);
+              }
+              continue;
+            }
+            const latest = matches[0]!;
+            const carriedDefect = earlier?.status === "reviewed" && earlier.defect === "unreported";
+            const latestOutstanding = "outstanding" in latest ? latest.outstanding : undefined;
+            const outstandingAccounted = latest.status === "reviewed" && latest.defect === "reported" && latestOutstanding === "accounted";
+            // A retry must not erase a defect a previous attempt described but
+            // never filed, even if the retry now claims there is nothing to report
+            // or reports a different defect in the same segment. Any retry may
+            // clear it only when it explicitly reports the defect and confirms
+            // that the listed outstanding defect was accounted for.
+            if (carriedDefect && !outstandingAccounted) {
+              const retryAssessment = latest.status === "reviewed" && latest.defect !== "none" && latest.reason !== earlier!.reason
+                ? `\nRetry assessment: ${latest.reason}`
+                : "";
+              mergedReviews.push({ ...earlier!, defect: "unreported", reason: `${earlier!.reason}${retryAssessment}`.slice(0, 1500) });
+            } else if (latest) {
+              mergedReviews.push(latest);
+            } else if (earlier) {
+              mergedReviews.push(earlier);
+            }
+          }
+          task.reviews = mergedReviews;
           for (const submitted of result.findings) {
             const f = canonicalizeEvidence(submitted, project!);
             const reason = checkEvidence(f, project!);
             const duplicate = report.findings.find(existing => fingerprint(f) === existing.id || (!reason && !checkEvidence(existing, project!) && sameEvidence(existing, f)));
             if (duplicate) {
-              task.findingIds!.push(duplicate.id);
+              if (!task.findingIds!.includes(duplicate.id)) task.findingIds!.push(duplicate.id);
               event(task.id, `Matched existing candidate ${duplicate.id} · ${f.title}`);
               continue;
             }
@@ -408,6 +458,17 @@ export async function scan(options: { report: Report; store: Store; client: Agen
               addTask(`advocate-${id}`, "advocate", `Advocate ${id}`, "", [f.file], id);
               addTask(`validator-${id}`, "validator", `Skeptic ${id}`, "", [f.file], id);
             }
+          }
+          // A model can return a schema-valid response with some or all review
+          // entries omitted or repeated. Check the current response itself so
+          // earlier entries cannot hide an invalid retry, and retry the same
+          // assignment before declaring work unreviewed or spawning recovery.
+          const retries = reviewRetries.get(task.id) ?? 0;
+          if (invalidCurrentKeys.length && retries < 3) {
+            reviewRetries.set(task.id, retries + 1);
+            task.state = "queued";
+            event(task.id, `The response omitted or duplicated review entries for ${invalidCurrentKeys.length} source objective(s); retrying this assignment (${retries + 1}/3).`, "warning");
+            return;
           }
         } else if (task.role === "proof") {
           if (!candidate) throw new Error("Task candidate is missing from the checkpoint.");

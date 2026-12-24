@@ -27,10 +27,24 @@ export const huntSchema = z.object({ findings: z.array(candidateSchema).max(12) 
  * defect sends the segment to a recovery agent that files it.
  */
 export const reviewDefects = ["none", "reported", "unreported"] as const;
-const segmentReviewSchema = z.object({ key: z.string(), status: z.enum(["reviewed", "unreviewed"]), reason: z.string().min(1).max(1500) });
+export const reviewOutstanding = ["none", "accounted", "unreported"] as const;
+const segmentReviewSchema = z.object({
+  key: z.string().describe("Exact REVIEW KEY supplied for the source segment."),
+  status: z.enum(["reviewed", "unreviewed"]),
+  reason: z.string().min(1).max(1500),
+});
 /** What a research agent returns. `defect` is required of the model. */
 export const sourceReviewSchema = huntSchema.extend({
-  reviews: z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects) })).max(32),
+  reviews: z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects) })).max(32)
+    .describe("Exactly one entry for every assigned REVIEW KEY, even when findings is empty."),
+});
+/** Research retries that must also account for an earlier unfiled defect. */
+export const sourceReviewWithOutstandingSchema = huntSchema.extend({
+  reviews: z.array(segmentReviewSchema.extend({
+    defect: z.enum(reviewDefects),
+    outstanding: z.enum(reviewOutstanding)
+      .describe('Set to "accounted" only when every outstanding prior defect listed for this key was filed as a finding or is covered by an existing candidate; "unreported" when one remains unfiled; "none" when none was listed for this key.'),
+  })).max(32).describe("Exactly one entry for every assigned REVIEW KEY. Also report whether any outstanding prior defect was accounted for."),
 });
 /** Reviews as stored; checkpoints written before `defect` existed lack it. */
 const storedReviewsSchema = z.array(segmentReviewSchema.extend({ defect: z.enum(reviewDefects).optional() })).max(32);
