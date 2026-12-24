@@ -79,7 +79,7 @@ test("each scan role uses its selected model, while omitted roles use the scan m
 });
 
 for (const mode of ["single model", "model council"] as const) {
-  test(`${mode} retries an incomplete source answer before marking coverage partial`, async () => {
+  test(`${mode} recovers incomplete broad reviews with focused retries`, async () => {
     const {home, project} = await fixture();
     const calls: Array<{provider: string; model: string; name: string; keys: string[]}> = [];
     const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
@@ -94,12 +94,15 @@ for (const mode of ["single model", "model council"] as const) {
     const finished = await app.waitForScan(started.id);
     expect(finished.state).toBe("complete");
     expect(coverageSummary(finished).limited).toBe(0);
-    expect(finished.execution?.tasks.filter(task => task.role === "research" && task.recoveryOf)).toHaveLength(0);
-    const initial = calls.filter(call => !call.name.endsWith("completion"));
-    const completions = calls.filter(call => call.name.endsWith("completion"));
-    expect(initial.length).toBeGreaterThan(0);
-    expect(completions).toHaveLength(initial.length);
-    expect(completions.map(call => call.keys).sort()).toEqual(initial.map(call => call.keys).sort());
+    const broad = calls.filter(call => !call.name.startsWith("Recover"));
+    const recoveries = calls.filter(call => call.name.startsWith("Recover") && !call.name.endsWith("completion"));
+    const completions = calls.filter(call => call.name.startsWith("Recover") && call.name.endsWith("completion"));
+    expect(broad.length).toBeGreaterThan(0);
+    expect(finished.execution?.tasks.some(task => task.role === "research" && task.recoveryOf)).toBe(true);
+    expect(recoveries.length).toBeGreaterThan(0);
+    expect(completions).toHaveLength(recoveries.length);
+    expect(recoveries.every(call => call.keys.length === 1)).toBe(true);
+    expect(completions.map(call => call.keys).sort()).toEqual(recoveries.map(call => call.keys).sort());
     expect(calls.every(call => call.provider === (roleModels ? "morph" : "openai") && call.model === (roleModels ? "hunter-model" : "primary-model"))).toBe(true);
   });
 }

@@ -434,7 +434,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             const review = accepted.get(segmentKey(segment));
             return (review?.status !== "reviewed" && !(review?.status === "unreviewed" && isModelGuardrailReview(review.reason))) || review?.defect === "unreported";
           });
-          if (missing.length) {
+          // A broad assignment may contain more distinct defects than its
+          // twelve-candidate result can hold. Keep its unfinished segments on
+          // the focused recovery path; retry output completion only when this
+          // task already owns a single segment.
+          if (missing.length && task.recoveryOf) {
             event(task.id, `Retrying ${missing.length} source objective(s) without a completed review entry.`, "warning");
             const corrected = await run(`${task.title} completion`, `The previous answer did not confirm review of every assigned source objective. Review only the supplied unfinished source, return exactly one review entry for each assigned key, and include any distinct actionable finding. Do not mark an objective reviewed unless you inspected all its supplied primary lines.\n${SEVERITY_RUBRIC}`, sourceReviewSchema, missing);
             taskSignal.throwIfAborted();
