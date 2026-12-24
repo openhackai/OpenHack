@@ -171,6 +171,48 @@ input[type="search"]::-webkit-search-decoration {
   gap: 8px;
   cursor: pointer;
 }
+/* Switch dimensions and colors match the OpenHack v2 Settings toggle. */
+.control-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: light-dark(#e5e5e5, #2a2a2a);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.control-switch:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+}
+.switch-thumb {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: light-dark(#fff, #8a8a8a);
+  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 20%), transparent);
+  transition: transform 150ms ease;
+}
+.control-switch[data-checked] {
+  background: #34c759;
+}
+.control-switch[data-checked] .switch-thumb {
+  transform: translateX(16px);
+  border: 1.5px solid #fff;
+  background: #e9f7ee;
+  box-shadow: -1px 1px 3px #00000059;
+}
+@media (prefers-reduced-motion: reduce) {
+  .control-switch,
+  .switch-thumb {
+    transition: none;
+  }
+}
 .number-group {
   display: flex;
   align-items: stretch;

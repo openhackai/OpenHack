@@ -2,15 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { DirectoryPickResponse, Report, ScanResponse, SettingsResponse } from "../../../src/shared/contracts";
-import { customRefId, isCustomRef, providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
+import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
 import { FolderPicker } from "../components/FolderPicker";
-import { ArrowLeft, Folder, Play } from "../components/nucleo-icons";
-import { BrandMark, ProviderIcon } from "../components/provider-icons";
+import { Play } from "../components/nucleo-icons";
+import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
 import { projectOptions } from "../project-options";
-import { presetForUrl } from "../provider-presets";
 import { hashParts } from "../url-state";
 import { useRequestGate } from "../use-request-gate";
 import "./settings.css";
@@ -22,23 +21,22 @@ const OTHER = "";
  * The Run a scan page's address. `path`, `provider` and `model` prefill it:
  * a project's folder, or a whole earlier scan to run again.
  */
-export function newScanHash(prefill: { path?: string; provider?: string; model?: string; again?: boolean } = {}) {
+export function newScanHash(prefill: { path?: string; provider?: string; model?: string; again?: boolean; unavailableModel?: boolean } = {}) {
   const params = new URLSearchParams();
   if (prefill.path) params.set("path", prefill.path);
   if (prefill.provider) params.set("provider", prefill.provider);
   if (prefill.model) params.set("model", prefill.model);
   if (prefill.again) params.set("again", "1");
+  if (prefill.unavailableModel) params.set("unavailableModel", "1");
   const query = params.toString();
   return `#/scans/new${query ? `?${query}` : ""}`;
 }
 export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0]) => { window.location.hash = newScanHash(prefill).slice(1); };
-
-/** A provider's logo: a hosted preset's brand for its saved endpoint, else the provider's own mark. */
-function ProviderMark({ refId, endpoints }: { refId: ProviderRef; endpoints: { id: string; baseUrl: string }[] }) {
-  const endpoint = isCustomRef(refId) ? endpoints.find((item) => item.id === customRefId(refId)) : undefined;
-  const brand = endpoint ? presetForUrl(endpoint.baseUrl)?.brand : undefined;
-  return brand ? <BrandMark brand={brand} size={14} aria-hidden="true" /> : <ProviderIcon provider={refId} size={14} aria-hidden="true" />;
-}
+export const unavailableTogetherModel = (scan: Report) => !!scan.error?.startsWith("Together AI HTTP 404.");
+export const openScanAgain = (scan: Report) => {
+  const unavailableModel = unavailableTogetherModel(scan);
+  openNewScan({ path: scan.root, provider: scan.provider, model: unavailableModel ? undefined : scan.model, again: true, unavailableModel });
+};
 
 /**
  * Run a scan, as a page: choose a project scanned before or another folder,
@@ -54,7 +52,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   // Read once: what the link that opened this page asked to prefill.
   const [prefill] = useState(() => {
     const { params } = hashParts();
-    return { path: params.get("path") ?? "", provider: (params.get("provider") ?? undefined) as ProviderRef | undefined, model: params.get("model") ?? undefined, again: params.get("again") === "1" };
+    return { path: params.get("path") ?? "", provider: (params.get("provider") ?? undefined) as ProviderRef | undefined, model: params.get("model") ?? undefined, again: params.get("again") === "1", unavailableModel: params.get("unavailableModel") === "1" };
   });
   // Projects scanned before, most recently scanned first.
   const projects = projectOptions(scans).map((option) => {
@@ -80,19 +78,26 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   const [provider, setProvider] = useState<ProviderRef>();
   const [model, setModel] = useState("");
   const [models, setModels] = useState<Partial<Record<ProviderRef, ProviderModel[]>>>({});
+  const [modelErrors, setModelErrors] = useState<Partial<Record<ProviderRef, string>>>({});
   const readyProviders = (settings?.providers ?? []).filter((item) => item.ready).map((item) => item.id as ProviderRef);
   const prefillReady = !!prefill.provider && readyProviders.includes(prefill.provider);
   const chosen = provider ?? (settings ? (prefillReady ? prefill.provider : readyProviders.includes(settings.provider as ProviderRef) ? (settings.provider as ProviderRef) : readyProviders[0] ?? (settings.provider as ProviderRef)) : undefined);
   const savedModel = (ref: ProviderRef) => settings?.models?.[ref] ?? (ref === settings?.provider ? settings?.model : undefined);
-  const chosenModel = model || (chosen ? (prefillReady && chosen === prefill.provider && prefill.model ? prefill.model : savedModel(chosen) ?? models[chosen]?.[0]?.id ?? "") : "");
+  const chosenModel = model || (chosen ? (prefillReady && chosen === prefill.provider && prefill.unavailableModel ? models[chosen]?.[0]?.id ?? "" : prefillReady && chosen === prefill.provider && prefill.model ? prefill.model : savedModel(chosen) ?? models[chosen]?.[0]?.id ?? "") : "");
   const providerName = settings && chosen ? providerLabel(chosen, settings.customEndpoints) : "";
   const providerStatus = settings?.providers.find((item) => item.id === chosen);
   useEffect(() => {
     if (!chosen || models[chosen] || !providerStatus?.ready) return;
     const controller = new AbortController();
-    void request<ProviderModelsResponse>(`/providers/${encodeURIComponent(chosen)}/models`, { signal: controller.signal })
+    // The provider ref goes in unencoded: the server route matches a literal `custom:<id>`, and an
+    // encoded colon (%3A) does not match, so a custom endpoint's model list 404s (SettingsPage and the
+    // pentest wizard pass it unencoded too). A ref is a base id or `custom:<uuid>`, all URL-safe.
+    void request<ProviderModelsResponse>(`/providers/${chosen}/models`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [chosen]: result.models })); })
-      .catch(() => { if (!controller.signal.aborted) setModels((current) => ({ ...current, [chosen]: [] })); });
+      .catch((failure) => { if (!controller.signal.aborted) {
+        setModelErrors((current) => ({ ...current, [chosen]: errorMessage(failure) }));
+        setModels((current) => ({ ...current, [chosen]: [] }));
+      } });
     return () => controller.abort();
   }, [chosen, providerStatus?.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const modelOptions = (() => {
@@ -184,7 +189,6 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
         spellCheck={false}
       />
       <Button className="button" onClick={() => void browse()} disabled={busy || choosing} aria-busy={choosing} aria-label={choosing ? "Choosing a project folder" : "Browse project folders"}>
-        <Folder size={14} />
         {choosing ? "Choosing…" : "Browse"}
       </Button>
     </div>
@@ -194,9 +198,6 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     <section className="page settings-layout">
       <div className="pagebar new-scan-bar">
         <div className="page-title">
-          <Button className="icon-button" aria-label="Back to scans" onClick={onCancel} disabled={busy}>
-            <ArrowLeft size={15} />
-          </Button>
           <h1>{prefill.again ? "Run this scan again" : "Run a scan"}</h1>
         </div>
       </div>
@@ -249,7 +250,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                     value={chosen ?? ""}
                     disabled={busy}
                     onValueChange={(value) => { setProvider(value as ProviderRef); setModel(""); }}
-                    options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark refId={ref} endpoints={settings.customEndpoints ?? []} /> }))}
+                    options={readyProviders.map((ref) => ({ value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" /> }))}
                   />
                 </label>
                 <label className="field">
@@ -259,11 +260,13 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                     value={chosenModel}
                     disabled={busy || !modelOptions.length}
                     onValueChange={setModel}
-                    options={modelOptions.length ? modelOptions : [{ value: "", label: "Loading models…" }]}
+                    options={modelOptions.length ? modelOptions : [{ value: "", label: chosen && modelErrors[chosen] ? "Could not load models" : chosen && models[chosen] ? "No models available" : "Loading models…" }]}
                   />
                 </label>
               </div>
             )}
+            {chosen && modelErrors[chosen] && <p className="helper new-scan-warning" role="status">{modelErrors[chosen]}</p>}
+            {prefill.unavailableModel && !model && <p className="helper new-scan-warning" role="status">The previous model returned HTTP 404. Choose a currently available model for this new scan.</p>}
             {settings && readyProviders.length === 0 && (
               <p className="helper new-scan-warning" role="status">
                 No provider is connected yet. <a href="#/settings">Connect one in Settings</a>
@@ -278,7 +281,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
           <ErrorBanner id="new-scan-error" message={error} />
           <div className="settings-section-actions">
             <Button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</Button>
-            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target}>
+            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || (prefill.unavailableModel && !chosenModel)}>
               <Play size={12} />
               {busy ? "Starting…" : "Run scan"}
             </Button>

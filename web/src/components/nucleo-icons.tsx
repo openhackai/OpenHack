@@ -92,6 +92,13 @@ export const Play = (p: IconProps) => (
   </NucleoSvg>
 );
 
+/** Nucleo UI: fill/18px/Sound & Music/media-play.svg */
+export const PlayFill = (p: IconProps) => (
+  <NucleoSvg {...p} fill="currentColor" stroke="none">
+    <path d="M15.1,7.478L5.608,2.222c-.553-.306-1.206-.297-1.749,.023-.538,.317-.859,.877-.859,1.499V14.256c0,.622,.321,1.182,.859,1.499,.279,.164,.586,.247,.895,.247,.293,0,.586-.075,.854-.223l9.491-5.256c.556-.307,.901-.891,.901-1.522s-.345-1.215-.9-1.522Z" />
+  </NucleoSvg>
+);
+
 /** OpenHack app: components/ui/nucleo-icons.tsx#IconMediaStopFill */
 export const Square = (p: IconProps) => (
   <NucleoSvg {...p} stroke="none" fill="currentColor">
@@ -348,6 +355,14 @@ export const Compose = (p: IconProps) => (
   </NucleoSvg>
 );
 
+/** Nucleo UI: outline/18px/Communication/pen-writing.svg */
+export const PenWriting = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M2.75 15.25C2.75 15.25 6.34901 14.682 7.29601 13.735C8.24301 12.788 14.623 6.40799 14.623 6.40799C15.46 5.57099 15.46 4.21399 14.623 3.37799C13.786 2.54099 12.429 2.54099 11.593 3.37799C11.593 3.37799 5.21301 9.75799 4.26601 10.705C3.31901 11.652 2.75101 15.251 2.75101 15.251L2.75 15.25Z" />
+    <path d="M10 15.25H15.25" />
+  </NucleoSvg>
+);
+
 /** OpenHack app: components/v2-pages/home/icons.tsx#ArrowUpIcon */
 export const ArrowUp = (p: IconProps) => (
   <NucleoSvg {...p}>
@@ -373,6 +388,27 @@ export const Notes = (p: IconProps) => (
     <line x1="5" y1="11.75" x2="9.25" y2="11.75" />
     <line x1="5" y1="8.75" x2="13" y2="8.75" />
     <line x1="14.25" y1="1.75" x2="3.75" y2="1.75" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Files/page-2.svg */
+export const Page2 = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <line x1="5.75" y1="11.25" x2="9" y2="11.25" />
+    <line x1="5.75" y1="8.25" x2="12.25" y2="8.25" />
+    <line x1="5.75" y1="5.25" x2="12.25" y2="5.25" />
+    <rect x="2.75" y="1.75" width="12.5" height="14.5" rx="2" ry="2" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Files/file-content.svg */
+export const FileContent = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <line x1="5.75" y1="6.75" x2="7.75" y2="6.75" />
+    <line x1="5.75" y1="9.75" x2="12.25" y2="9.75" />
+    <line x1="5.75" y1="12.75" x2="12.25" y2="12.75" />
+    <path d="M2.75,14.25V3.75c0-1.105,.895-2,2-2h5.586c.265,0,.52,.105,.707,.293l3.914,3.914c.188,.188,.293,.442,.293,.707v7.586c0,1.105-.895,2-2,2H4.75c-1.105,0-2-.895-2-2Z" />
+    <path d="M15.16,6.25h-3.41c-.552,0-1-.448-1-1V1.852" />
   </NucleoSvg>
 );
 
@@ -403,6 +439,22 @@ export const IconNavProjects = (p: IconProps) => (
 export const ChevronDown = (p: IconProps) => (
   <NucleoSvg {...p}>
     <polyline points="15.25 6.5 9 12.75 2.75 6.5" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Arrows/chevron-maximize-diagonal.svg */
+export const Maximize = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <polyline points="8.25 14.25 3.75 14.25 3.75 9.75" />
+    <polyline points="9.75 3.75 14.25 3.75 14.25 8.25" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Arrows/chevron-minimize-diagonal.svg */
+export const Minimize = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <polyline points="14.75 7.75 10.25 7.75 10.25 3.25" />
+    <polyline points="3.25 10.25 7.75 10.25 7.75 14.75" />
   </NucleoSvg>
 );
 
@@ -450,6 +502,15 @@ export const Code = (p: IconProps) => (
   </NucleoSvg>
 );
 
+/** Nucleo UI: outline/18px/Design & Development/code-2.svg */
+export const Code2 = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <polyline points="5.25 12.5 1.75 9 5.25 5.5" />
+    <polyline points="12.75 12.5 16.25 9 12.75 5.5" />
+    <line x1="7.5" y1="15.25" x2="10.5" y2="2.75" />
+  </NucleoSvg>
+);
+
 /** Nucleo UI: outline/18px/Security/key.svg — the Access step. */
 export const Key = (p: IconProps) => (
   <NucleoSvg {...p}>
@@ -492,6 +553,15 @@ export const Globe = (p: IconProps) => (
   <NucleoSvg {...p}>
     <ellipse cx="9" cy="9" rx="7.25" ry="3" />
     <ellipse cx="9" cy="9" rx="3" ry="7.25" />
+    <circle cx="9" cy="9" r="7.25" />
+  </NucleoSvg>
+);
+
+/** Nucleo UI: outline/18px/Business & Finance/globe-2.svg */
+export const Globe2 = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <ellipse cx="9" cy="9" rx="3" ry="7.25" />
+    <line x1="1.75" y1="9" x2="16.25" y2="9" />
     <circle cx="9" cy="9" r="7.25" />
   </NucleoSvg>
 );

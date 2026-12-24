@@ -9,6 +9,7 @@ import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, s
 import { buildSourceGraph } from "./source-graph";
 import { Store } from "./store";
 import type { AgentClient, ReasoningEffort } from "./openai";
+import { ProviderBillingSetupError, ProviderCreditError, ProviderPaymentError, ProviderStopError, RateLimitError } from "../../providers/cli-protocol";
 
 export const fingerprint = (f: Candidate) => createHash("sha256").update(`${f.file}\0${f.cwe}\0${f.evidence.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 12);
 /** Nested excerpts of the same weakness/location are one candidate, not one per hunter. */
@@ -118,15 +119,34 @@ export function initializeExecution(report: Report, options: { workers?: number;
 export interface ScanLimits {
   /** Agents at once for this provider (CLI providers run a program per agent). */
   maxConcurrent?: number;
-  /** Stop starting agents once this run's model spend reaches it; Resume continues with a fresh allowance. */
+  /** Stop starting agents once this manual scan and its automatic retries reach the allowance. */
   spendUsd?: number;
+  /** An automatic retry counts the spend from earlier runs in the same automatic chain. */
+  autoResume?: boolean;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
-  /** First wait after a rate limit, doubling with each retry of the same task (20 seconds). */
+  /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
+  /** Maximum wait between retries for a persistent throttle (2 minutes). */
+  maxRetryDelayMs?: number;
+  /** Wait before retrying a task that failed for a non-rate-limit reason, drained behind current work (2 seconds). */
+  transientRetryDelayMs?: number;
 }
 
-const isRateLimit = (error: unknown) => /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
+const isRateLimit = (error: unknown) => error instanceof RateLimitError || /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
+/** The wait a rate-limit error carries (a provider's Retry-After, set on RateLimitError), in ms, if positive and sane. */
+const retryAfterFromError = (error: unknown): number | undefined => {
+  const value = (error as { retryAfterMs?: unknown })?.retryAfterMs;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 600_000) : undefined;
+};
+/**
+ * Whether a task failure is worth retrying within the run. Deterministic failures — an isolation or native-tool stop
+ * (which must fail closed and never be re-run), an unsupported CLI or event, an exhausted tool budget, invalid tool
+ * arguments, or an over-limit request — would only fail again, so they are not retried. Everything else (a dropped
+ * connection, a timeout, a one-off "could not complete") is treated as transient. Rate limits have their own path.
+ */
+const nonRetryable = /isolation|native tool|attempted a native|exposed native|connected external|conflicting native|ran a hook|unsupported event|required scanner isolation flags|exceeded its (?:source-)?tool budget|exhausted its source-tool budget|correction limit|invalid source-tool arguments|requested invalid|exceeded its limit|context exceeded/i;
+const retryableFailure = (error: unknown) => { const message = error instanceof Error ? error.message : String(error); return !(error instanceof ProviderStopError) && !nonRetryable.test(message) && !isRateLimit(error); };
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms);
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -138,11 +158,15 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const limits = options.limits ?? {};
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
-  let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
+  let slots = ceiling, calm = 0, resumeAt = 0, spent = limits.autoResume ? (report.autoResumeSpentUsd ?? 0) : 0;
+  let spendStop = !!limits.spendUsd && spent >= limits.spendUsd;
   // At the spend limit no agent makes another request: each stops (its task back in the queue) before
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
+  // Separate from rate-limit retries: a task whose request fails for another reason is re-queued and retried a few
+  // times within this run before it is finally marked failed, so one transient provider error does not strand work.
+  const transientRetries = new Map<string, number>();
   // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
   // stays unknown: adding only the new requests would show part of the cost as the whole.
   const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
@@ -150,8 +174,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const prices = limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
-    // What the whole scan has cost is kept with the report; the limit counts this run only.
+    // Total cost spans manual resumes; the automatic chain has its own allowance counter.
     if (costKnown) report.usage.costUsd = (report.usage.costUsd ?? 0) + cost;
+    report.autoResumeSpentUsd = (report.autoResumeSpentUsd ?? 0) + cost;
     if (!limits.spendUsd) return;
     spent += cost;
     if (!spendStop && spent >= limits.spendUsd) {
@@ -466,13 +491,33 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         if (++calm >= 3 && slots < ceiling) { slots += 1; calm = 0; }
       } catch (error) {
         const retries = rateRetries.get(task.id) ?? 0;
-        if (!taskSignal.aborted && isRateLimit(error) && retries < 4) {
-          // The provider is rate-limiting: retry this task later and run fewer agents at once.
+        const transient = transientRetries.get(task.id) ?? 0;
+        if (!taskSignal.aborted && error instanceof ProviderStopError) {
+          task.state = "queued";
+          throw error;
+        } else if (!taskSignal.aborted && isRateLimit(error)) {
+          if (error instanceof RateLimitError && error.reason === "payment_check" && retries >= 3) {
+            task.state = "queued";
+            throw new ProviderPaymentError();
+          }
+          // Throttles can clear at any time. Drain in-flight work, reduce concurrency and keep retrying.
           rateRetries.set(task.id, retries + 1);
           task.state = "queued";
+          const asked = retryAfterFromError(error);
+          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 120_000);
           slots = Math.max(1, Math.floor(slots / 2)); calm = 0;
-          resumeAt = Math.max(resumeAt, Date.now() + (limits.retryDelayMs ?? 20_000) * (retries + 1));
-          event(task.id, `The provider is rate-limiting. Retrying shortly with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
+          resumeAt = Math.max(resumeAt, Date.now() + wait);
+          const reason = error instanceof RateLimitError ? error.reason : "rate_limit";
+          report.providerWait = { reason, retryAt: new Date(resumeAt).toISOString(), agents: slots };
+          report.phase = "Waiting for provider";
+          event(task.id, `${reason === "payment_check" ? "Provider returned HTTP 402; checking a possible temporary budget limit." : reason === "in_flight" ? "The provider's in-flight budget is full." : "The provider is rate-limiting."} Waiting ${Math.round(wait / 1000)}s, then retrying with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
+        } else if (!taskSignal.aborted && retryableFailure(error) && transient < 2) {
+          // A one-off provider error (not a rate limit, not a deterministic refusal): re-queue and retry within this
+          // run after current work drains, so a single transient failure does not strand the task until a resume.
+          transientRetries.set(task.id, transient + 1);
+          task.state = "queued";
+          resumeAt = Math.max(resumeAt, Date.now() + (limits.transientRetryDelayMs ?? 2_000));
+          event(task.id, `The request failed; retrying this task shortly (attempt ${transient + 2} of 3).`, "warning");
         } else {
           task.state = taskSignal.aborted ? "queued" : "failed";
           event(task.id, !taskSignal.aborted ? (error instanceof Error ? error.message : "Agent failed.")
@@ -493,6 +538,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
         while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
+          if (report.providerWait) { report.providerWait = undefined; report.phase = "Hunting · validation · judging"; }
           // Keep discovery moving instead of letting review work consume every freed slot.
           const hunters = execution.tasks.filter(t => t.role === "research" && t.state === "running").length;
           const reserve = slots > 1 ? Math.min(Math.max(2, Math.floor(slots / 2)), slots - 1) : 1;
@@ -513,37 +559,68 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const failed = execution.tasks.find(t => t.state === "failed");
     const unfinished = execution.tasks.some(t => !["complete", "limited"].includes(t.state));
     const coverage = coverageSummary(report);
-    if (unfinished && spendStop) {
+    const pauseForSpend = () => {
       report.state = "partial";
       report.paused = { reason: "spend", limitUsd: limits.spendUsd! };
       report.phase = "Paused · spend limit reached";
       report.error = `Paused at this scan's $${limits.spendUsd} spend limit. Resume to continue from where it stopped.`;
       event("coordinator", report.error, "warning");
+    };
+    if (unfinished && spendStop) {
+      pauseForSpend();
     } else if (unfinished) {
       report.state = hasReviewResults(report) ? "partial" : "failed";
       report.phase = report.state === "partial" ? "Review finished · some agents failed" : "Scan needs attention";
       report.error = `${failed?.trace.findLast(e => e.tone === "danger")?.text ?? "One or more agents failed."} ${unfinishedAgentsMessage}`;
       event("coordinator", report.error, report.state === "partial" ? "warning" : "danger");
     } else if (coverage.reasons.length) {
-      report.state = "partial"; report.phase = "Review stopped · incomplete coverage"; report.error = coverage.reasons.join(" ");
-      event("coordinator", report.error, "warning");
+      if (spendStop) pauseForSpend();
+      else {
+        report.state = "partial";
+        report.phase = coverage.guardrail > 0 ? "Model guardrail stopped source review" : "Review stopped · incomplete coverage";
+        report.error = coverage.reasons.join(" ");
+        event("coordinator", report.error, "warning");
+      }
     } else {
       report.phase = "Comparing findings";
-      const groups = await compareFindings(report.findings, client, {
+      const comparison = {
         signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
-        onEvent: message => event("coordinator", message),
-        onUsage: (input, output, cached = 0) => {
+        onEvent: (message: string) => event("coordinator", message),
+        onUsage: (input: number, output: number, cached = 0) => {
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
         },
-      }).catch(() => {
-        signal.throwIfAborted();
-        event("coordinator", "Finding comparison was unavailable. Individual reports were retained.", "warning");
-        return undefined;
-      });
+      };
+      let groups: Awaited<ReturnType<typeof compareFindings>> | undefined;
+      let comparisonRetries = 0;
+      for (;;) {
+        try { groups = await compareFindings(report.findings, client, comparison); break; }
+        catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof ProviderStopError) throw error;
+          if (error instanceof RateLimitError && error.reason === "payment_check" && comparisonRetries >= 3) throw new ProviderPaymentError();
+          if (!isRateLimit(error) || spendStop) {
+            event("coordinator", "Finding comparison was unavailable. Individual reports were retained.", "warning");
+            break;
+          }
+          comparisonRetries++;
+          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 120_000);
+          report.providerWait = {reason: error instanceof RateLimitError ? error.reason : "rate_limit", retryAt: new Date(Date.now() + wait).toISOString(), agents: 1};
+          report.phase = "Waiting for provider";
+          event("coordinator", `Finding comparison is waiting for the provider. Retrying in ${Math.round(wait / 1000)}s.`, "warning");
+          await save();
+          await pause(wait, signal);
+          signal.throwIfAborted();
+          report.providerWait = undefined;
+          report.phase = "Comparing findings";
+        }
+      }
       signal.throwIfAborted();
       if (!groups) {
-        report.state = "partial"; report.phase = "Finding comparison incomplete";
-        report.error = "Source review finished. Resume to retry the final duplicate comparison.";
+        if (spendStop) pauseForSpend();
+        else {
+          report.state = "partial"; report.phase = "Finding comparison incomplete";
+          report.error = "Source review finished. Resume to retry the final duplicate comparison.";
+        }
         return report;
       }
       const before = report.findings.length;
@@ -555,11 +632,16 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       event("coordinator", `Scan finished · ${report.findings.filter(f => f.validation === "validated").length} confirmed · ${coverage.completed}/${coverage.planned} source assignments completed.`, "success");
     }
   } catch (error) {
-    report.state = signal.aborted ? "cancelled" : "failed";
-    report.phase = signal.aborted ? "Scan interrupted" : "Scan needs attention";
+    const billing = !signal.aborted && error instanceof ProviderBillingSetupError;
+    const credits = !signal.aborted && error instanceof ProviderCreditError;
+    const payment = !signal.aborted && error instanceof ProviderPaymentError;
+    report.state = signal.aborted ? "cancelled" : credits || billing || payment ? "partial" : "failed";
+    report.paused = billing ? {reason: "credits", billingSetup: true} : credits ? {reason: "credits"} : undefined;
+    report.phase = signal.aborted ? "Scan interrupted" : billing ? "Paused · API billing setup needed" : credits ? "Paused · not enough credits" : payment ? "Paused · provider payment response" : "Scan needs attention";
     report.error = signal.aborted ? "Interrupted. Completed tasks and partial findings were saved." : error instanceof Error ? error.message : "Scan failed.";
-    event("coordinator", report.error, signal.aborted ? "warning" : "danger");
+    event("coordinator", report.error, signal.aborted || credits || billing || payment ? "warning" : "danger");
   } finally {
+    report.providerWait = undefined;
     clearInterval(checkpointTimer);
     report.finishedAt = new Date().toISOString();
     try { await save(); } finally { await release(); }

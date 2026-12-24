@@ -35,8 +35,9 @@
   --raised-2: #f7f7f7;
   --menu: #fff;
   --menu-hover: rgb(0 0 0 / 6%);
-  --primary-bg: #191919;
+  --primary-bg: #000;
   --primary-fg: #fff;
+  --primary-hover-opacity: 1;
   --danger: #d70000;
   --danger-line: #ffd1d1;
   --success: #1a7f37;
@@ -82,6 +83,7 @@
   --menu-hover: #181818;
   --primary-bg: #f9f9f9;
   --primary-fg: #111;
+  --primary-hover-opacity: 0.9;
   --danger: #ff4d4f;
   --danger-line: #451418;
   --success: #3fb950;
@@ -639,6 +641,10 @@ button.sidebar-link {
   color: var(--primary-fg);
   font-weight: 600;
 }
+:root:not([data-theme="dark"]) :is(.button.primary, .status-button-primary, .composer-send):disabled {
+  --primary-fg: #8a8a8a;
+  opacity: 1;
+}
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -781,6 +787,10 @@ button.sidebar-link {
 .scans-table {
   min-width: 980px;
 }
+.scans-scroll {
+  flex: 1 1 auto;
+  max-height: none;
+}
 .scans-table th:nth-child(1) {
   width: 72px;
 }
@@ -842,6 +852,39 @@ button.sidebar-link {
   align-items: center;
   gap: 8px;
 }
+.scan-status-waiting {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.scan-elapsed {
+  white-space: nowrap;
+}
+.scans-table .scan-row-with-reason td {
+  border-bottom: 0;
+}
+.scans-table .scan-row-reason td {
+  height: 54px;
+  padding: 0 16px 10px;
+}
+.scans-table .scan-spacer td {
+  padding: 0;
+  border: 0;
+}
+.scan-reason {
+  display: block;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scan-reason-paused { color: var(--amber); }
+.scan-reason-info { color: var(--low-fg); }
+.scan-reason-failed { color: var(--danger); }
 .severity-summary {
   display: inline-flex;
   align-items: center;
@@ -919,7 +962,8 @@ button.sidebar-link {
   color: var(--danger);
 }
 .status-partial,
-.status-paused {
+.status-paused,
+.status-waiting {
   color: var(--amber);
 }
 .status-resolved {
@@ -995,6 +1039,29 @@ button.sidebar-link {
   padding: 0 32px;
   font-size: 12px;
   color: var(--fg-4);
+}
+.table-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.table-pagination .button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.virtual-rows-scroll {
+  overflow-y: auto;
+  min-height: 0;
+}
+.virtual-rows-inner {
+  position: relative;
+}
+.virtual-rows-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
 }
 .empty-state {
   padding: 75px 24px;
@@ -1410,7 +1477,7 @@ button.sidebar-link {
   .button.primary:not(:disabled):hover {
     background: var(--primary-bg);
     color: var(--primary-fg);
-    opacity: 0.9;
+    opacity: var(--primary-hover-opacity);
   }
   .table-scroll tbody tr:hover {
     background: color-mix(in srgb, var(--hover) 60%, transparent);
@@ -1463,7 +1530,7 @@ button.sidebar-link {
   .table-footer {
     padding: 0 16px;
   }
-  .table-footer span {
+  .table-footer > span {
     display: none;
   }
   .detail-scroll {
@@ -1702,6 +1769,37 @@ button.sidebar-link {
 }
 .scan-body > .error-banner {
   margin: 0;
+}
+.scan-guardrail-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--low-fg) 25%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--low-bg) 72%, var(--bg));
+  color: var(--fg);
+  line-height: 1.55;
+}
+.scan-guardrail-placement {
+  padding: 20px 32px 0;
+}
+.scan-guardrail-banner > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--low-fg);
+}
+.scan-guardrail-banner strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.scan-guardrail-banner p {
+  margin: 6px 0;
+  color: var(--fg-2);
+}
+.scan-guardrail-banner small {
+  color: var(--fg-3);
 }
 .card {
   border: 1px solid var(--line);
@@ -2528,7 +2626,7 @@ button.sidebar-link {
   color: var(--primary-fg);
   transition: opacity 120ms ease;
 }
-.status-button-primary:hover { opacity: 0.9; }
+.status-button-primary:hover { opacity: var(--primary-hover-opacity); }
 .status-button-secondary {
   padding-left: 12px;
   border: 1px solid var(--line-3);
@@ -2739,13 +2837,15 @@ button.sidebar-link {
 .new-scan .error-banner {
   margin-top: 16px;
 }
-/* The back arrow's glyph, not its 32px hit area, lines up with the page's left edge; the title sits close to it. */
+/* The title bar shares the cards' 760px left-aligned column, so "Run a scan" sits directly above
+   the Project card at any width instead of centring in the wider page column. */
+.new-scan-bar {
+  max-width: 760px;
+  margin: 0;
+}
 .new-scan-bar .page-title {
   align-items: center;
   gap: 2px;
-}
-.new-scan-bar .page-title .icon-button {
-  margin-left: -9px;
 }
 .update-notice {
   max-width: 440px;

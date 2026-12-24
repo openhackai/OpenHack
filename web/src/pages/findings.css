@@ -4,6 +4,22 @@
   min-height: 0;
   display: flex;
 }
+.page:not(.pentest-page-findings) .findings-inbox:not(.run-trace-inbox) {
+  /* Subtract the app frame's 8px top/bottom inset and 1px borders, plus the tabs. */
+  min-height: calc(100dvh - 18px - 41px);
+}
+/* A page header can push that screen-height inbox below the fold. */
+#main-content:has(.page:not(.pentest-page-findings) .findings-inbox:not(.run-trace-inbox)) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+/* The page header may scroll away, but the Findings tab stays clear of the frame. */
+#main-content .page:not(.pentest-page-findings):has(.findings-inbox:not(.run-trace-inbox)) .view-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+}
 
 /* ---------- Left pane ---------- */
 .inbox-list {
@@ -71,22 +87,35 @@
 }
 
 .inbox-filters {
-  height: 24px;
+  min-height: 28px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .inbox-filters-end {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-left: auto;
 }
 .inbox-validated {
-  margin-left: 0;
-  gap: 6px;
-  cursor: pointer;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 13px;
+  line-height: 18px;
   white-space: nowrap;
+}
+.inbox-validated[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: var(--chip);
+  color: var(--fg);
 }
 .inbox-tabs {
   display: flex;
@@ -557,6 +586,7 @@
     color: var(--fg-2);
   }
   .findings-inbox .select-trigger.inbox-severity:hover,
+  .inbox-validated:hover,
   .findings-inbox .select-trigger.fd-status:hover {
     background: var(--chip);
   }
@@ -569,6 +599,7 @@
 }
 
 .inbox-tabs button:focus-visible,
+.inbox-validated:focus-visible,
 .inbox-group-header:focus-visible,
 .inbox-row:focus-visible {
   outline: 2px solid var(--fg-4);

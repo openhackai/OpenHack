@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
@@ -11,9 +11,9 @@ import {
   Square,
   CircleAlert,
 } from "../components/nucleo-icons";
-import { ProviderIcon } from "../components/provider-icons";
+import { ProviderMark, useProviderName } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
-import { openNewScan } from "./NewScanPage";
+import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
@@ -45,7 +45,7 @@ const TASK_STATUS: Record<Task["state"], { label: string; tone: Tone }> = {
   blocked: { label: "Blocked", tone: "muted" },
   running: { label: "Running", tone: "running" },
   complete: { label: "Done", tone: "success" },
-  limited: { label: "Limited", tone: "warning" },
+  limited: { label: "Unreviewed", tone: "warning" },
   failed: { label: "Failed", tone: "danger" },
 };
 
@@ -85,7 +85,7 @@ function stageStatus(tasks: Task[]): { label: string; tone: Tone } {
   }
   if (tasks.every((task) => DONE.includes(task.state)))
     return tasks.some((task) => task.state === "limited")
-      ? { label: "Limited", tone: "warning" }
+      ? { label: "Incomplete", tone: "warning" }
       : { label: "Done", tone: "success" };
   if (tasks.some((task) => DONE.includes(task.state)))
     return { label: "In progress", tone: "running" };
@@ -125,7 +125,7 @@ function Progress({ scan }: { scan: Report }) {
   })).filter((stage) => stage.tasks.length);
   const done = tasks.filter((task) => DONE.includes(task.state)).length;
   const percent = tasks.length ? (done / tasks.length) * 100 : 0;
-  const tone = SCAN_STATUS[scan.state].tone;
+  const tone = scan.providerWait && scan.state === "running" ? "warning" : SCAN_STATUS[scan.state].tone;
 
   return (
     <section className="card" aria-label="Scan progress">
@@ -314,12 +314,27 @@ function useScanFindings(scan: Report) {
 /** A scan's estimated spend; small scans cost less than a cent. */
 const scanCost = (usd: number) => usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
 
+function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boolean }) {
+  const providerName = useProviderName((scan.provider ?? "openai") as ProviderRef);
+  return (
+    <section className="scan-guardrail-banner" role="status" aria-label="Model guardrail">
+      <CircleAlert size={18} aria-hidden="true" />
+      <div>
+        <strong>Model guardrail prevented complete coverage</strong>
+        <p>{providerName}'s selected model declined part of the source review. OpenHack cannot override the model's guardrails. {hasFindings ? "This scan saved findings; check the Findings view for their status. " : "No findings were saved. "}Use another model or provider to review the remaining source.</p>
+        {scan.error && <small>{scan.error}</small>}
+      </div>
+    </section>
+  );
+}
+
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
+  const providerName = useProviderName(provider);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
-      {scan.error &&
+      {scan.error && scan.phase !== "Model guardrail stopped source review" &&
         (scan.paused ? (
           <p className="scan-note" role="status">{scan.error}</p>
         ) : scan.state === "cancelled" ? (
@@ -327,7 +342,7 @@ function Overview({ scan }: { scan: Report }) {
             {scan.error} Resume to finish validating and judging.
           </p>
         ) : (
-          <ErrorBanner message={scan.error} />
+          <ErrorBanner message={unavailableTogetherModel(scan) ? `Together AI could not serve ${scan.model} (HTTP 404). Check the endpoint or model in Settings, then resume this scan; you can also run it again with a different model.` : scan.error} />
         ))}
       <section className="card" aria-label="Scan details">
         <div className="detail-facts">
@@ -337,7 +352,7 @@ function Overview({ scan }: { scan: Report }) {
             </Tooltip>
           </Fact>
           <Fact label="Status">
-            <Status value={scan.paused ? "paused" : scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
           </Fact>
           <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
           <Fact label="Duration">
@@ -345,8 +360,8 @@ function Overview({ scan }: { scan: Report }) {
           </Fact>
           <Fact label="Provider">
             <span className="fact-provider">
-              <ProviderIcon provider={provider} size={13} />
-              {providerLabel(provider)}
+              <ProviderMark provider={provider} size={13} />
+              {providerName}
             </span>
           </Fact>
           <Fact label="Model">
@@ -399,6 +414,7 @@ export function ScanDetail({
   // a pending one can still be rejected. A resumed scan keeps its judged
   // findings in view while it re-checks the rest.
   const running = scan.state === "running";
+  const modelGuardrail = scan.state === "partial" && scan.phase === "Model guardrail stopped source review";
   const listed = (records ?? []).filter(
     (f) => f.validation !== "rejected" && !(running && f.validation === "pending"),
   );
@@ -429,9 +445,9 @@ export function ScanDetail({
             </h1>
           </Tooltip>
           <span className="scan-bar-meta">
-            <Status value={scan.paused ? "paused" : scan.state} />
+            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
             <span className="fact-provider">
-              <ProviderIcon provider={provider} size={12} />
+              <ProviderMark provider={provider} size={12} />
               <code>{scan.model}</code>
             </span>
             <span>{duration(scan.startedAt, scan.finishedAt)}</span>
@@ -463,7 +479,7 @@ export function ScanDetail({
             )
           )}
           {scan.state !== "running" && (
-            <Button className="button" disabled={busy} onClick={() => openNewScan({ path: scan.root, provider, model: scan.model, again: true })}>
+            <Button className="button" disabled={busy} onClick={() => openScanAgain(scan)}>
               <RefreshCw size={12} />
               Run again
             </Button>
@@ -512,7 +528,45 @@ export function ScanDetail({
         </button>
       </nav>
       <ErrorBanner message={error} />
-      {scan.paused && scan.state !== "running" && (
+      {modelGuardrail && (
+        <div className="scan-guardrail-placement">
+          <GuardrailBanner scan={scan} hasFindings={scan.findings.length > 0} />
+        </div>
+      )}
+      {scan.state === "running" && scan.providerWait && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>
+            {scan.providerWait.reason === "payment_check"
+              ? "The provider returned HTTP 402. This may be a temporary in-flight budget limit; OpenHack is retrying."
+              : scan.providerWait.reason === "in_flight"
+                ? "The provider's in-flight budget is full. OpenHack reduced concurrency and is retrying."
+              : "The provider is rate-limiting this scan. OpenHack reduced concurrency and is retrying."}{" "}
+            Next retry: {dateTime(scan.providerWait.retryAt)} with {scan.providerWait.agents} {scan.providerWait.agents === 1 ? "agent" : "agents"}.
+          </span>
+        </div>
+      )}
+      {scan.paused?.reason === "credits" && !scan.paused.billingSetup && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>Paused because there are not enough credits. Add credits, then resume this scan from its saved checkpoint.</span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {scan.paused?.reason === "credits" && scan.paused.billingSetup && scan.state !== "running" && (
+        <div className="scan-running-notice" role="status">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>Paused because {scan.error ?? "API billing is not configured. Set up billing, then resume this scan."}</span>
+          <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
+            <Play size={11} />
+            Resume scan
+          </Button>
+        </div>
+      )}
+      {scan.paused?.reason === "spend" && scan.state !== "running" && (
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
           <span>
@@ -549,7 +603,6 @@ export function ScanDetail({
           hrefFor={(key) => `${routeHash("scans", scan.id, key)}${currentQuery()}`}
           listHref={`${routeHash("scans", scan.id)}${currentQuery()}`}
           groupBy="severity"
-          initialOpenClosed="all"
           searchPlaceholder="Find a finding in this scan…"
           showScanLink={false}
           backLabel={`Scan ${number ? `#${number}` : ""}`.trim()}
@@ -577,7 +630,9 @@ export function ScanDetail({
                   ? "Each finding shows here once the council has validated and judged it, so nothing you see is later rejected. You can leave this page."
                   : scan.findings.length
                     ? "Every candidate was rejected during validation."
-                    : "This scan didn't report any vulnerabilities."}
+                    : modelGuardrail
+                      ? "The model declined part of the source review, so this scan cannot establish whether the remaining source has vulnerabilities."
+                      : "This scan didn't report any vulnerabilities."}
               </p>
               <Button className="button" onClick={() => setView("overview")}>
                 View progress

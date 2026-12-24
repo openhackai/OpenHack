@@ -15,12 +15,14 @@ import type {
 } from "../../src/shared/contracts";
 import type { PentestFindingRecord, PentestFindingsResponse } from "../../src/shared/pentest";
 import { request, errorMessage } from "./api";
+import { EndpointsProvider, type EndpointInfo } from "./components/provider-icons";
 import { GroundMark, GoldGroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
 import {
   IconNavOverview,
   IconNavPentests,
   IconNavProjects,
   IconNavScans,
+  IconNavSettings,
   IconNavShield,
 } from "./components/nav-icons";
 import { ScansPage } from "./pages/ScansPage";
@@ -79,6 +81,7 @@ const NAV_ITEMS = [
   { page: "findings", label: "Findings", Icon: IconNavShield },
   { page: "pentests", label: "Pentests", Icon: IconNavPentests },
   { page: "projects", label: "Projects", Icon: IconNavProjects },
+  { page: "settings", label: "Settings", Icon: IconNavSettings },
 ] as const;
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -149,11 +152,18 @@ export function App() {
   // First-run setup shows once per workspace: until it is finished or skipped,
   // and only while there is no scan yet. `?onboarding` replays it on demand.
   const [setupDone, setSetupDone] = useState<boolean>();
+  // The saved custom endpoints, shared via context so every provider logo and name can resolve a
+  // hosted preset (OpenRouter, OrcaRouter, …) to its brand, the way the Settings provider list does.
+  const [endpoints, setEndpoints] = useState<readonly EndpointInfo[]>([]);
   const [setupPreview, setSetupPreview] = useState(() => new URLSearchParams(window.location.search).has("onboarding"));
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) setSetupDone(!!result.settings.onboarding?.done); })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setSetupDone(!!result.settings.onboarding?.done);
+        setEndpoints(result.settings.customEndpoints ?? []);
+      })
       // Settings that can't be read must not lock the app behind setup.
       .catch(() => { if (!controller.signal.aborted) setSetupDone(true); });
     return () => controller.abort();
@@ -263,6 +273,7 @@ export function App() {
           <main id="main-content" className="main" tabIndex={-1}>
             <Onboarding
               preview={setupPreview}
+              onEndpointsChange={setEndpoints}
               onSkip={() => leaveSetup(() => navigate("home"))}
               onStarted={(scan) => leaveSetup(() => { navigate("scans", scan.id); void refresh(); })}
             />
@@ -272,6 +283,7 @@ export function App() {
     );
   }
   return (
+    <EndpointsProvider value={endpoints}>
     <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
       <GlobalShortcuts onFind={openFind} />
       <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} theme={theme} onTheme={setTheme} />
@@ -332,7 +344,7 @@ export function App() {
             >
               <Icon size={16} />
               <span>{label}</span>
-              <ShortcutHint keys={["G", NAV_SHORTCUT_LETTERS[page]!]} />
+              {NAV_SHORTCUT_LETTERS[page] && <ShortcutHint keys={["G", NAV_SHORTCUT_LETTERS[page]!]} />}
             </a>
           ))}
         </nav>
@@ -349,8 +361,6 @@ export function App() {
           </a>
           <SidebarLinks
             rail={rail}
-            settingsHref={routeHash("settings")}
-            active={route.page === "settings"}
             theme={theme}
             onThemeChange={setTheme}
           />
@@ -407,11 +417,12 @@ export function App() {
           {route.page === "projects" && (
             <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
           )}
-          {route.page === "settings" && <SettingsPage tab={route.id} />}
+          {route.page === "settings" && <SettingsPage tab={route.id} onEndpointsChange={setEndpoints} />}
           {route.page === "pro" && <ProPage />}
         </ErrorBoundary>
       </main>
       </div>
     </div>
+    </EndpointsProvider>
   );
 }

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -12,6 +12,7 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { stateFor, type Report } from "../harnesses/code-scanning/types";
+import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
@@ -38,6 +39,8 @@ export interface WorkspaceOptions {
   pentests?: Partial<Omit<PentestsOptions, "home">>;
   /** Overrides for the OpenHack account (tests use a fake app). Giving them turns the account on. */
   account?: Omit<AccountOptions, "home">;
+  /** Scan-limit overrides merged over the computed limits; tests use it to shorten retry delays. */
+  limitsOverride?: Partial<ScanLimits>;
 }
 interface ActiveScan { report: Report; abort: AbortController; control: ScanControl; done: Promise<Report> }
 
@@ -45,8 +48,10 @@ interface ActiveScan { report: Report; abort: AbortController; control: ScanCont
 export class LocalWorkspace {
   readonly home: string;
   private active = new Map<string, ActiveScan>();
+  private completions = new Map<string, Promise<Report>>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
+  private readonly limitsOverride?: Partial<ScanLimits>;
   private readonly modelLister: typeof listProviderModels;
   private readonly checkEndpointKey?: typeof checkEndpointKey;
   private operations: Promise<unknown> = Promise.resolve();
@@ -65,6 +70,7 @@ export class LocalWorkspace {
     this.home = dataHome(options.home);
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
+    this.limitsOverride = options.limitsOverride;
     this.modelLister = options.listModels ?? listProviderModels;
     this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
     if (options.account || accountEnabled()) this.account = new OpenHackAccount({ home: this.home, ...options.account });
@@ -153,7 +159,7 @@ export class LocalWorkspace {
   }
   /**
    * The model pentests run on: the default provider when it can run them (OpenAI,
-   * Morph or a custom endpoint), else the first of those that is connected.
+   * Anthropic, Morph or a custom endpoint), else the first of those that is connected.
    */
   private async pentestModel(choice?: {provider: string; name: string}): Promise<PentestModel> {
     const settings = await this.getConfiguration();
@@ -162,22 +168,22 @@ export class LocalWorkspace {
     const endpoints = settings.customEndpoints ?? [];
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
-    // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
-    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
-    const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
+    const supported: ProviderRef[] = ["openai", "anthropic", "morph", ...endpoints.map(e => customRef(e.id))];
+    const candidates = supported.filter((ref) => canRunPentests(ref, endpoints));
     let provider: ProviderRef | undefined;
     let model: string | undefined;
     if (choice) {
       // A pentest's own model: used as chosen, never swapped for another behind the user's back.
       const ref = choice.provider as ProviderRef;
-      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : choice.provider;
-      if (!canPentest(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name ?? "a provider"}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      const name = providerLabel(ref, endpoints);
+      if (!supported.includes(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      if (!candidates.includes(ref)) return {ok: false, detail: `${name} is unavailable for pentests. Choose a different provider.`};
       if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
       provider = ref;
       model = choice.name;
     } else {
-      provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      provider = candidates.includes(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
+      if (!provider) return {ok: false, detail: "Connect OpenAI, Anthropic, Morph or a supported custom endpoint in Settings to run pentests."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
@@ -187,6 +193,12 @@ export class LocalWorkspace {
       const program = process.env.OPENHACK_OPENAI_CYBER_PROGRAM?.trim();
       const accessProgram = program && /^[a-z_]{1,40}$/.test(program) ? program : undefined;
       return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high", ...(accessProgram ? {accessProgram} : {})};
+    }
+    if (provider === "anthropic") {
+      // The engine reaches Anthropic through its OpenAI-compatible Chat Completions endpoint. That layer
+      // ignores reasoning_effort (thinking is on by default on Claude 5+), so none is sent; the engine's
+      // chat_completions adapter already falls back to an in-prompt schema when structured output is refused.
+      return {ok: true, label: "the Anthropic API", ref: provider, model, api: "chat_completions", baseUrl: ANTHROPIC_BASE_URL, key: credentials.anthropic!};
     }
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
@@ -421,8 +433,8 @@ export class LocalWorkspace {
       return structuredClone(report);
     });
   }
-  async resumeScan(id: string, options: {steps?: number} = {}): Promise<Report> {
-    const valid = z.object({steps: z.number().int().min(1).max(30).optional()}).strict().parse(options);
+  async resumeScan(id: string, options: {steps?: number; auto?: boolean; attempts?: number} = {}): Promise<Report> {
+    const valid = z.object({steps: z.number().int().min(1).max(30).optional(), auto: z.boolean().optional(), attempts: z.number().int().nonnegative().optional()}).strict().parse(options);
     return this.exclusive(async () => {
       if (this.closing) throw new Error("The scanner is shutting down.");
       if (this.active.has(id)) throw new Error("This scan is already running.");
@@ -435,8 +447,11 @@ export class LocalWorkspace {
       if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       report.execution.steps = settings.steps;
-      report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
+      report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
+      if (!valid.auto) report.autoResumeSpentUsd = 0;
+      report.state = "running"; report.phase = valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
+      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true);
       return structuredClone(report);
     });
   }
@@ -449,9 +464,9 @@ export class LocalWorkspace {
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
-    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), ...this.limitsOverride};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
@@ -464,12 +479,37 @@ export class LocalWorkspace {
         throw error;
       })
       .finally(() => { this.active.delete(report.id); });
-    // Background failures are observed even when a dashboard caller does not await the scan.
-    void entry.done.catch(() => {});
+    // One completion follows every automatic retry. The CLI must not shut down after the first partial run.
+    if (!automatic || !this.completions.has(report.id)) {
+      const completion = this.completeScan(entry);
+      this.completions.set(report.id, completion);
+      // Background failures are observed even when a dashboard caller does not await the scan.
+      const clear = () => { if (this.completions.get(report.id) === completion) this.completions.delete(report.id); };
+      void completion.then(clear, clear);
+    }
+  }
+  /**
+   * After a scan settles, resume it automatically when it finished partial for a reason resuming can clear — a failed
+   * agent, incomplete coverage or an unfinished duplicate comparison — but never a spend-limit pause, and never past
+   * AUTO_RESUME_LIMIT attempts. Runs after launch() has cleared the active entry, so resumeScan can re-acquire the scan.
+   */
+  private async completeScan(initial: ActiveScan): Promise<Report> {
+    let entry = initial;
+    while (true) {
+      const report = await entry.done;
+      if (this.closing || !shouldAutoResume(report)) return report;
+      try {
+        await this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1});
+      } catch {
+        // A manual resume, cancel or shutdown may have raced us. Leave the saved result in place.
+        return report;
+      }
+      entry = this.active.get(report.id)!;
+    }
   }
   async waitForScan(id: string): Promise<Report> {
-    const active = this.active.get(id);
-    return active ? structuredClone(await active.done) : this.getScan(id);
+    const completion = this.completions.get(id);
+    return completion ? structuredClone(await completion) : this.getScan(id);
   }
   async cancelScan(id: string): Promise<Report> {
     const active = this.active.get(id);
