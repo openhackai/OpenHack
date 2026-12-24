@@ -10,6 +10,8 @@ import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementInput, type EngagementPatch } from "../shared/pentest";
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
+import { scanExportQuerySchema } from "../shared/scan-export";
+import { scanExportBody, scanExportFileName, selectScans } from "../harnesses/code-scanning/export";
 import { dashboardFile } from "./static";
 import { standalone } from "./embedded";
 import { localRequestError, mutationRequestError, securityHeaders } from "./security";
@@ -21,7 +23,7 @@ import { version } from "../../package.json";
 import type { Updater } from "../core/updates";
 
 export type DashboardWorkspace = Pick<LocalWorkspace,
-  "getSettings" | "updateSettings" | "listScans" | "getScan" | "listFindings" | "listScanFindings" |
+  "getSettings" | "updateSettings" | "listScans" | "getScan" | "listFindings" | "listScanFindings" | "scanHistory" |
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
@@ -162,6 +164,26 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (method === "GET") return json({ scans: await workspace.listScans() });
           if (method === "POST") return json({ scan: await workspace.startScan(startScanSchema.parse(await body(request))) }, 202);
           throw new HttpError(405, "Method not allowed.");
+        }
+        // Downloads of the scan history, filtered as the Scans page is, or of one scan.
+        const exportRoute = path === "/api/scans/export" ? [path] : path.match(/^\/api\/scans\/([^/]+)\/export$/);
+        if (exportRoute) {
+          if (method !== "GET") throw new HttpError(405, "Method not allowed.");
+          const scanId = exportRoute[1] === undefined ? undefined : routeId(decodeURIComponent(exportRoute[1]));
+          const parsed = scanExportQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+          const keys = [...url.searchParams.keys()];
+          if (!parsed.success || new Set(keys).size !== keys.length || (scanId && keys.some(key => key !== "format"))) {
+            throw new HttpError(400, "Export with format json or csv, and the Scans page's status, project and q filters.");
+          }
+          const { format, ...filter } = parsed.data;
+          const history = await workspace.scanHistory();
+          if (scanId && !history.some(entry => entry.scan.id === scanId)) throw new HttpError(404, `Scan ${scanId} not found.`);
+          // Selected from the whole history, so each scan keeps the number the dashboard shows.
+          const scans = selectScans(history, filter).filter(scan => !scanId || scan.id === scanId);
+          const exportedAt = new Date();
+          headers.set("Content-Type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8");
+          headers.set("Content-Disposition", `attachment; filename="${scanExportFileName(format, exportedAt, scanId)}"`);
+          return new Response(scanExportBody(format, scans, filter, exportedAt), { headers });
         }
         const scanFindingsRoute = path.match(/^\/api\/scans\/([^/]+)\/findings$/);
         if (scanFindingsRoute) {
