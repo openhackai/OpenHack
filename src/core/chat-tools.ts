@@ -66,7 +66,7 @@ const specs = [
   }) },
   { name: "update_settings", description: "Change settings. Empty strings and 0 leave a field unchanged. The port takes effect after a restart. workers is the most agents a scan runs at once; max_scan_usd the most one scan run may spend; the pentest_ values are the limits new pentests start with (time is the whole run).", args: z.object({
     provider: text(80), model: text(200), workers: z.number().int().min(0).max(100), max_scan_usd: z.number().min(0).max(1000),
-    pentest_max_minutes: z.number().min(0).max(480), pentest_max_usd: z.number().min(0).max(1000), pentest_max_requests_per_second: z.number().min(0).max(100),
+    pentest_max_minutes: z.number().min(0).max(480), pentest_max_usd: z.number().min(0).max(2000), pentest_max_requests_per_second: z.number().min(0).max(100),
     reasoning: z.enum(["unchanged", "default", "none", "minimal", "low", "medium", "high", "xhigh"]),
     port: z.number().int().min(0).max(65535), instructions: text(12000), set_instructions: z.boolean().describe("true to replace the custom instructions"),
   }) },
@@ -78,13 +78,13 @@ const specs = [
   { name: "create_pentest", description: "Set up a pentest of a running web app the user is authorized to test; optionally start a run. Shown to the user as a Run / Cancel card. 0 means the default from Settings. budget_minutes is the whole run (mapping, testing and checking).", args: z.object({
     name: text(120).min(1), target_url: text(2048).min(1), scope: text(4000).describe("Comma-separated hosts the test may reach; empty for the target's host"),
     description: text(2000), authorized_by: text(200).min(1).describe("Who authorized this test, as the user said"), reference: text(200),
-    destructive: z.boolean(), max_requests_per_second: z.number().min(0).max(100), budget_minutes: z.number().min(0).max(480), budget_usd: z.number().min(0).max(1000),
+    destructive: z.boolean(), max_requests_per_second: z.number().min(0).max(100), budget_minutes: z.number().min(0).max(480), budget_usd: z.number().min(0).max(2000),
     start_run: z.boolean(),
   }) },
   { name: "update_pentest", description: "Edit a pentest. Empty strings, 0 and \"unchanged\" leave a field as is. budget_minutes is the whole run. Shown as a Run / Cancel card.", args: z.object({
     pentest_id: id, name: text(120), target_url: text(2048), scope: text(4000), description: text(2000), authorized_by: text(200),
     destructive: z.enum(["unchanged", "yes", "no"]), max_requests_per_second: z.number().min(0).max(100), budget_minutes: z.number().min(0).max(480),
-    budget_usd: z.number().min(0).max(1000),
+    budget_usd: z.number().min(0).max(2000),
   }) },
   { name: "delete_pentest", description: "Delete a pentest and its runs. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
   { name: "start_pentest_run", description: "Start a pentest run against a saved pentest. Shown as a Run / Cancel card.", args: z.object({ pentest_id: id }) },
