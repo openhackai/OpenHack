@@ -91,7 +91,19 @@ export const reportSchema = z.object({
   startedAt: z.string(), finishedAt: z.string().optional(),
   state: z.enum(["running", "complete", "cancelled", "failed", "partial"]), phase: z.string(), error: z.string().optional(),
   /** Set while the scan is paused at a limit; Resume clears it and continues. */
-  paused: z.object({ reason: z.literal("spend"), limitUsd: z.number() }).optional(),
+  paused: z.discriminatedUnion("reason", [
+    z.object({ reason: z.literal("spend"), limitUsd: z.number() }),
+    z.object({ reason: z.literal("credits"), billingSetup: z.boolean().optional() }),
+  ]).optional(),
+  /** Temporary provider backoff; the scan remains active and retries at this time. */
+  providerWait: z.object({ reason: z.enum(["rate_limit", "in_flight", "payment_check"]), retryAt: z.string(), agents: z.number().int().positive() }).optional(),
+  /**
+   * How many times OpenHack has automatically resumed this scan to clear a partial result (never a spend-limit pause).
+   * Bounded by AUTO_RESUME_LIMIT so a scan that cannot finish does not retry forever; a manual resume clears it.
+   */
+  autoResumeAttempts: z.number().int().nonnegative().optional(),
+  /** Estimated spend since the last manual start or Resume; automatic retries share this allowance. */
+  autoResumeSpentUsd: z.number().nonnegative().optional(),
   inventory: z.object({ files: z.number(), bytes: z.number(), skipped: z.number(), limited: z.boolean(), omissions: z.array(z.object({path:z.string(),reason:z.string()})).optional() }),
   readFiles: z.array(z.string()), recon: reconSchema.optional(), findings: z.array(findingSchema),
   /**

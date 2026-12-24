@@ -121,6 +121,104 @@ test("a custom endpoint that denies listing models (403) does not count as a rej
   await refused.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
 });
 
+test("Together's array model list shows chat models with their display names", async () => {
+  const endpoint = { id: "t", name: "Together AI", baseUrl: "https://api.together.xyz/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:t", { endpoint, key: "fixture-key", request: async (url, init) => {
+    expect(url).toBe("https://api.together.xyz/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-key");
+    return Response.json([
+      { id: "org/Chat-B", display_name: "Chat B", type: "chat" },
+      { id: "org/Embedding", type: "embedding" },
+      { id: "org/Chat-A", type: "chat" },
+    ]);
+  } });
+  expect(models).toEqual([{id: "org/Chat-A", label: "org/Chat-A"}, {id: "org/Chat-B", label: "Chat B"}]);
+});
+
+test("Together offers a working serverless model before old preview models", async () => {
+  const endpoint = { id: "t", name: "Together AI", baseUrl: "https://api.together.xyz/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:t", { endpoint, key: "fixture-key", request: async () => Response.json([
+    { id: "agentica-org/DeepCoder-14B-Preview", type: "chat", created: 1746765219 },
+    { id: "deepseek-ai/DeepSeek-V4.1-Flash-1214", type: "chat", created: 1774480496 },
+    { id: "org/Newer", type: "chat", created: 1780000000 },
+  ]) });
+  expect(models.map(model => model.id)).toEqual([
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214", "org/Newer", "agentica-org/DeepCoder-14B-Preview",
+  ]);
+});
+
+test("custom endpoints still accept an OpenAI-shaped model list", async () => {
+  const endpoint = { id: "g", name: "Gateway", baseUrl: "https://gateway.example.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  expect(await listProviderModels("custom:g", { endpoint, key: "fixture-key", request: async () => Response.json({data: [{id: "gateway-model"}]}) }))
+    .toEqual([{id: "gateway-model", label: "gateway-model"}]);
+});
+
+test("provider-specific metadata on one row does not reject another custom endpoint's catalog", async () => {
+  const endpoint = { id: "g", name: "Gateway", baseUrl: "https://gateway.example.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:g", { endpoint, key: "fixture-key", request: async () => Response.json({ data: [
+    { id: "valid" },
+    { id: "object-capabilities", capabilities: { tools: true } },
+    { id: "null-info", info: null },
+  ] }) });
+  expect(models).toEqual([
+    { id: "null-info", label: "null-info" },
+    { id: "object-capabilities", label: "object-capabilities" },
+    { id: "valid", label: "valid" },
+  ]);
+});
+
+const aimlapi = { id: "a", name: "AI/ML API", baseUrl: "https://api.aimlapi.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+
+test("AI/ML API shows only tool-capable Chat Completions models with catalog names", async () => {
+  const models = await listProviderModels("custom:a", { endpoint: aimlapi, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.aimlapi.com/v1/models?include=all");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [
+      { id: "chat-z", type: "openai/chat-completions", capabilities: ["tools"], info: { name: "Z Chat" } },
+      { id: "chat-a", type: "openai/chat-completions", capabilities: ["tools", "streaming"], info: { name: "A Chat" } },
+      { id: "no-tools", type: "openai/chat-completions", capabilities: ["streaming"] },
+      { id: "bad-capabilities", type: "openai/chat-completions", capabilities: { tools: true } },
+      { id: "null-info", type: "openai/chat-completions", capabilities: ["tools"], info: null },
+      { id: "image", type: "openai/image-generations", capabilities: ["tools"] },
+      { id: "unknown", capabilities: ["tools"] },
+    ] });
+  } });
+  expect(models).toEqual([{ id: "chat-a", label: "A Chat" }, { id: "chat-z", label: "Z Chat" }, { id: "null-info", label: "null-info" }]);
+  const lookalike = { ...aimlapi, baseUrl: "https://api.aimlapi.com.example/v1" };
+  const other = await listProviderModels("custom:a", { endpoint: lookalike, key: "k", request: async url => {
+    expect(url).toBe("https://api.aimlapi.com.example/v1/models");
+    return Response.json({ data: [{ id: "image", type: "openai/image-generations" }] });
+  } });
+  expect(other).toEqual([{ id: "image", label: "image" }]);
+});
+
+test("AI/ML API checks the key on its balance endpoint without forwarding it to lookalike hosts", async () => {
+  const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
+  const denied = checkEndpointKey(aimlapi, "bad-key", async (url, init) => {
+    expect(url).toBe("https://api.aimlapi.com/v1/billing/balance");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer bad-key");
+    expect(init.redirect).toBe("error");
+    return new Response("secret body", { status: 401 });
+  });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("AI/ML API rejected the API key.");
+  await checkEndpointKey(aimlapi, "good-key", async () => Response.json({ balance: 1 }));
+  let asked = false;
+  await checkEndpointKey({ ...aimlapi, baseUrl: "https://api.aimlapi.com.example/v1" }, "key", async () => {
+    asked = true;
+    return new Response(null, { status: 401 });
+  });
+  expect(asked).toBe(false);
+});
+
+test("AI/ML API appears as a branded hosted preset", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "aimlapi", brand: "aimlapi", label: "AI/ML API", baseUrl: "https://api.aimlapi.com/v1" });
+  expect(presetForUrl("https://API.aimlapi.com/v1/")?.key).toBe("aimlapi");
+  expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };

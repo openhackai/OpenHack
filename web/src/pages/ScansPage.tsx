@@ -2,12 +2,13 @@ import { projectOptions } from "../project-options";
 import { Button } from "../components/controls/Button";
 import { Select } from "../components/controls/Select";
 import { Tooltip } from "../components/controls/Tooltip";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRequestGate } from "../use-request-gate";
 import { ArrowLeft, GitHub, Play, RefreshCw } from "../components/nucleo-icons";
 import type { Report } from "../../../src/shared/contracts";
 import { navigate } from "../App";
-import { useUrlState } from "../url-state";
+import { setUrlParams, useUrlState } from "../url-state";
 import { request, errorMessage } from "../api";
 import {
   dateTime,
@@ -19,11 +20,22 @@ import {
   SearchField,
   Status,
 } from "../components/ui";
-import { openNewScan } from "./NewScanPage";
+import { openNewScan, openScanAgain } from "./NewScanPage";
 import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
-import { ProviderIcon } from "../components/provider-icons";
+import { ProviderMark, useEndpoints } from "../components/provider-icons";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { SCANS_PER_PAGE, scanPage } from "../scan-pagination";
+
+function scanReason(scan: Report): string | undefined {
+  if (scan.state === "partial" && scan.phase === "Model guardrail stopped source review")
+    return `Model guardrail prevented complete coverage. ${scan.error ?? "Some source remains unreviewed."}`;
+  if (scan.paused?.reason === "credits" && scan.paused.billingSetup)
+    return `Paused because ${scan.error ?? "API billing is not configured. Set up billing, then resume this scan."}`;
+  if (scan.paused?.reason === "credits") return "Paused because there are not enough credits. Add credits, then resume this scan.";
+  if (scan.paused?.reason === "spend") return `Paused at this scan's $${scan.paused.limitUsd} spend limit.`;
+  return scan.state === "failed" ? scan.error : undefined;
+}
 
 export function ScansPage({
   scans,
@@ -39,11 +51,14 @@ export function ScansPage({
   refresh: () => Promise<void>;
 }) {
   const action = useRequestGate();
+  const endpoints = useEndpoints();
   // Filters live in the URL, so a refresh or a shared link shows the same list.
-  const [query, setQuery] = useUrlState("q", "");
-  const [status, setStatus] = useUrlState("status", "all");
-  const [project, setProject] = useUrlState("project", "all");
-  const rerun = (scan: Report) => openNewScan({ path: scan.root, provider: scan.provider, model: scan.model, again: true });
+  const [query] = useUrlState("q", "");
+  const [status] = useUrlState("status", "all");
+  const [project] = useUrlState("project", "all");
+  const [pageParam, setPage] = useUrlState("page", "1");
+  const tableRef = useRef<HTMLDivElement>(null);
+  const rerun = (scan: Report) => openScanAgain(scan);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -70,6 +85,25 @@ export function ScansPage({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
+  const {page, pages, rows: pageScans, from, to} = scanPage(filtered, pageParam);
+  const rowVirtualizer = useVirtualizer({
+    count: pageScans.length,
+    getScrollElement: () => tableRef.current,
+    estimateSize: (index) => scanReason(pageScans[index]!) ? 110 : 56,
+    getItemKey: (index) => pageScans[index]!.id,
+    overscan: 5,
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const paddingTop = virtualRows[0]?.start ?? 0;
+  const paddingBottom = virtualRows.length ? Math.max(0, rowVirtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end) : 0;
+  const changePage = (next: number) => {
+    setPage(String(next));
+    tableRef.current?.scrollTo({top: 0});
+  };
+  const changeFilter = (key: "q" | "project" | "status", value: string) => {
+    setUrlParams({[key]: key !== "q" && value === "all" ? null : value, page: null});
+    tableRef.current?.scrollTo({top: 0});
+  };
   const showDetail = !loading && Boolean(selectedId && selected);
   async function act(scanAction: "resume" | "cancel") {
     if (!selected) return;
@@ -153,14 +187,14 @@ export function ScansPage({
           <div className="toolbar">
             <SearchField
               value={query}
-              onChange={setQuery}
+              onChange={(value) => changeFilter("q", value)}
               placeholder="Filter by project or directory…"
             />
             <Select
               className="bar-filter"
               aria-label="Filter by project"
               value={project}
-              onValueChange={setProject}
+              onValueChange={(value) => changeFilter("project", value)}
               options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
             />
             <Select
@@ -168,7 +202,7 @@ export function ScansPage({
               prefix="Status"
               aria-label="Filter by status"
               value={status}
-              onValueChange={setStatus}
+              onValueChange={(value) => changeFilter("status", value)}
               options={[
                 { value: "all", label: "All" },
                 { value: "running", label: "Scanning" },
@@ -179,7 +213,7 @@ export function ScansPage({
               ]}
             />
           </div>
-          <div className="table-scroll">
+          <div className="table-scroll scans-scroll" ref={tableRef}>
             <table className="scans-table">
               <thead>
                 <tr>
@@ -192,7 +226,9 @@ export function ScansPage({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((scan) => {
+                {paddingTop > 0 && <tr className="scan-spacer" aria-hidden="true"><td colSpan={6} style={{height: paddingTop}} /></tr>}
+                {virtualRows.map((virtual) => {
+                  const scan = pageScans[virtual.index]!;
                   const href = `#/scans/${encodeURIComponent(scan.id)}`;
                   const provider = (scan.provider ?? "openai") as ProviderRef;
                   const counts = (
@@ -207,10 +243,11 @@ export function ScansPage({
                       ).length,
                     }))
                     .filter((item) => item.count);
+                  const reason = scanReason(scan);
                   return (
+                    <Fragment key={scan.id}>
                     <tr
-                      key={scan.id}
-                      className="row-link"
+                      className={`row-link${reason ? " scan-row-with-reason" : ""}`}
                       onClick={(event) => {
                         if (!(event.target as HTMLElement).closest("a"))
                           navigate("scans", scan.id);
@@ -229,18 +266,18 @@ export function ScansPage({
                       </td>
                       <td>
                         <span className="provider-cell">
-                          <ProviderIcon provider={provider} size={14} />
+                          <ProviderMark provider={provider} endpoints={endpoints} size={14} />
                           <span className="truncate">
-                            {providerLabel(provider)}
+                            {providerLabel(provider, endpoints)}
                             <small>{scan.model}</small>
                           </span>
                         </span>
                       </td>
                       <td>
-                        <span className="scan-status">
-                          <Status value={scan.paused ? "paused" : scan.state} />
-                          <span className="muted">
-                            {duration(scan.startedAt, scan.finishedAt)}
+                        <span className={`scan-status${scan.state === "running" && scan.providerWait ? " scan-status-waiting" : ""}`}>
+                          <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
+                          <span className="muted scan-elapsed" title="Total scan elapsed time">
+                            {scan.state === "running" && scan.providerWait ? "Elapsed " : ""}{duration(scan.startedAt, scan.finishedAt)}
                           </span>
                         </span>
                       </td>
@@ -279,8 +316,13 @@ export function ScansPage({
                         </span>
                       </td>
                     </tr>
+                    {reason && <tr className="scan-row-reason"><td colSpan={6}>
+                      <a href={`${href}?view=progress`} title={reason} className={`scan-reason ${scan.phase === "Model guardrail stopped source review" ? "scan-reason-info" : scan.paused ? "scan-reason-paused" : "scan-reason-failed"}`}>{reason}</a>
+                    </td></tr>}
+                    </Fragment>
                   );
                 })}
+                {paddingBottom > 0 && <tr className="scan-spacer" aria-hidden="true"><td colSpan={6} style={{height: paddingBottom}} /></tr>}
               </tbody>
             </table>
             {filtered.length === 0 && (
@@ -313,8 +355,12 @@ export function ScansPage({
             )}
           </div>
           <footer className="table-footer">
-            {filtered.length} scan{filtered.length === 1 ? "" : "s"}
-            <span>Across all local projects</span>
+            <span>{filtered.length} scan{filtered.length === 1 ? "" : "s"}{filtered.length > SCANS_PER_PAGE ? ` · ${from}–${to} shown` : ""}</span>
+            {pages > 1 && <nav className="table-pagination" aria-label="Scan pages">
+              <Button className="button" disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
+              <span>Page {page} of {pages}</span>
+              <Button className="button" disabled={page === pages} onClick={() => changePage(page + 1)}>Next</Button>
+            </nav>}
           </footer>
         </>
       )}

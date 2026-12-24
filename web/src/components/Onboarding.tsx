@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { Button, Input } from "./controls";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, Play, Plus, RefreshCw, Search } from "./nucleo-icons";
-import { BrandMark, ProviderIcon } from "./provider-icons";
+import { BrandMark, ProviderIcon, ProviderMark } from "./provider-icons";
 import { ErrorBanner, GroundMark, Loading } from "./ui";
 import {
   customEndpointSchema,
@@ -178,12 +178,14 @@ export function Onboarding({
   preview = false,
   onStarted,
   onSkip,
+  onEndpointsChange,
 }: {
   /** `?onboarding` replays setup without touching the saved progress. */
   preview?: boolean;
   onStarted: (scan: ScanResponse["scan"]) => void;
   /** Leaves setup once a provider and model are saved, without starting a scan. */
   onSkip: () => void;
+  onEndpointsChange?: (endpoints: readonly NonNullable<SettingsView["customEndpoints"]>[number][]) => void;
 }) {
   const action = useRequestGate();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -514,6 +516,7 @@ export function Onboarding({
         const result = await connect(selected, settings, signal);
         if (!result || !action.owns(signal)) return;
         setSettings(result.settings);
+        if (selected.kind === "custom") onEndpointsChange?.(result.settings.customEndpoints ?? []);
         setKey("");
         if (!result.settings.providers.find((item) => item.id === result.ref)?.ready)
           throw new Error(
@@ -995,7 +998,7 @@ export function Onboarding({
                   </div>
                   <div>
                     <dt>Provider</dt>
-                    <dd><ProviderIcon provider={settings.provider} size={14} aria-hidden="true" /><span>{providerLabel(settings.provider, settings.customEndpoints)}</span></dd>
+                    <dd><ProviderMark provider={settings.provider} endpoints={settings.customEndpoints} size={14} aria-hidden="true" /><span>{providerLabel(settings.provider, settings.customEndpoints)}</span></dd>
                     <Button className="text-button" disabled={busy} onClick={() => { choose(undefined); go(0); }}>Change</Button>
                   </div>
                   <div>

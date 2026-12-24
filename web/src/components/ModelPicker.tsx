@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import type { ProviderModel, ProviderRef } from "../../../src/shared/providers";
 import { Check, ChevronDown, ChevronRight } from "./nucleo-icons";
-import { ProviderIcon } from "./provider-icons";
+import { ProviderMark } from "./provider-icons";
 
 /** One provider in the picker; `models` is undefined while its list loads. */
 export interface ModelGroup { ref: ProviderRef; label: string; models?: ProviderModel[]; current?: string }
@@ -24,7 +24,7 @@ export function ModelPicker({ groups, provider, model, onChange }: {
   return (
     <Menu.Root>
       <Menu.Trigger className="control-field select-trigger composer-pill" aria-label={`Model: ${active?.label ?? provider}, ${label}`}>
-        <ProviderIcon provider={provider} size={14} />
+        <ProviderMark provider={provider} size={14} />
         <span className="select-value">{label}</span>
         <span className="select-icon"><ChevronDown size={12} /></span>
       </Menu.Trigger>
@@ -37,7 +37,7 @@ export function ModelPicker({ groups, provider, model, onChange }: {
               return (
                 <Menu.SubmenuRoot key={group.ref}>
                   <Menu.SubmenuTrigger className="select-item model-picker-provider" data-active={group.ref === provider ? "true" : undefined}>
-                    <ProviderIcon provider={group.ref} size={14} />
+                    <ProviderMark provider={group.ref} size={14} />
                     <span className="model-picker-name">{group.label}</span>
                     {group.current && <span className="model-picker-current">{modelLabel(group, group.current)}</span>}
                     <ChevronRight size={12} className="model-picker-chevron" />
