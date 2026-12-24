@@ -1879,13 +1879,31 @@ button.sidebar-link {
   border-top: 1px solid var(--line);
 }
 .stage-row {
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 52px;
+  padding: 6px 14px;
   font-size: 12px;
+}
+.stage-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.stage-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .stage-name {
   font-size: 13px;
   color: var(--fg);
+}
+.stage-models {
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
 }
 .stage-bar {
   width: 72px;
@@ -1922,6 +1940,18 @@ button.sidebar-link {
 }
 .task-row > .truncate {
   flex: 1;
+}
+.task-model {
+  display: inline-flex;
+  gap: 4px;
+  max-width: 42%;
+  min-width: 0;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+.task-model code {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .task-row + .task-row {
   border-top: 1px solid var(--line);

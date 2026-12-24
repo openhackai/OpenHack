@@ -93,6 +93,26 @@ function stageStatus(tasks: Task[]): { label: string; tone: Tone } {
   return { label: "Queued", tone: "muted" };
 }
 
+/** A task records its actual model when it starts. Older reports without that
+ * record can use the scan model unless a fallback makes attribution ambiguous. */
+function taskModel(scan: Report, task: Task) {
+  if (task.provider && task.model) return {provider: task.provider as ProviderRef, model: task.model};
+  if (scan.fallbackUsed) return null;
+  const choice = scan.roleModels?.[task.role];
+  return choice ?? {provider: (scan.provider ?? "openai") as ProviderRef, model: scan.model};
+}
+
+function stageModels(scan: Report, roles: Task["role"][], tasks: Task[]): string {
+  return roles.flatMap(role => {
+    const models = [...new Set(tasks.filter(task => task.role === role).map(task => {
+      const choice = taskModel(scan, task);
+      return choice ? `${providerLabel(choice.provider)} · ${choice.model}` : "Model not recorded";
+    }))];
+    const prefix = roles.length > 1 ? `${role === "advocate" ? "Advocate" : "Validator"}: ` : "";
+    return models.length ? [`${prefix}${models.join(", ")}`] : [];
+  }).join("  ·  ");
+}
+
 function Disclosure({
   open,
   onToggle,
@@ -177,11 +197,13 @@ function Progress({ scan }: { scan: Report }) {
                   }
                   className="stage-row"
                 >
-                  <span className="stage-name">{stage.label}</span>
-                  <span className="muted nowrap">
-                    {stageDone}/{stage.tasks.length}
+                  <span className="stage-main">
+                    <span className="stage-line">
+                      <span className="stage-name">{stage.label}</span>
+                      <span className="muted nowrap">{stageDone}/{stage.tasks.length}</span>
+                    </span>
+                    <span className="stage-models">{stageModels(scan, stage.roles, stage.tasks)}</span>
                   </span>
-                  <span className="spacer" />
                   {status.tone !== "success" && (
                     <span className="stage-bar" aria-hidden="true">
                       <span
@@ -198,17 +220,18 @@ function Progress({ scan }: { scan: Report }) {
                 </Disclosure>
                 {open && (
                   <ul className="task-list">
-                    {stage.tasks.map((task) => (
-                      <li className="task-row" key={task.id}>
+                    {stage.tasks.map((task) => {
+                      const choice = taskModel(scan, task);
+                      const label = choice ? `${providerLabel(choice.provider)} · ${choice.model}` : "Model not recorded";
+                      return <li className="task-row" key={task.id}>
                         <span className="truncate">{task.title}</span>
-                        <span className="muted nowrap">
-                          {seconds(task.elapsed)}
+                        <span className="task-model" title={label}>
+                          {choice ? <>{providerLabel(choice.provider)} · <code>{choice.model}</code></> : label}
                         </span>
-                        <span className="stage-status">
-                          <StatusDot {...TASK_STATUS[task.state]} />
-                        </span>
-                      </li>
-                    ))}
+                        <span className="muted nowrap">{seconds(task.elapsed)}</span>
+                        <span className="stage-status"><StatusDot {...TASK_STATUS[task.state]} /></span>
+                      </li>;
+                    })}
                   </ul>
                 )}
               </li>
