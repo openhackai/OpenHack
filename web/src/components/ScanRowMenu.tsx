@@ -1,8 +1,10 @@
 import { Menu } from "@base-ui/react/menu";
 import type { Report } from "../../../src/shared/contracts";
-import { ArrowRight, Copy, Dots, RefreshCw } from "./nucleo-icons";
+import { singleScanExportPath } from "../../../src/shared/scan-export";
+import { ArrowRight, Copy, Dots, FileContent, RefreshCw } from "./nucleo-icons";
+import { downloadExport } from "./ScanExportMenu";
 
-/** A scan row's "…" menu (company/app Scans table): view it, run it again, copy its link. */
+/** A scan row's "…" menu (company/app Scans table): view it, run it again, copy its link, download it. */
 export function ScanRowMenu({ scan, onRerun }: { scan: Report; onRerun: (scan: Report) => void }) {
   const link = `${window.location.origin}${window.location.pathname}#/scans/${encodeURIComponent(scan.id)}`;
   return (
@@ -29,6 +31,14 @@ export function ScanRowMenu({ scan, onRerun }: { scan: Report; onRerun: (scan: R
             <Menu.Item className="sidebar-menu-item" onClick={() => void navigator.clipboard?.writeText(link).catch(() => {})}>
               Copy link
               <Copy size={14} />
+            </Menu.Item>
+            <Menu.Item className="sidebar-menu-item" onClick={() => downloadExport(singleScanExportPath(scan.id, "json"))}>
+              Download JSON
+              <FileContent size={14} />
+            </Menu.Item>
+            <Menu.Item className="sidebar-menu-item" onClick={() => downloadExport(singleScanExportPath(scan.id, "csv"))}>
+              Download CSV
+              <FileContent size={14} />
             </Menu.Item>
           </Menu.Popup>
         </Menu.Positioner>

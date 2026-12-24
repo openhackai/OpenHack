@@ -62,6 +62,7 @@ function fixtureWorkspace() {
     getScan: async id => { if (id !== report.id) throw new Error(`Scan ${id} not found.`); return report; },
     listFindings: async () => [finding],
     listScanFindings: async () => [finding],
+    scanHistory: async () => [{ scan: report, findings: [finding] }],
     getFinding: async () => finding,
     updateFinding: async (scanId, findingId, patch) => { changes++; return { ...finding, scanId, id: findingId, ...patch }; },
     startScan: async input => { changes++; return { ...report, root: input.path, state: "running" }; },

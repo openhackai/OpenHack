@@ -22,6 +22,8 @@ import {
 } from "../components/ui";
 import { openNewScan, openScanAgain } from "./NewScanPage";
 import { ScanRowMenu } from "../components/ScanRowMenu";
+import { ScanExportMenu } from "../components/ScanExportMenu";
+import { scanMatchesFilter, type ScanExportFilter } from "../../../src/shared/scan-export";
 import { ScanDetail } from "./ScanDetail";
 import { ProviderMark, useEndpoints } from "../components/provider-icons";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
@@ -77,14 +79,9 @@ export function ScansPage({
       )
       .map((scan, index) => [scan.id, index + 1]),
   );
-  const filtered = scans.filter(
-    (scan) =>
-      (status === "all" || scan.state === status) &&
-      (project === "all" || scan.root === project) &&
-      `${scan.project} ${scan.root} ${scan.id}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+  // The Export menu downloads exactly these scans: the server applies the same filter.
+  const exportFilter = { status, project, q: query } as ScanExportFilter;
+  const filtered = scans.filter((scan) => scanMatchesFilter(scan, exportFilter));
   const {page, pages, rows: pageScans, from, to} = scanPage(filtered, pageParam);
   const rowVirtualizer = useVirtualizer({
     count: pageScans.length,
@@ -154,6 +151,7 @@ export function ScansPage({
             >
               <RefreshCw size={14} />
             </Button>
+            {!selectedId && <ScanExportMenu filter={exportFilter} count={filtered.length} />}
             <Button className="button primary" onClick={() => openNewScan()}>
               <Play size={12} />
               Run scan

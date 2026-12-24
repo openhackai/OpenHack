@@ -11,7 +11,8 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 /** A scan's spend limit when Settings has none. */
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
-import { stateFor, type Report } from "../harnesses/code-scanning/types";
+import { stateFor, type Report, type TriageMap } from "../harnesses/code-scanning/types";
+import type { ScanHistoryEntry } from "../harnesses/code-scanning/export";
 import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
@@ -391,6 +392,16 @@ export class LocalWorkspace {
     const report = await this.getScan(scanId);
     const triage = await new Store(report.root, this.home).triage();
     return report.findings.map(finding => ({...finding, ...stateFor(finding.id, triage), key: `${report.id}:${finding.id}`, scanId: report.id, project: report.project, root: report.root}));
+  }
+  /** Every saved scan with its findings and their triage, for the history export. */
+  async scanHistory(): Promise<ScanHistoryEntry[]> {
+    const reports = await this.listScans();
+    const triage = new Map<string, Promise<TriageMap>>();
+    for (const report of reports) if (!triage.has(report.root)) triage.set(report.root, new Store(report.root, this.home).triage());
+    return Promise.all(reports.map(async report => {
+      const saved = await triage.get(report.root)!;
+      return { scan: report, findings: report.findings.map(finding => ({...finding, ...stateFor(finding.id, saved), key: `${report.id}:${finding.id}`, scanId: report.id, project: report.project, root: report.root})) };
+    }));
   }
   async getFinding(scanId: string, findingId: string): Promise<FindingRecord> {
     const report = await this.getScan(scanId), finding = report.findings.find(item => item.id === findingId)
