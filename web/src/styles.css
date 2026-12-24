@@ -1900,10 +1900,23 @@ button.sidebar-link {
   color: var(--fg);
 }
 .stage-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   color: var(--fg-3);
   font-size: 11px;
   line-height: 16px;
+}
+.stage-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.stage-model svg,
+.task-model svg {
+  flex: none;
 }
 .stage-bar {
   width: 72px;
@@ -1943,6 +1956,7 @@ button.sidebar-link {
 }
 .task-model {
   display: inline-flex;
+  align-items: center;
   gap: 4px;
   max-width: 42%;
   min-width: 0;

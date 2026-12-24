@@ -12,7 +12,7 @@ import {
   Square,
   CircleAlert,
 } from "../components/nucleo-icons";
-import { ProviderMark, useProviderName } from "../components/provider-icons";
+import { ProviderMark, useEndpoints, useProviderName } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
 import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
@@ -102,15 +102,25 @@ function taskModel(scan: Report, task: Task) {
   return choice ?? {provider: (scan.provider ?? "openai") as ProviderRef, model: scan.model};
 }
 
-function stageModels(scan: Report, roles: Task["role"][], tasks: Task[]): string {
+function stageModels(scan: Report, roles: Task["role"][], tasks: Task[], endpoints: ReturnType<typeof useEndpoints>) {
   return roles.flatMap(role => {
-    const models = [...new Set(tasks.filter(task => task.role === role).map(task => {
+    const seen = new Set<string>();
+    return tasks.filter(task => task.role === role).flatMap(task => {
       const choice = taskModel(scan, task);
-      return choice ? `${providerLabel(choice.provider)} · ${choice.model}` : "Model not recorded";
-    }))];
-    const prefix = roles.length > 1 ? `${role === "advocate" ? "Advocate" : "Validator"}: ` : "";
-    return models.length ? [`${prefix}${models.join(", ")}`] : [];
-  }).join("  ·  ");
+      const key = choice ? `${choice.provider}:${choice.model}` : "unrecorded";
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [
+        <span className="stage-model" key={`${role}:${key}`}>
+          {roles.length > 1 && <span>{role === "advocate" ? "Advocate" : "Validator"}: </span>}
+          {choice ? <>
+            <ProviderMark provider={choice.provider} size={12} aria-hidden="true" />
+            <span>{providerLabel(choice.provider, endpoints)} · {choice.model}</span>
+          </> : "Model not recorded"}
+        </span>,
+      ];
+    });
+  });
 }
 
 function Disclosure({
@@ -138,6 +148,7 @@ function Disclosure({
 }
 
 function Progress({ scan }: { scan: Report }) {
+  const endpoints = useEndpoints();
   const tasks = scan.execution?.tasks ?? [];
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const stages = STAGES.map((stage) => ({
@@ -202,7 +213,7 @@ function Progress({ scan }: { scan: Report }) {
                       <span className="stage-name">{stage.label}</span>
                       <span className="muted nowrap">{stageDone}/{stage.tasks.length}</span>
                     </span>
-                    <span className="stage-models">{stageModels(scan, stage.roles, stage.tasks)}</span>
+                    <span className="stage-models">{stageModels(scan, stage.roles, stage.tasks, endpoints)}</span>
                   </span>
                   {status.tone !== "success" && (
                     <span className="stage-bar" aria-hidden="true">
@@ -222,11 +233,11 @@ function Progress({ scan }: { scan: Report }) {
                   <ul className="task-list">
                     {stage.tasks.map((task) => {
                       const choice = taskModel(scan, task);
-                      const label = choice ? `${providerLabel(choice.provider)} · ${choice.model}` : "Model not recorded";
+                      const label = choice ? `${providerLabel(choice.provider, endpoints)} · ${choice.model}` : "Model not recorded";
                       return <li className="task-row" key={task.id}>
                         <span className="truncate">{task.title}</span>
                         <span className="task-model" title={label}>
-                          {choice ? <>{providerLabel(choice.provider)} · <code>{choice.model}</code></> : label}
+                          {choice ? <><ProviderMark provider={choice.provider} size={12} aria-hidden="true" />{providerLabel(choice.provider, endpoints)} · <code>{choice.model}</code></> : label}
                         </span>
                         <span className="muted nowrap">{seconds(task.elapsed)}</span>
                         <span className="stage-status"><StatusDot {...TASK_STATUS[task.state]} /></span>
