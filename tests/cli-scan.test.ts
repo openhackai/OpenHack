@@ -16,6 +16,21 @@ test("provider shortcuts select exactly one provider and preserve explicit scan 
   expect(() => scanOptions(parseCli(["scan", "--codex", "--claude-code"]).values)).toThrow("Choose one provider");
 });
 
+test("role models parse per role and reject bad entries", () => {
+  expect(scanOptions(parseCli(["scan", "--role-models", "research=codex:gpt-6.2-sol:low,judge=claude-code:claude-opus-5-5,proof=custom:abc:m1"]).values)).toEqual({roleModels: {
+    research: {provider: "codex", model: "gpt-6.2-sol", reasoning: "low"},
+    judge: {provider: "claude-code", model: "claude-opus-5-5"},
+    proof: {provider: "custom:abc", model: "m1"},
+  }});
+  expect(() => scanOptions(parseCli(["scan", "--role-models", "writer=openai:m"]).values)).toThrow("Unknown role");
+  expect(() => scanOptions(parseCli(["scan", "--role-models", "research=openai:"]).values)).toThrow("Empty model");
+  expect(() => scanOptions(parseCli(["scan", "--role-models", "research=openai:m:turbo"]).values)).toThrow("Unknown reasoning");
+});
+test("resume accepts --role-models", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "openhack-role-resume-"))); roots.push(home);
+  const result = Bun.spawnSync({cmd: ["bun", resolve("src/cli/index.ts"), "resume", "missing:scan", "--role-models", "research=openai:m", "--home", home], stdout: "pipe", stderr: "pipe"});
+  expect(new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr)).not.toContain("--role-models is not supported here");
+});
 test("actual scan command uses cwd, persists selected providers, and scopes lists", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "openhack-command-"))); roots.push(root);
   const project = join(root, "project"), other = join(root, "other"), home = join(root, "home");

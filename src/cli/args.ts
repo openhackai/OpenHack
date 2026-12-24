@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util";
 import { startScanSchema, type StartScanInput } from "../shared/contracts";
+import { scanRoles } from "../harnesses/code-scanning/types";
+import { reasoningEfforts } from "../harnesses/code-scanning/openai";
 import { safe } from "./display";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
 
@@ -13,10 +15,27 @@ export function parseCli(args: string[]) {
     provider: { type: "string" }, port: { type: "string" }, home: { type: "string" }, model: { type: "string" },
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
     context: { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
-    severity: { type: "string" },
+    severity: { type: "string" }, "role-models": { type: "string" },
   } });
 }
 export type CliValues = ReturnType<typeof parseCli>["values"];
+// ROLE=PROVIDER:MODEL[:REASONING], comma separated. A custom endpoint ref is "custom:ID", so its provider has two parts.
+function parseRoleModels(spec: string): Record<string, unknown> {
+  const roleModels: Record<string, unknown> = {};
+  for (const entry of spec.split(",")) {
+    const equals = entry.indexOf("=");
+    const role = entry.slice(0, Math.max(equals, 0));
+    if (equals < 0 || !(scanRoles as readonly string[]).includes(role)) throw new Error(`Unknown role in --role-models entry ${safe(entry)}. Roles: ${scanRoles.join(", ")}.`);
+    const parts = entry.slice(equals + 1).split(":");
+    const providerParts = parts[0] === "custom" ? 2 : 1;
+    if (parts.length > providerParts + 2) throw new Error(`Use ROLE=PROVIDER:MODEL[:REASONING] in --role-models, not ${safe(entry)}.`);
+    const provider = parts.slice(0, providerParts).join(":"), model = parts[providerParts], reasoning = parts[providerParts + 1];
+    if (!model) throw new Error(`Empty model in --role-models entry ${safe(entry)}.`);
+    if (reasoning !== undefined && !(reasoningEfforts as readonly string[]).includes(reasoning)) throw new Error(`Unknown reasoning in --role-models entry ${safe(entry)}. Use ${reasoningEfforts.join(", ")}.`);
+    roleModels[role] = {provider, model, ...(reasoning !== undefined ? {reasoning} : {})};
+  }
+  return roleModels;
+}
 export function scanOptions(values: CliValues): Omit<StartScanInput, "path"> {
   const selected = providerFlags.filter(flag => values[flag]);
   if (selected.length + (values.provider !== undefined ? 1 : 0) > 1) {
@@ -27,18 +46,19 @@ export function scanOptions(values: CliValues): Omit<StartScanInput, "path"> {
     if (values[key] !== undefined) options[key] = key === "workers" || key === "steps" ? Number(values[key]) : values[key];
   }
   if (selected[0]) options.provider = selected[0];
+  if (values["role-models"] !== undefined) options.roleModels = parseRoleModels(values["role-models"]);
   return startScanSchema.omit({ path: true }).parse(options);
 }
 
 const aliases: Record<string, string> = { history: "scans", list: "findings", settings: "config", doctor: "providers" };
 export const commandName = (name?: string): string | undefined => name === undefined ? undefined : aliases[name] ?? name;
 const commands: Record<string, { usage: string; description: string; flags: string[]; min: number; max: number }> = {
-  scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "fail-on", "json"], min: 0, max: 1 },
+  scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json\n          --role-models ROLE=PROVIDER:MODEL[:REASONING],...\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "role-models", "fail-on", "json"], min: 0, max: 1 },
   dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "no-open", "json"], min: 0, max: 1 },
   scans: { usage: "scans [directory] [--all] [--json]", description: "List scans for the current directory. Supply a path for another project,\nor --all for all projects. Alias: history.", flags: ["all", "json"], min: 0, max: 1 },
   findings: { usage: "findings [directory] [--all] [--severity LEVEL] [--state STATE] [--json]", description: "List current findings for the current directory, a supplied path, or --all projects.\nSeverity: critical, high, medium, low. State: open, resolved, dismissed.\nAlias: list.", flags: ["all", "severity", "state", "json"], min: 0, max: 1 },
   show: { usage: "show <scan-id> [--json]", description: "Show a saved scan from any project.", flags: ["json"], min: 1, max: 1 },
-  resume: { usage: "resume <scan-id> [--steps 1..30] [--fail-on LEVEL] [--json]", description: "Resume unfinished work using its saved project, provider, model and settings.\nThe source snapshot must be unchanged. Ctrl+C saves a checkpoint.", flags: ["steps", "fail-on", "json"], min: 1, max: 1 },
+  resume: { usage: "resume <scan-id> [--steps 1..30] [--fail-on LEVEL] [--json]", description: "Resume unfinished work using its saved project, provider, model and settings.\nThe source snapshot must be unchanged. Ctrl+C saves a checkpoint.\n--role-models ROLE=PROVIDER:MODEL[:REASONING],...  replace the saved role models", flags: ["steps", "role-models", "fail-on", "json"], min: 1, max: 1 },
   status: { usage: "status <scan-id:finding-id> <open|resolved|dismissed> [--json]", description: "Update a finding's triage status. Use dashboard status for server status.", flags: ["json"], min: 2, max: 2 },
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
