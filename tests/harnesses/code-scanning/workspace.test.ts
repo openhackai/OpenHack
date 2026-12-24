@@ -78,6 +78,32 @@ test("each scan role uses its selected model, while omitted roles use the scan m
   expect(calls.every(call => call.provider === "openai" && call.model === "primary-model")).toBe(true);
 });
 
+for (const mode of ["single model", "model council"] as const) {
+  test(`${mode} retries an incomplete source answer before marking coverage partial`, async () => {
+    const {home, project} = await fixture();
+    const calls: Array<{provider: string; model: string; name: string; keys: string[]}> = [];
+    const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+      await options.beforeRequest?.(); options.onUsage(10, 5); options.onFinish?.("completed");
+      if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+      calls.push({provider: settings.provider, model: settings.model, name: options.name, keys: reviewed(options.prompt).map(review => review.key)});
+      return options.schema.parse({findings: [], reviews: options.name.endsWith("completion") ? reviewed(options.prompt) : []});
+    }})});
+    workspaces.push(app);
+    const roleModels = mode === "model council" ? {research: {provider: "morph" as const, model: "hunter-model"}} : undefined;
+    const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels});
+    const finished = await app.waitForScan(started.id);
+    expect(finished.state).toBe("complete");
+    expect(coverageSummary(finished).limited).toBe(0);
+    expect(finished.execution?.tasks.filter(task => task.role === "research" && task.recoveryOf)).toHaveLength(0);
+    const initial = calls.filter(call => !call.name.endsWith("completion"));
+    const completions = calls.filter(call => call.name.endsWith("completion"));
+    expect(initial.length).toBeGreaterThan(0);
+    expect(completions).toHaveLength(initial.length);
+    expect(completions.map(call => call.keys).sort()).toEqual(initial.map(call => call.keys).sort());
+    expect(calls.every(call => call.provider === (roleModels ? "morph" : "openai") && call.model === (roleModels ? "hunter-model" : "primary-model"))).toBe(true);
+  });
+}
+
 test("resume keeps the scan's role models after workspace defaults change", async () => {
   const {home, project} = await fixture();
   let blocked = true;
