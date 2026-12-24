@@ -153,6 +153,7 @@ async function morphModels(key: string | undefined, request: NonNullable<ModelLi
 }
 
 const AIMLAPI_HOST = "api.aimlapi.com";
+const BF16_HOST = "api.bf16.ai";
 
 function endpointHost(endpoint: CustomEndpoint): string {
   try { return new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return ""; }
@@ -181,7 +182,8 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (!endpoint) throw new Error("Set up the custom endpoint to list its models.");
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
-  const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
+  const host = endpointHost(endpoint);
+  const aimlapi = host === AIMLAPI_HOST;
   const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
@@ -202,7 +204,25 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
       return [{ id: item.id, label: parsed.data.info?.name || item.id }];
     }).sort((a, b) => a.id.localeCompare(b.id));
   }
-  const host = endpointHost(endpoint);
+  if (host === BF16_HOST) {
+    // Inspect each row independently so one malformed metadata entry cannot hide the list.
+    const details = z.object({
+      name: z.string().nullable().optional(),
+      supports_tools: z.boolean().optional(),
+      bf16: z.object({
+        display_name: z.string().nullable().optional(),
+        supports_tools: z.boolean().optional(),
+      }).passthrough().nullable().optional(),
+    }).passthrough();
+    return listed.flatMap(item => {
+      const parsed = details.safeParse(item);
+      if (!parsed.success) return [];
+      const supportsTools = parsed.data.supports_tools ?? parsed.data.bf16?.supports_tools;
+      if (supportsTools !== true) return [];
+      const label = parsed.data.bf16?.display_name?.trim() || parsed.data.name?.trim() || item.id;
+      return [{ id: item.id, label }];
+    }).sort((a, b) => a.id.localeCompare(b.id));
+  }
   const together = ["together.xyz", "together.ai"].some(domain => host === domain || host.endsWith(`.${domain}`));
   const choices = listed.filter(item => !together || !item.type || item.type === "chat");
   // Together's catalog also includes old chat models that no longer have a serverless route.

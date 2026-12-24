@@ -219,6 +219,60 @@ test("AI/ML API appears as a branded hosted preset", async () => {
   expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
 });
 
+const bf16 = { id: "b", name: "bf16.ai", baseUrl: "https://api.bf16.ai/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+
+test("bf16.ai shows only tool-capable models with catalog display names and skips malformed rows", async () => {
+  const models = await listProviderModels("custom:b", { endpoint: bf16, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.bf16.ai/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    expect(init.redirect).toBe("error");
+    return Response.json({ object: "list", data: [
+      { id: "zai-org/glm-5.3-uncensored", name: "GLM-5.3 Flagship (Uncensored)", supports_tools: true, bf16: { display_name: "GLM-5.3 Flagship (Uncensored)", supports_tools: true } },
+      { id: "bf16/auto", name: "Smart Router (Balanced)", supports_tools: true, bf16: { family: "router" } },
+      { id: "deepseek/deepseek-v4.1-flash-uncensored", name: "  ", supports_tools: true, bf16: null },
+      { id: "nested-tools", bf16: { display_name: "Nested Tools", supports_tools: true } },
+      { id: "no-tools", name: "No Tools", supports_tools: false },
+      { id: "bad-tools", name: "Bad Tools", supports_tools: "yes" },
+      { id: "bad-bf16", name: "Bad Metadata", supports_tools: true, bf16: "corrupt" },
+      { id: "missing-tools", name: "Missing Tools" },
+    ] });
+  } });
+  expect(models).toEqual([
+    { id: "bf16/auto", label: "Smart Router (Balanced)" },
+    { id: "deepseek/deepseek-v4.1-flash-uncensored", label: "deepseek/deepseek-v4.1-flash-uncensored" },
+    { id: "nested-tools", label: "Nested Tools" },
+    { id: "zai-org/glm-5.3-uncensored", label: "GLM-5.3 Flagship (Uncensored)" },
+  ]);
+  const lookalike = { ...bf16, baseUrl: "https://api.bf16.ai.example/v1" };
+  const other = await listProviderModels("custom:b", { endpoint: lookalike, key: "k", request: async url => {
+    expect(url).toBe("https://api.bf16.ai.example/v1/models");
+    return Response.json({ data: [{ id: "no-tools", supports_tools: false }] });
+  } });
+  expect(other).toEqual([{ id: "no-tools", label: "no-tools" }]);
+});
+
+test("bf16.ai rejects an invalid API key on /v1/models without echoing the response body", async () => {
+  const { KeyRejectedError } = await import("../../src/providers/models");
+  const denied = listProviderModels("custom:b", { endpoint: bf16, key: "bad-key", request: async (url, init) => {
+    expect(url).toBe("https://api.bf16.ai/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer bad-key");
+    expect(init.redirect).toBe("error");
+    return new Response("secret body", { status: 401 });
+  } });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("bf16.ai rejected the API key.");
+});
+
+test("bf16.ai appears as a branded hosted preset", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  const { canRunPentests } = await import("../../src/shared/providers");
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "bf16", brand: "bf16", label: "bf16.ai", baseUrl: "https://api.bf16.ai/v1" });
+  expect(presetForUrl("https://API.bf16.ai/v1/")?.key).toBe("bf16");
+  expect(brandMarks.bf16?.title).toBe("bf16.ai");
+  expect(canRunPentests("custom:b", [bf16])).toBe(true);
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };

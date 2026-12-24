@@ -11,3 +11,5 @@ Icon provenance for the app-supplied Nucleo assets is recorded in `web/src/compo
 Codex and Claude Code are separately installed applications invoked through their public CLIs. Their executables, credentials, and source code are not included in this repository.
 
 Provider brand marks for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, and AI/ML API in `web/src/components/provider-brand-marks.ts` are taken from `@lobehub/icons-static-svg` 1.107.0 (MIT License, Copyright (c) LobeHub). The marks are trademarks of their respective owners and identify those providers only.
+
+The bf16.ai brand mark in `web/src/components/provider-brand-marks.ts` is adapted from bf16.ai's official vector icon and identifies bf16.ai only.
