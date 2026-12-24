@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type ScanRole } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -125,6 +125,8 @@ export interface ScanLimits {
   autoResume?: boolean;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
+  /** Prices for explicit role model choices; all other roles use `prices`. */
+  rolePrices?: Partial<Record<ScanRole, ScanLimits["prices"]>>;
   /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
   /** Maximum wait between retries for a persistent throttle (2 minutes). */
@@ -152,7 +154,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 });
 
-export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
+export async function scan(options: { report: Report; store: Store; client: AgentClient; roleClients?: Partial<Record<ScanRole, AgentClient>>; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
   const limits = options.limits ?? {};
@@ -169,9 +171,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const transientRetries = new Map<string, number>();
   // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
   // stays unknown: adding only the new requests would show part of the cost as the whole.
-  const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
-  const charge = (input: number, output: number, cached: number) => {
-    const prices = limits.prices;
+  const allPricesKnown = !!limits.prices && Object.keys(report.roleModels ?? {}).every(role =>
+    (report.fallbackUsed && role === "research") || !!limits.rolePrices?.[role as ScanRole]);
+  // Keep an earlier estimate on an unpriced Resume, as before. New multi-model scans
+  // only show a total when every configured model has published prices.
+  const costKnown = report.usage.costUsd !== undefined || (report.usage.requests === 0 && allPricesKnown);
+  const charge = (input: number, output: number, cached: number, role: ScanRole) => {
+    const prices = report.roleModels?.[role] && !(report.fallbackUsed && role === "research") ? limits.rolePrices?.[role] : limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     // Total cost spans manual resumes; the automatic chain has its own allowance counter.
@@ -358,12 +364,16 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
+      const selected = report.fallbackUsed && task.role === "research" ? undefined : report.roleModels?.[task.role];
+      const taskModel = selected ?? {provider: report.provider ?? "openai", model: report.model};
+      task.provider = taskModel.provider; task.model = taskModel.model;
+      const roleClient = report.fallbackUsed && task.role === "research" ? client : options.roleClients?.[task.role] ?? client;
+      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => roleClient.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
-        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
+        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached, task.role); changed(); },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
           if (name === "read_file" && typeof result.source === "string") {
@@ -587,13 +597,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
-          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached, "judge");
         },
       };
       let groups: Awaited<ReturnType<typeof compareFindings>> | undefined;
       let comparisonRetries = 0;
       for (;;) {
-        try { groups = await compareFindings(report.findings, client, comparison); break; }
+          try { groups = await compareFindings(report.findings, options.roleClients?.judge ?? client, comparison); break; }
         catch (error) {
           signal.throwIfAborted();
           if (error instanceof ProviderStopError) throw error;

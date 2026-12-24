@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { DirectoryPickResponse, Report, ScanResponse, SettingsResponse } from "../../../src/shared/contracts";
+import { scanRoleModelsSchema, scanRoles, type ScanRole, type ScanRoleModels } from "../../../src/harnesses/code-scanning/types";
 import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
@@ -17,17 +18,29 @@ import "./settings.css";
 
 /** The radio value for a folder that has not been scanned before. */
 const OTHER = "";
+const roleInfo: Record<ScanRole, {name: string; detail: string}> = {
+  planner: {name: "Recon", detail: "Maps the project and trust boundaries."},
+  research: {name: "Source hunter", detail: "Reviews assigned source segments."},
+  advocate: {name: "Advocate", detail: "Checks the case for a candidate finding."},
+  validator: {name: "Validator", detail: "Independently checks each candidate."},
+  judge: {name: "Judge", detail: "Decides validity and severity; compares duplicates."},
+  proof: {name: "Proof writer", detail: "Writes a proof for the developer to run."},
+};
 
 /**
  * The Run a scan page's address. `path`, `provider` and `model` prefill it:
  * a project's folder, or a whole earlier scan to run again.
  */
-export function newScanHash(prefill: { path?: string; provider?: string; model?: string; fallback?: {provider: string; model: string}; again?: boolean; unavailableModel?: boolean } = {}) {
+export function newScanHash(prefill: { path?: string; provider?: string; model?: string; fallback?: {provider: string; model: string}; roleModels?: ScanRoleModels; again?: boolean; unavailableModel?: boolean } = {}) {
   const params = new URLSearchParams();
   if (prefill.path) params.set("path", prefill.path);
   if (prefill.provider) params.set("provider", prefill.provider);
   if (prefill.model) params.set("model", prefill.model);
   if (prefill.fallback) { params.set("fallbackProvider", prefill.fallback.provider); params.set("fallbackModel", prefill.fallback.model); }
+  for (const role of scanRoles) {
+    const choice = prefill.roleModels?.[role];
+    if (choice) { params.set(`${role}Provider`, choice.provider); params.set(`${role}Model`, choice.model); }
+  }
   if (prefill.again) params.set("again", "1");
   if (prefill.unavailableModel) params.set("unavailableModel", "1");
   const query = params.toString();
@@ -37,7 +50,7 @@ export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0]) => { wi
 export const unavailableTogetherModel = (scan: Report) => !!scan.error?.startsWith("Together AI HTTP 404.");
 export const openScanAgain = (scan: Report) => {
   const unavailableModel = unavailableTogetherModel(scan);
-  openNewScan({ path: scan.root, provider: scan.primaryProvider ?? scan.provider, model: unavailableModel ? undefined : scan.primaryModel ?? scan.model, fallback: scan.fallback, again: true, unavailableModel });
+  openNewScan({ path: scan.root, provider: scan.primaryProvider ?? scan.provider, model: unavailableModel ? undefined : scan.primaryModel ?? scan.model, fallback: scan.fallback, roleModels: scan.roleModels, again: true, unavailableModel });
 };
 
 /**
@@ -54,8 +67,14 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   // Read once: what the link that opened this page asked to prefill.
   const [prefill] = useState(() => {
     const { params } = hashParts();
+    const saved = Object.fromEntries(scanRoles.flatMap(role => {
+      const provider = params.get(`${role}Provider`), model = params.get(`${role}Model`);
+      return provider && model ? [[role, {provider, model}]] : [];
+    }));
+    const roleModels = scanRoleModelsSchema.safeParse(saved);
     return { path: params.get("path") ?? "", provider: (params.get("provider") ?? undefined) as ProviderRef | undefined, model: params.get("model") ?? undefined,
       fallbackProvider: (params.get("fallbackProvider") ?? undefined) as ProviderRef | undefined, fallbackModel: params.get("fallbackModel") ?? undefined,
+      roleModels: roleModels.success ? roleModels.data : {},
       again: params.get("again") === "1", unavailableModel: params.get("unavailableModel") === "1" };
   });
   // Projects scanned before, most recently scanned first.
@@ -81,6 +100,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   // Provider and model for this scan: the defaults from Settings, changeable here.
   const [provider, setProvider] = useState<ProviderRef>();
   const [model, setModel] = useState("");
+  const [roleSelections, setRoleSelections] = useState<Partial<Record<ScanRole, {provider: ProviderRef; model: string}>>>(prefill.roleModels);
   const [fallbackEnabled, setFallbackEnabled] = useState<boolean | undefined>(prefill.fallbackProvider ? true : undefined);
   const [fallbackProvider, setFallbackProvider] = useState<ProviderRef | undefined>(prefill.fallbackProvider);
   const [fallbackModel, setFallbackModel] = useState(prefill.fallbackModel ?? "");
@@ -135,6 +155,31 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     if (fallbackChosenModel && !options.some(item => item.value === fallbackChosenModel)) options.unshift({value: fallbackChosenModel, label: fallbackChosenModel});
     return options;
   })();
+  const roleProviderKey = [...new Set(scanRoles.flatMap(role => roleSelections[role]?.provider ? [roleSelections[role]!.provider] : []))].sort().join("|");
+  useEffect(() => {
+    const requested = roleProviderKey.split("|").filter((ref): ref is ProviderRef => !!ref && readyProviders.includes(ref as ProviderRef) && !models[ref as ProviderRef]);
+    if (!requested.length) return;
+    const controller = new AbortController();
+    void Promise.all(requested.map(async ref => {
+      try { return {ref, models: (await request<ProviderModelsResponse>(`/providers/${ref}/models`, {signal: controller.signal})).models}; }
+      catch (failure) { return {ref, models: [] as ProviderModel[], error: errorMessage(failure)}; }
+    })).then(results => {
+      if (controller.signal.aborted) return;
+      setModels(current => Object.assign({}, current, ...results.map(result => ({[result.ref]: result.models}))));
+      setModelErrors(current => Object.assign({}, current, ...results.filter(result => "error" in result).map(result => ({[result.ref]: result.error}))));
+    });
+    return () => controller.abort();
+  }, [roleProviderKey, settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  const roleModelFor = (role: ScanRole) => {
+    const selection = roleSelections[role];
+    return selection ? selection.model || savedModel(selection.provider) || models[selection.provider]?.[0]?.id || "" : "";
+  };
+  const resolvedRoleModels: ScanRoleModels = {};
+  for (const role of scanRoles) {
+    const selection = roleSelections[role];
+    if (selection) resolvedRoleModels[role] = {provider: selection.provider, model: roleModelFor(role)};
+  }
+  const invalidRole = scanRoles.find(role => roleSelections[role] && (!readyProviders.includes(roleSelections[role]!.provider) || !roleModelFor(role)));
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
@@ -184,6 +229,10 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       setError(fallbackReady ? "Choose a fallback model different from the primary model." : "Connect the fallback provider or choose another one.");
       return;
     }
+    if (invalidRole) {
+      setError(`Choose a connected provider and model for ${roleInfo[invalidRole].name}.`);
+      return;
+    }
     const signal = action.begin();
     if (!signal) return;
     setBusy(true);
@@ -193,6 +242,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
         method: "POST",
         signal,
         body: JSON.stringify({ path: target, ...(chosen ? { provider: chosen } : {}), ...(chosenModel ? { model: chosenModel } : {}),
+          ...(Object.keys(resolvedRoleModels).length ? {roleModels: resolvedRoleModels} : {}),
           ...(useFallback && fallbackChosen ? {fallback: {provider: fallbackChosen, model: fallbackChosenModel}} : {}) }),
       });
       if (action.owns(signal)) onStarted(result.scan);
@@ -320,6 +370,56 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
             )}
           </section>
           {settings && readyProviders.length > 0 && (
+            <section className="new-scan-section new-scan-role-section">
+              <div className="new-scan-section-head">
+                <span className="new-scan-section-title"><Microchip size={15} aria-hidden="true" />
+                  <h2>Models by role</h2>
+                  <span className="new-scan-optional">Optional</span>
+                </span>
+                <p>Every role uses the scan model above unless you choose another model for it.</p>
+              </div>
+              <div className="new-scan-role-list">
+                {scanRoles.map(role => {
+                  const selection = roleSelections[role];
+                  const roleModel = roleModelFor(role);
+                  const listed = selection ? models[selection.provider] ?? [] : [];
+                  const roleModelOptions = listed.map(item => ({value: item.id, label: item.label}));
+                  if (roleModel && !roleModelOptions.some(item => item.value === roleModel)) roleModelOptions.unshift({value: roleModel, label: roleModel});
+                  return <div className="new-scan-role-row" key={role}>
+                    <div className="new-scan-role-info">
+                      <strong>{roleInfo[role].name}</strong>
+                      <span>{roleInfo[role].detail}</span>
+                    </div>
+                    <div className="new-scan-role-fields"><label className="field">
+                      <span className="field-label">Provider</span>
+                      <Select aria-label={`${roleInfo[role].name} provider`} value={selection?.provider ?? ""} disabled={busy}
+                        onValueChange={value => setRoleSelections(current => {
+                          const next = {...current};
+                          if (value) next[role] = {provider: value as ProviderRef, model: ""};
+                          else delete next[role];
+                          return next;
+                        })}
+                        options={[
+                          {value: "", label: chosenModel ? `Scan model · ${modelOptions.find(item => item.value === chosenModel)?.label ?? chosenModel}` : "Use scan model"},
+                          ...(selection && !readyProviders.includes(selection.provider) ? [{value: selection.provider, label: `${providerLabel(selection.provider, settings.customEndpoints)} (not connected)`}] : []),
+                          ...readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />})),
+                        ]} />
+                    </label>
+                    {selection && <label className="field">
+                      <span className="field-label">Model</span>
+                      <Select aria-label={`${roleInfo[role].name} model`} value={roleModel} disabled={busy || !roleModelOptions.length}
+                        onValueChange={value => setRoleSelections(current => ({...current, [role]: {...current[role]!, model: value}}))}
+                        options={roleModelOptions.length ? roleModelOptions : [{value: "", label: modelErrors[selection.provider] ? "Could not load models" : "Loading models…"}]} />
+                    </label>}
+                    </div>
+                    {selection && !readyProviders.includes(selection.provider) && <p className="helper new-scan-warning" role="status">Connect this provider in Settings or use the scan model.</p>}
+                    {selection && modelErrors[selection.provider] && <p className="helper new-scan-warning" role="status">{modelErrors[selection.provider]}</p>}
+                  </div>;
+                })}
+              </div>
+            </section>
+          )}
+          {settings && readyProviders.length > 0 && (
             <section className="new-scan-section new-scan-fallback-section">
               <div className="new-scan-section-head new-scan-fallback-head">
                 <div>
@@ -327,7 +427,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                     <h2>Fallback model</h2>
                     <span className="new-scan-optional">Optional</span>
                   </span>
-                  <p>Continue unfinished source review from the saved checkpoint if the primary model declines it.</p>
+                  <p>Continue unfinished source review from the saved checkpoint if its model declines it.</p>
                 </div>
                 <label className="new-scan-fallback-control">
                   <span>Use fallback</span>
@@ -360,7 +460,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
           <ErrorBanner id="new-scan-error" message={error} />
           <div className="settings-section-actions new-scan-actions">
             <Button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</Button>
-            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || (prefill.unavailableModel && !chosenModel) || (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel)))}>
+            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || !!invalidRole || (prefill.unavailableModel && !chosenModel) || (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel)))}>
               <Play size={12} />
               {busy ? "Starting…" : "Run scan"}
             </Button>

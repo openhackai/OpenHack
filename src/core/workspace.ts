@@ -11,7 +11,7 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 /** A scan's spend limit when Settings has none. */
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
-import { stateFor, type Report } from "../harnesses/code-scanning/types";
+import { scanRoles, stateFor, type Report, type ScanRole, type ScanRoleModels } from "../harnesses/code-scanning/types";
 import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { coverageSummary } from "../harnesses/code-scanning/coverage";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
@@ -420,22 +420,22 @@ export class LocalWorkspace {
       if (!(await stat(root)).isDirectory()) throw new Error("Scan path must be a directory.");
       const current = await this.getConfiguration();
       const switched = valid.provider !== undefined && valid.provider !== current.provider;
-      const {fallback, ...scanOptions} = valid;
+      const {fallback, roleModels, ...scanOptions} = valid;
       const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...scanOptions};
       this.requireModel(merged.provider, merged.model, merged);
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       if (fallback && fallback.provider === settings.provider && fallback.model === settings.model) throw new Error("Choose a different fallback model or provider.");
       if (fallback) this.requireModel(fallback.provider, fallback.model, settings);
       const credentials = await readCredentials(this.home);
-      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
       if (fallback && this.checkProvider) await requireProvider(fallback.provider, credentials, settings.customEndpoints ?? []);
-      const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      const clients = await this.scanClients(settings, roleModels, credentials);
       const report = newReport(root, settings.model);
       report.provider = settings.provider;
       report.fallback = fallback;
+      report.roleModels = roleModels;
       initializeExecution(report, settings);
       await new Store(root, this.home).save(report);
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      this.launch(report, settings, clients.client, await this.scanLimits(settings, roleModels), false, clients.roleClients);
       return structuredClone(report);
     });
   }
@@ -452,8 +452,8 @@ export class LocalWorkspace {
       const choice = valid.fallback ? report.fallback! : {provider: report.provider ?? "openai", model: report.model};
       const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: choice.provider, model: choice.model, reasoning: valid.fallback ? undefined : report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
       const credentials = await readCredentials(this.home);
-      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
-      const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      const fallbackActive = valid.fallback === true || report.fallbackUsed === true;
+      const clients = await this.scanClients(settings, report.roleModels, credentials, fallbackActive);
       if (valid.fallback) {
         report.primaryProvider = report.provider ?? "openai";
         report.primaryModel = report.model;
@@ -467,7 +467,7 @@ export class LocalWorkspace {
       report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
       if (!valid.auto) report.autoResumeSpentUsd = 0;
       report.state = "running"; report.phase = valid.fallback ? "Resuming with fallback model" : valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
-      this.launch(report, settings, client, {...await this.scanLimits(settings), autoResume: valid.auto === true}, valid.auto === true || valid.fallback === true);
+      this.launch(report, settings, clients.client, {...await this.scanLimits(settings, report.roleModels, fallbackActive), autoResume: valid.auto === true}, valid.auto === true || valid.fallback === true, clients.roleClients);
       return structuredClone(report);
     });
   }
@@ -475,19 +475,50 @@ export class LocalWorkspace {
    * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
    * get at most 8 at once; the spend limit applies where the model's prices are known.
    */
-  private async scanLimits(settings: Settings): Promise<ScanLimits> {
-    const cli = settings.provider === "codex" || settings.provider === "claude-code";
-    let prices: ScanLimits["prices"];
-    if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
-    else if (!cli) prices = await this.pentests.priceFor(settings.model);
-    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), ...this.limitsOverride};
+  private async scanClients(settings: Settings, roleModels: ScanRoleModels | undefined, credentials: ApiCredentials, fallbackActive = false) {
+    if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
+    const saved = effectiveCredentials(credentials);
+    const client = this.clientFactory(settings, saved);
+    const roleClients: Partial<Record<ScanRole, AgentClient>> = {};
+    for (const role of scanRoles) {
+      if (fallbackActive && role === "research") continue;
+      const choice = roleModels?.[role];
+      if (!choice) continue;
+      this.requireModel(choice.provider, choice.model, settings);
+      if (this.checkProvider) await requireProvider(choice.provider, credentials, settings.customEndpoints ?? []);
+      roleClients[role] = this.clientFactory({...settings, ...choice,
+        reasoning: choice.provider === settings.provider && choice.model === settings.model ? settings.reasoning : undefined}, saved);
+    }
+    return {client, roleClients};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false): void {
+  private async scanLimits(settings: Settings, roleModels?: ScanRoleModels, fallbackActive = false): Promise<ScanLimits> {
+    const choices = [{provider: settings.provider, model: settings.model}, ...scanRoles.flatMap(role => roleModels?.[role] && !(fallbackActive && role === "research") ? [roleModels[role]!] : [])];
+    const cli = choices.some(choice => choice.provider === "codex" || choice.provider === "claude-code");
+    const catalog = choices.some(choice => choice.provider === "morph")
+      ? (this.checkProvider ? morphCatalog().catch(() => []) : Promise.resolve([])) : undefined;
+    const priceCache = new Map<string, Promise<ScanLimits["prices"]>>();
+    const priceFor = (provider: ProviderRef, model: string) => {
+      const key = `${provider}\0${model}`;
+      if (!priceCache.has(key)) priceCache.set(key, provider === "morph" ? catalog!.then(items => morphPrices(items, model))
+        : provider === "codex" || provider === "claude-code" ? Promise.resolve(undefined)
+        : this.pentests.priceFor(model));
+      return priceCache.get(key)!;
+    };
+    const prices = await priceFor(settings.provider, settings.model);
+    const rolePrices: ScanLimits["rolePrices"] = {};
+    for (const role of scanRoles) {
+      if (fallbackActive && role === "research") continue;
+      const choice = roleModels?.[role];
+      if (choice) rolePrices[role] = await priceFor(choice.provider, choice.model);
+    }
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), rolePrices, ...this.limitsOverride};
+  }
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false, roleClients?: Partial<Record<ScanRole, AgentClient>>): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
     this.active.set(report.id, entry);
-    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, onChange() {}})
+    entry.done = scan({report, store, client, roleClients, signal: abort.signal, control, ...settings, limits, onChange() {}})
       .catch(error => {
         // Lock acquisition can fail before the scanner's own error handler. Never overwrite another owner's report.
         report.state = "failed"; report.phase = "Scan could not start";

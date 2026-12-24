@@ -2787,6 +2787,7 @@ button.sidebar-link {
   padding: 24px;
 }
 .new-scan-model-section,
+.new-scan-role-section,
 .new-scan-fallback-section {
   border-top: 1px solid var(--line);
 }
@@ -2813,6 +2814,44 @@ button.sidebar-link {
   line-height: 20px;
   color: var(--fg-3);
 }
+.new-scan-role-list {
+  display: grid;
+  gap: 18px;
+}
+.new-scan-role-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
+  align-items: end;
+  gap: 16px;
+}
+.new-scan-role-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+}
+.new-scan-role-info strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.new-scan-role-info span {
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.new-scan-role-fields {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+}
+.new-scan-role-fields .field {
+  flex: 1;
+  min-width: 0;
+}
+.new-scan-role-row > .new-scan-warning {
+  grid-column: 2;
+  margin: -8px 0 0;
+}
 .new-scan-fallback-head {
   flex-direction: row;
   align-items: flex-start;
@@ -2838,6 +2877,13 @@ button.sidebar-link {
   cursor: pointer;
 }
 @media (max-width: 640px) {
+  .new-scan-role-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .new-scan-role-row > .new-scan-warning {
+    grid-column: 1;
+  }
   .new-scan-fallback-head {
     flex-direction: column;
     align-items: stretch;

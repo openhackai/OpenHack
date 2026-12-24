@@ -38,11 +38,78 @@ function workspace(home: string, override: AgentClient = client) {
   const result = new LocalWorkspace({home, clientFactory: () => override, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0}}); workspaces.push(result); return result;
 }
 
+test("each scan role uses its selected model, while omitted roles use the scan model", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.(); options.onUsage(100, 20); options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({verdict: "validated", severity: "high", reason: "Read fixture source"});
+    if (options.name === "Proof of concept") return options.schema.parse({possible: false, reason: "No safe local demonstration", language: "bash", prerequisites: "", script: "", expected: ""});
+    return options.schema.parse(withReviews({findings: [candidate]}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const roleModels = {
+    planner: {provider: "morph" as const, model: "morph-recon"},
+    research: {provider: "morph" as const, model: "morph-hunter"},
+    advocate: {provider: "morph" as const, model: "morph-advocate"},
+    validator: {provider: "morph" as const, model: "morph-validator"},
+    judge: {provider: "morph" as const, model: "morph-judge"},
+    proof: {provider: "morph" as const, model: "morph-proof"},
+  };
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.roleModels).toEqual(roleModels);
+  for (const role of ["planner", "research", "advocate", "validator", "judge", "proof"] as const) {
+    const tasks = finished.execution?.tasks.filter(task => task.role === role) ?? [];
+    expect(tasks.length).toBeGreaterThan(0);
+    expect(tasks.every(task => task.provider === "morph" && task.model === roleModels[role].model)).toBe(true);
+    expect(calls.some(call => call.model === roleModels[role].model)).toBe(true);
+  }
+  expect((await new Store(project, home).latest(started.id)).roleModels).toEqual(roleModels);
+
+  calls.length = 0;
+  const defaultScan = await app.startScan({path: project, provider: "openai", model: "primary-model"});
+  const defaultResult = await app.waitForScan(defaultScan.id);
+  expect(defaultResult.state).toBe("complete");
+  expect(defaultResult.roleModels).toBeUndefined();
+  expect(calls.every(call => call.provider === "openai" && call.model === "primary-model")).toBe(true);
+});
+
+test("resume keeps the scan's role models after workspace defaults change", async () => {
+  const {home, project} = await fixture();
+  let blocked = true;
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.();
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (blocked) throw new ProviderStopError("Provider stopped this review.");
+    options.onFinish?.("completed");
+    return options.schema.parse(withReviews({findings: []}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "main-model", roleModels: {research: {provider: "morph", model: "hunter-model"}}});
+  const stopped = await app.waitForScan(started.id);
+  expect(stopped.state).toBe("failed");
+  await app.updateSettings({provider: "codex", model: "new-default"});
+  blocked = false;
+  calls.length = 0;
+  await app.resumeScan(started.id);
+  const resumed = await app.waitForScan(started.id);
+  expect(resumed.state).toBe("complete");
+  expect(resumed.roleModels?.research).toEqual({provider: "morph", model: "hunter-model"});
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.every(call => call.provider === "morph" && call.model === "hunter-model")).toBe(true);
+});
+
 test("a saved per-scan fallback finishes refused source reviews without repeating completed work", async () => {
   const {home, project} = await fixture();
-  const calls: Array<{provider: string; name: string}> = [];
+  const calls: Array<{provider: string; model: string; name: string}> = [];
   const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
-    calls.push({provider: settings.provider, name: options.name});
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
     await options.beforeRequest?.();
     options.onFinish?.("completed");
     if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
@@ -52,7 +119,7 @@ test("a saved per-scan fallback finishes refused source reviews without repeatin
     return options.schema.parse(withReviews({findings: []}, options.prompt));
   }})});
   workspaces.push(app);
-  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", fallback: {provider: "anthropic", model: "fallback-model"}});
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels: {research: {provider: "openai", model: "hunter-model"}}, fallback: {provider: "anthropic", model: "fallback-model"}});
   const finished = await app.waitForScan(started.id);
   expect(finished.state).toBe("complete");
   expect(finished.fallbackUsed).toBe(true);
@@ -62,7 +129,8 @@ test("a saved per-scan fallback finishes refused source reviews without repeatin
   expect(finished.model).toBe("fallback-model");
   expect(finished.fallback).toEqual({provider: "anthropic", model: "fallback-model"});
   expect(calls.filter(call => call.name === "Recon")).toHaveLength(1);
-  expect(calls.some(call => call.provider === "anthropic" && call.name !== "Recon")).toBe(true);
+  expect(calls.some(call => call.model === "hunter-model")).toBe(true);
+  expect(calls.some(call => call.provider === "anthropic" && call.model === "fallback-model" && call.name !== "Recon")).toBe(true);
   expect((await new Store(project, home).latest(started.id)).fallbackUsed).toBe(true);
 });
 

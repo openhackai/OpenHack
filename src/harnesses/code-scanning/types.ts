@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { providerIds, isCustomRef } from "../../shared/providers";
+import { providerIds, isCustomRef, type ProviderRef } from "../../shared/providers";
 
 export const MAX_WORKERS = 100;
 export const severities = ["critical", "high", "medium", "low"] as const;
@@ -68,9 +68,25 @@ export const triageSchema = z.object({ status: z.enum(statuses), note: z.string(
 export const agentEventSchema = z.object({ at: z.string(), actor: z.string(), text: z.string(), tone: z.enum(["success", "warning", "danger"]).optional() });
 export const sourceSegmentSchema = z.object({ path: z.string(), from: z.number(), to: z.number(), start: z.number(), end: z.number() });
 export type SourceSegment = z.infer<typeof sourceSegmentSchema>;
+export const scanRoles = ["planner", "research", "advocate", "validator", "judge", "proof"] as const;
+export type ScanRole = typeof scanRoles[number];
+export const scanModelChoiceSchema = z.object({
+  provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v), "Unknown provider.").transform(v => v as ProviderRef),
+  model: z.string().trim().min(1).max(200),
+}).strict();
+export const scanRoleModelsSchema = z.object({
+  planner: scanModelChoiceSchema.optional(),
+  research: scanModelChoiceSchema.optional(),
+  advocate: scanModelChoiceSchema.optional(),
+  validator: scanModelChoiceSchema.optional(),
+  judge: scanModelChoiceSchema.optional(),
+  proof: scanModelChoiceSchema.optional(),
+}).strict();
+export type ScanRoleModels = z.infer<typeof scanRoleModelsSchema>;
 export const agentTaskSchema = z.object({
-  id: z.string(), role: z.enum(["planner", "research", "advocate", "validator", "judge", "proof"]), title: z.string(), scope: z.array(z.string()),
+  id: z.string(), role: z.enum(scanRoles), title: z.string(), scope: z.array(z.string()),
   state: z.enum(["queued", "running", "complete", "failed", "blocked", "limited"]), elapsed: z.number(), duration: z.number(), files: z.number(),
+  provider: z.string().optional(), model: z.string().optional(),
   candidate: z.string().optional(), results: z.array(z.number()), trace: z.array(agentEventSchema),
   instruction: z.string().optional(), findingIds: z.array(z.string()).optional(), verdict: verdictSchema.optional(),
   segments: z.array(sourceSegmentSchema).optional(), stopReason: z.enum(["completed", "tool_limit"]).optional(),
@@ -87,6 +103,8 @@ export const executionSchema = z.object({
 });
 export const reportSchema = z.object({
   provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)).optional(),
+  /** Only explicit per-role model choices; omitted roles use the scan's model. */
+  roleModels: scanRoleModelsSchema.optional(),
   /** Optional user-selected model used once if the primary model declines source review. */
   fallback: z.object({provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)), model: z.string().min(1).max(200)}).strict().optional(),
   fallbackUsed: z.boolean().optional(),

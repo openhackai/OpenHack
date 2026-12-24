@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { type ProviderRef } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { scanRoles } from "../../../src/harnesses/code-scanning/types";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
@@ -373,6 +374,12 @@ function Overview({ scan }: { scan: Report }) {
             <span>{scan.fallbackUsed ? "Used" : "Ready"} · {fallbackProviderName} · <code>{scan.fallback.model}</code></span>
           </Fact>}
           {scan.fallbackUsed && scan.primaryModel && <Fact label="Initial model">{primaryProviderName} · <code>{scan.primaryModel}</code></Fact>}
+          {scanRoles.map(role => {
+            const choice = scan.roleModels?.[role];
+            return choice && <Fact key={role} label={`${{planner: "Recon", research: "Source hunter", advocate: "Advocate", validator: "Validator", judge: "Judge", proof: "Proof writer"}[role]} model`}>
+              {providerLabel(choice.provider)} · <code>{choice.model}</code>
+            </Fact>;
+          })}
           <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>
           <Fact label="Tokens">{tokens.toLocaleString()}</Fact>
           <Fact label="Cost">
