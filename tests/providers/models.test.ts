@@ -256,6 +256,43 @@ test("AI/ML API appears as a branded hosted preset", async () => {
   expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
 });
 
+const martllm = { id: "m", name: "MartLLM", baseUrl: "https://api.martllm.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+
+test("MartLLM shows only available tool-capable models with their display names", async () => {
+  const models = await listProviderModels("custom:m", { endpoint: martllm, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.martllm.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ object: "list", data: [
+      { id: "z/chat", display_name: "Z Chat", supports_tools: true, available: true },
+      { id: "a/chat", display_name: "A Chat", supports_tools: true },
+      { id: "no-tools", display_name: "No Tools", supports_tools: false, available: true },
+      { id: "gone", display_name: "Gone", supports_tools: true, available: false },
+      { id: "bad-flag", supports_tools: "yes" },
+      { id: "no-name", supports_tools: true },
+    ] });
+  } });
+  expect(models).toEqual([{ id: "a/chat", label: "A Chat" }, { id: "no-name", label: "no-name" }, { id: "z/chat", label: "Z Chat" }]);
+  const lookalike = { ...martllm, baseUrl: "https://api.martllm.com.example/v1" };
+  const other = await listProviderModels("custom:m", { endpoint: lookalike, key: "k", request: async () =>
+    Response.json({ data: [{ id: "no-tools", supports_tools: false }] }) });
+  expect(other).toEqual([{ id: "no-tools", label: "no-tools" }]);
+});
+
+test("MartLLM's model list refuses a bad key", async () => {
+  const { KeyRejectedError } = await import("../../src/providers/models");
+  const denied = listProviderModels("custom:m", { endpoint: martllm, key: "bad-key", request: async () => new Response("secret body", { status: 401 }) });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("MartLLM rejected the API key.");
+});
+
+test("MartLLM appears as a branded hosted preset", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "martllm", brand: "martllm", label: "MartLLM", baseUrl: "https://api.martllm.com/v1" });
+  expect(presetForUrl("https://API.martllm.com/v1/")?.key).toBe("martllm");
+  expect(brandMarks.martllm?.title).toBe("MartLLM");
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
