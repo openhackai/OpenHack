@@ -16,6 +16,7 @@ import { GroundMark, relative, Spinner } from "../components/ui";
 import { ProviderIcon } from "../components/provider-icons";
 import { projectOptions } from "../project-options";
 import { currentQuery, useUrlState } from "../url-state";
+import { ChatContent } from "../components/ChatContent";
 import "./home.css";
 
 const SUGGESTIONS = [
@@ -258,7 +259,7 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
   if (chatId) {
     return (
       <section className="page home-chat">
-        <div className="home-chat-content">
+        <ChatContent key={chatId}>
           <header className="home-chat-header">
             <h1 className="truncate">{chat?.title ?? ""}</h1>
             <div className="actions">
@@ -270,7 +271,7 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
             </div>
           </header>
           <Transcript chat={chat} links={links} deciding={deciding} onDecide={(action, decision) => void decide(action, decision)} />
-        </div>
+        </ChatContent>
         <div className="home-chat-composer">
           {error && <p className="home-error" role="alert">{error}</p>}
           {composer("chat")}

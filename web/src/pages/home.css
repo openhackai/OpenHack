@@ -203,9 +203,18 @@
   min-height: 0;
 }
 .home-chat-content {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .home-chat-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -222,9 +231,9 @@
   color: var(--fg);
 }
 .home-transcript {
-  flex: 1;
+  flex: 1 0 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow: visible;
   padding: 36px 24px 24px;
   scrollbar-width: thin;
 }
@@ -781,15 +790,11 @@
 }
 /* Let the title scroll with the messages when the keyboard leaves little room. */
 @media (max-height: 500px) {
-  .mobile-shell .home-chat-content {
-    display: block;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
+  .mobile-shell .home-chat-header {
+    position: static;
   }
   .mobile-shell .home-transcript {
     padding: 12px 16px;
-    overflow: visible;
   }
 }
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
