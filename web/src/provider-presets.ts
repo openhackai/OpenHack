@@ -16,6 +16,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { key: "xai", brand: "xai", label: "xAI", baseUrl: "https://api.x.ai/v1" },
   { key: "cerebras", brand: "cerebras", label: "Cerebras", baseUrl: "https://api.cerebras.ai/v1" },
   { key: "aimlapi", brand: "aimlapi", label: "AI/ML API", baseUrl: "https://api.aimlapi.com/v1" },
+  { key: "martllm", brand: "martllm", label: "MartLLM", baseUrl: "https://api.martllm.com/v1" },
 ];
 
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").toLowerCase();

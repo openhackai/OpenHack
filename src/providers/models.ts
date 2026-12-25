@@ -188,6 +188,7 @@ export async function silkComputePrices(key: string | undefined, model: string):
 }
 
 const AIMLAPI_HOST = "api.aimlapi.com";
+const MARTLLM_HOST = "api.martllm.com";
 
 function endpointHost(endpoint: CustomEndpoint): string {
   try { return new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return ""; }
@@ -235,6 +236,16 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
       const parsed = details.safeParse(item);
       if (!parsed.success || !parsed.data.capabilities.includes("tools")) return [];
       return [{ id: item.id, label: parsed.data.info?.name || item.id }];
+    }).sort((a, b) => a.id.localeCompare(b.id));
+  }
+  if (endpointHost(endpoint) === MARTLLM_HOST) {
+    // MartLLM's list answers 401 for a bad key, so it checks the key too. Each row says whether
+    // the model takes tools; scans and pentests call tools, so only those are offered.
+    const details = z.object({ supports_tools: z.boolean().optional(), available: z.boolean().optional() }).passthrough();
+    return listed.flatMap(item => {
+      const parsed = details.safeParse(item);
+      if (!parsed.success || parsed.data.supports_tools !== true || parsed.data.available === false) return [];
+      return [{ id: item.id, label: item.display_name || item.id }];
     }).sort((a, b) => a.id.localeCompare(b.id));
   }
   const host = endpointHost(endpoint);
