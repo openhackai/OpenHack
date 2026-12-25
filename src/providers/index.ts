@@ -1,7 +1,7 @@
 import { credentialVariables, effectiveCredentials, type ApiCredentials } from "../core/credentials";
 import { OpenAIClient, type AgentClient } from "../harnesses/code-scanning/openai";
 import type { Settings } from "../shared/contracts";
-import { MORPH_BASE_URL, customKeyName, customRef, isCustomRef, customRefId, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderStatus } from "../shared/providers";
+import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, customKeyName, customRef, isCustomRef, customRefId, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderStatus } from "../shared/providers";
 import { AnthropicClient } from "./anthropic";
 import { ChatCompletionsClient, endpointRequest } from "./chat-completions";
 import { ClaudeCodeClient, CodexClient, probeSubscriptionLogin } from "./subscription";
@@ -10,6 +10,7 @@ export function defaultModel(provider: ProviderId): string {
   if (provider === "openai") return process.env.OPENAI_MODEL || providerDefinitions.openai.defaultModel;
   if (provider === "anthropic") return process.env.ANTHROPIC_MODEL || providerDefinitions.anthropic.defaultModel;
   if (provider === "morph") return process.env.MORPH_MODEL || providerDefinitions.morph.defaultModel;
+  if (provider === "silkcompute") return process.env.SILK_MODEL || providerDefinitions.silkcompute.defaultModel;
   return providerDefinitions[provider].defaultModel;
 }
 
@@ -21,6 +22,10 @@ export function createClient(settings: Settings, saved: ApiCredentials = {}): Ag
     case "morph": {
       if (!credentials.morph) throw new Error("Connect a Morph API key in Settings or set MORPH_API_KEY.");
       return new ChatCompletionsClient(credentials.morph, settings.model, MORPH_BASE_URL, "Morph");
+    }
+    case "silkcompute": {
+      if (!credentials.silkcompute) throw new Error("Connect a Silk Compute API key in Settings or set SILK_API_KEY.");
+      return new ChatCompletionsClient(credentials.silkcompute, settings.model, SILKCOMPUTE_BASE_URL, "Silk Compute");
     }
     case "codex": return new CodexClient(settings.model, settings.reasoning);
     case "claude-code": return new ClaudeCodeClient(settings.model, settings.reasoning);
@@ -65,7 +70,7 @@ async function subscriptionStatuses(refresh: boolean): Promise<ProviderStatus[]>
 
 export async function providerStatuses(refresh = false, saved: ApiCredentials = {}, customEndpoints: CustomEndpoint[] = []): Promise<ProviderStatus[]> {
   const credentials = effectiveCredentials(saved);
-  const apiStatus = (id: "openai" | "anthropic" | "morph"): ProviderStatus => {
+  const apiStatus = (id: "openai" | "anthropic" | "morph" | "silkcompute"): ProviderStatus => {
     const variable = credentialVariables[id]!;
     const credentialSource = process.env[variable]?.trim() ? "environment" : saved[id] ? "saved" : undefined;
     const detail = credentialSource === "environment" ? `${variable} is configured in the environment.`
@@ -76,15 +81,16 @@ export async function providerStatuses(refresh = false, saved: ApiCredentials = 
     apiStatus("openai"),
     apiStatus("anthropic"),
     apiStatus("morph"),
+    apiStatus("silkcompute"),
     ...customStatuses(customEndpoints, credentials),
     ...await subscriptionStatuses(refresh),
   ];
 }
 
-const API_NAMES: Record<"openai" | "anthropic" | "morph", string> = { openai: "an OpenAI", anthropic: "an Anthropic", morph: "a Morph" };
+const API_NAMES: Record<"openai" | "anthropic" | "morph" | "silkcompute", string> = { openai: "an OpenAI", anthropic: "an Anthropic", morph: "a Morph", silkcompute: "a Silk Compute" };
 
 export async function requireProvider(provider: ProviderRef, saved: ApiCredentials = {}, customEndpoints: CustomEndpoint[] = []): Promise<void> {
-  if (provider === "openai" || provider === "anthropic" || provider === "morph") {
+  if (provider === "openai" || provider === "anthropic" || provider === "morph" || provider === "silkcompute") {
     if (!effectiveCredentials(saved)[provider]) throw new Error(`Connect ${API_NAMES[provider]} API key in OpenHack setup or set ${credentialVariables[provider]}.`);
     return;
   }
