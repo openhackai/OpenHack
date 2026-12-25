@@ -303,7 +303,7 @@ input[type="search"]::-webkit-search-decoration {
     border-color: var(--fg-3);
   }
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 760px) {
   .control-field {
     min-height: 44px;
     font-size: 16px;
@@ -313,6 +313,23 @@ input[type="search"]::-webkit-search-decoration {
   }
   .select-item {
     min-height: 44px;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+  .select-item .select-detail {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .dialog-viewport {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog {
+    max-height: 100%;
+    max-width: 100%;
+    overscroll-behavior: contain;
   }
   .number-step {
     flex-basis: 44px;

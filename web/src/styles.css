@@ -484,6 +484,9 @@ button.sidebar-link {
 .theme-segment > svg {
   opacity: 0.52;
 }
+.theme-segment > span {
+  display: none;
+}
 .theme-segment[data-checked] {
   background: var(--line);
 }
@@ -545,6 +548,123 @@ button.sidebar-link {
 .sidebar-collapsed .sidebar-footer {
   align-items: center;
   padding: 8px 0 12px;
+}
+/* Use the full phone viewport for the page. The same sidebar lives in a modal
+   and scrolls as one list, including on short landscape screens. */
+.app-shell.mobile-shell {
+  flex-direction: column;
+  min-height: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.mobile-shell .main-frame {
+  min-height: 0;
+  padding: 0;
+}
+.mobile-shell .main {
+  border: 0;
+  border-radius: 0;
+}
+.mobile-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.mobile-bar > :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  justify-self: start;
+}
+.mobile-bar > a {
+  font-size: 16px;
+  font-weight: 600;
+}
+.mobile-bar > button:last-child {
+  justify-self: end;
+}
+.mobile-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 50;
+  width: min(340px, 90vw);
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  box-shadow: var(--shadow-menu);
+  outline: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-drawer {
+    transition: transform 180ms ease-out;
+  }
+  .mobile-drawer:is([data-starting-style], [data-ending-style]) {
+    transform: translateX(-100%);
+  }
+}
+.mobile-drawer .sidebar {
+  width: 100%;
+  min-height: 100%;
+}
+.mobile-drawer .sidebar-header {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 12px;
+}
+.mobile-drawer .sidebar nav {
+  flex: 1 0 auto;
+  overflow: visible;
+  padding: 12px;
+}
+.mobile-drawer .sidebar-footer {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+.mobile-drawer :is(.brand, .sidebar nav a, .sidebar-link) {
+  height: auto;
+  min-height: 48px;
+  gap: 14px;
+  font-size: 16px;
+  color: var(--fg);
+}
+.mobile-drawer :is(.sidebar nav a, .sidebar-link) > svg {
+  width: 19px;
+  height: 19px;
+}
+.mobile-drawer .sidebar-theme {
+  height: auto;
+  padding: 10px 0 0;
+}
+.mobile-drawer .theme-segments {
+  width: 100%;
+}
+.mobile-drawer .theme-segment {
+  flex: 1;
+  height: 44px;
+  gap: 6px;
+}
+.mobile-drawer .theme-segment > span {
+  display: block;
+  font-size: 13px;
+  text-transform: capitalize;
+}
+.mobile-drawer .theme-segment svg {
+  width: 18px;
+  height: 18px;
+}
+.mobile-bar button:active,
+.mobile-drawer a:active {
+  background: var(--hover);
 }
 .main-frame {
   display: flex;
@@ -1496,10 +1616,30 @@ button.sidebar-link {
     margin-left: 0;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
+  :root {
+    --fg-2: rgb(25 25 25 / 78%);
+    --fg-3: rgb(25 25 25 / 69%);
+    --fg-4: rgb(25 25 25 / 63%);
+  }
+  :root[data-theme="dark"] {
+    --fg-3: #a3a3a3;
+    --fg-4: #929292;
+  }
   .pagebar {
     flex-wrap: wrap;
-    padding: 24px 16px 16px;
+    gap: 8px 12px;
+    padding: 16px;
+  }
+  .pagebar .actions,
+  .dialog-footer {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .page-title h1,
+  .button {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .page-title > .muted {
     display: none;
@@ -1512,7 +1652,10 @@ button.sidebar-link {
   }
   .search {
     width: 100%;
-    height: 38px;
+    height: 44px;
+  }
+  .search kbd {
+    display: none;
   }
   .search input,
   .field input,
@@ -1521,11 +1664,38 @@ button.sidebar-link {
     font-size: 16px;
   }
   .filter {
-    height: 36px;
+    height: 44px;
   }
   .button,
-  .icon-button {
-    min-height: 36px;
+  .icon-button,
+  .dialog-header .icon-button,
+  .dialog-footer .button,
+  .dialog-body .control-field,
+  .table-pagination .button {
+    min-height: 44px;
+    height: auto;
+  }
+  .button {
+    font-size: 14px;
+    line-height: 20px;
+    padding: 8px 12px;
+  }
+  .icon-button,
+  .dialog-header .icon-button {
+    width: 44px;
+  }
+  .dialog {
+    padding: 16px;
+    overflow-wrap: anywhere;
+  }
+  .dialog-header {
+    align-items: center;
+  }
+  .dialog-header h2 {
+    font-size: 17px;
+  }
+  .dialog-header .icon-button {
+    margin: -6px -6px -6px 0;
   }
   .table-footer {
     padding: 0 16px;
@@ -1533,6 +1703,8 @@ button.sidebar-link {
   .table-footer > span {
     display: none;
   }
+}
+@media (max-width: 760px) {
   .detail-scroll {
     padding: 24px 16px;
   }
@@ -1578,7 +1750,15 @@ button.sidebar-link {
     gap: 5px;
   }
   .empty-state {
-    padding: 65px 18px;
+    padding: clamp(20px, 8dvh, 64px) 18px;
+    overflow-y: auto;
+  }
+  .empty-state h2 {
+    font-size: 16px;
+  }
+  .empty-copy {
+    font-size: 14px;
+    overflow-wrap: anywhere;
   }
 }
 @media (pointer: coarse) {
@@ -2250,6 +2430,14 @@ button.sidebar-link {
   }
   .view-tabs {
     padding: 0 4px;
+    height: auto;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .view-tabs > :is(button, a) {
+    flex: none;
+    white-space: nowrap;
+    min-height: 44px;
   }
   .detail-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2406,6 +2594,43 @@ button.sidebar-link {
   font-size: 13px;
   color: var(--fg-3);
 }
+.find-close {
+  display: none;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .find-viewport {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  .find {
+    max-height: 100%;
+  }
+  .find-input {
+    height: 56px;
+    padding-right: 6px;
+  }
+  .find-input input {
+    font-size: 16px;
+  }
+  .find-input kbd {
+    display: none;
+  }
+  .find-input .find-close {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+  }
+  .find-row {
+    min-height: 48px;
+    font-size: 15px;
+    line-height: 21px;
+  }
+  .find-text .truncate,
+  .find-empty {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 /* Keyboard shortcuts dialog. */
 .shortcuts-help {
   display: flex;
@@ -2476,6 +2701,69 @@ button.sidebar-link {
 }
 .project-chevron {
   color: var(--fg-4);
+}
+.project-count-label {
+  display: none;
+}
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
+  /* Reflow the same rows and keep the column headers for screen readers. */
+  .projects-table {
+    min-width: 0;
+  }
+  .projects-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .projects-table tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 16px;
+  }
+  .projects-table tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .projects-table tr td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .projects-table td:first-child,
+  .projects-table td:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  .projects-table tr td:last-child {
+    position: absolute;
+    top: 19px;
+    right: 16px;
+  }
+  .projects-table .project-cell {
+    align-items: baseline;
+    min-height: 44px;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 21px;
+  }
+  .projects-table .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .projects-table small {
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .project-scan {
+    flex-flow: row wrap;
+    gap: 4px 10px;
+    align-items: center;
+  }
+  .project-count-label {
+    display: inline;
+  }
 }
 /* Project pickers carry the GitHub mark, as the app's repository filter does. */
 .select-trigger > svg:not([role="img"]):first-child,
@@ -2635,6 +2923,25 @@ button.sidebar-link {
   transition: background-color 120ms ease;
 }
 .status-button-secondary:hover { background: var(--hover); }
+@media (max-width: 760px), (pointer: coarse) {
+  .status-page:not(.status-page-compact) {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .status-button {
+    min-height: 44px;
+  }
+}
+@media (max-height: 500px) {
+  .status-header {
+    height: 48px;
+  }
+  .status-main {
+    padding: 16px;
+  }
+  .status-404 {
+    font-size: 22dvh;
+  }
+}
 .status-detail {
   margin: 24px 0 0;
   padding: 12px;

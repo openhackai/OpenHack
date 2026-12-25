@@ -5,7 +5,7 @@ import { GlobalShortcuts, MOD, NAV_SHORTCUT_LETTERS, ShortcutHint, isMac } from 
 import { FindPalette } from "./components/FindPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NotFoundPage } from "./components/StatusPage";
-import { SidebarLinks, type ThemeChoice } from "./components/SidebarMenu";
+import { NavigationClose, Sidebar, SidebarLinks, type ThemeChoice } from "./components/SidebarMenu";
 import type {
   FindingRecord,
   FindingsResponse,
@@ -107,17 +107,17 @@ function useResolvedTheme(choice: ThemeChoice) {
   return choice === "system" ? (systemDark ? "dark" : "light") : choice;
 }
 
-/** Below this width the sidebar is always the 56px rail (company/app v2 shell). */
-const RAIL_QUERY = "(max-width: 760px)";
-function useRailForced() {
-  const [forced, setForced] = useState(() => window.matchMedia(RAIL_QUERY).matches);
+/** The full sidebar also crowds small tablets and landscape phones. */
+const MOBILE_QUERY = "(max-width: 760px), (pointer: coarse) and (max-width: 1024px)";
+function useMobileLayout() {
+  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
   useEffect(() => {
-    const media = window.matchMedia(RAIL_QUERY);
-    const change = () => setForced(media.matches);
+    const media = window.matchMedia(MOBILE_QUERY);
+    const change = () => setMobile(media.matches);
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
-  return forced;
+  return mobile;
 }
 
 export function App() {
@@ -131,8 +131,8 @@ export function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const openFind = useCallback(() => setFindOpen(true), []);
-  const railForced = useRailForced();
-  const rail = collapsed || railForced;
+  const mobile = useMobileLayout();
+  const rail = !mobile && collapsed;
   // The council can still reject a running scan's candidates; show settled results only.
   const runningIds = useMemo(
     () => new Set(scans.filter((scan) => scan.state === "running").map((scan) => scan.id)),
@@ -239,6 +239,7 @@ export function App() {
   }, []);
   useEffect(() => {
     // ⌘B / Ctrl+B toggles the sidebar, as in company/app.
+    if (mobile) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key.toLowerCase() === "b" &&
@@ -252,7 +253,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [mobile]);
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
   }, [resolvedTheme]);
@@ -268,7 +269,7 @@ export function App() {
   if (!setupPreview && (setupDone === undefined || (setupDone === false && loading))) return <div className="app-shell" />;
   if (showSetup) {
     return (
-      <div className="app-shell">
+      <div className={mobile ? "app-shell mobile-shell" : "app-shell"}>
         <div className="main-frame">
           <main id="main-content" className="main" tabIndex={-1}>
             <Onboarding
@@ -284,9 +285,9 @@ export function App() {
   }
   return (
     <EndpointsProvider value={endpoints}>
-    <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
+    <div className={`app-shell ${mobile ? "mobile-shell" : rail ? "sidebar-collapsed" : ""}`}>
       <GlobalShortcuts onFind={openFind} />
-      <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} theme={theme} onTheme={setTheme} />
+      <FindPalette mobile={mobile} open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} theme={theme} onTheme={setTheme} />
       <a
         href="#main-content"
         className="skip-link"
@@ -297,13 +298,15 @@ export function App() {
       >
         Skip to content
       </a>
-      <aside className="sidebar" aria-label="Sidebar">
+      <Sidebar mobile={mobile} onFind={openFind}>
         <div className="sidebar-header">
           <a href="#/" className="brand" aria-label="OpenHack home">
             <OpenHackLogo size={15} />
             <span className="brand-name">OpenHack</span>
           </a>
-          {!railForced && (
+          {mobile ? (
+            <NavigationClose />
+          ) : (
             <Button
               className="icon-button collapse-toggle"
               onClick={() => setCollapsed(!collapsed)}
@@ -319,20 +322,22 @@ export function App() {
             </Button>
           )}
         </div>
-        <div className="sidebar-find">
-          <button
-            type="button"
-            className="find-button"
-            onClick={openFind}
-            aria-label="Find"
-            aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}
-            title={rail ? `Find (${MOD}K)` : undefined}
-          >
-            <Search size={16} />
-            <span>Find</span>
-            <kbd>{MOD} K</kbd>
-          </button>
-        </div>
+        {!mobile && (
+          <div className="sidebar-find">
+            <button
+              type="button"
+              className="find-button"
+              onClick={openFind}
+              aria-label="Find"
+              aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}
+              title={rail ? `Find (${MOD}K)` : undefined}
+            >
+              <Search size={16} />
+              <span>Find</span>
+              <kbd>{MOD} K</kbd>
+            </button>
+          </div>
+        )}
         <nav aria-label="Main navigation">
           {NAV_ITEMS.map(({ page, label, Icon }) => (
             <a
@@ -365,7 +370,7 @@ export function App() {
             onThemeChange={setTheme}
           />
         </div>
-      </aside>
+      </Sidebar>
       <div className="main-frame">
       <main id="main-content" className="main" tabIndex={-1}>
         <ErrorBanner message={error} />
@@ -417,7 +422,7 @@ export function App() {
           {route.page === "projects" && (
             <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
           )}
-          {route.page === "settings" && <SettingsPage tab={route.id} onEndpointsChange={setEndpoints} />}
+          {route.page === "settings" && <SettingsPage tab={route.id} onEndpointsChange={setEndpoints} mobile={mobile} />}
           {route.page === "pro" && <ProPage />}
         </ErrorBoundary>
       </main>

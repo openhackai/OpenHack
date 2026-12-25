@@ -258,17 +258,19 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
   if (chatId) {
     return (
       <section className="page home-chat">
-        <header className="home-chat-header">
-          <h1 className="truncate">{chat?.title ?? ""}</h1>
-          <div className="actions">
-            {history}
-            <a className="button home-header-button" href={`${routeHash("home")}${currentQuery()}`}>
-              <Compose size={14} />
-              New chat
-            </a>
-          </div>
-        </header>
-        <Transcript chat={chat} links={links} deciding={deciding} onDecide={(action, decision) => void decide(action, decision)} />
+        <div className="home-chat-content">
+          <header className="home-chat-header">
+            <h1 className="truncate">{chat?.title ?? ""}</h1>
+            <div className="actions">
+              {history}
+              <a className="button home-header-button" href={`${routeHash("home")}${currentQuery()}`}>
+                <Compose size={14} />
+                New chat
+              </a>
+            </div>
+          </header>
+          <Transcript chat={chat} links={links} deciding={deciding} onDecide={(action, decision) => void decide(action, decision)} />
+        </div>
         <div className="home-chat-composer">
           {error && <p className="home-error" role="alert">{error}</p>}
           {composer("chat")}
@@ -285,7 +287,6 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
         <GroundMark size={16} />
         <span>OpenHack</span>
       </div>
-      <div className="home-history">{history}</div>
       <div className="home-center">
         <div className="home-heading">
           <h1>What should we secure today?</h1>
@@ -298,6 +299,10 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
             No provider is ready. <a href="#/settings">Connect one in Settings</a> to ask OpenHack.
           </p>
         )}
+        <div className="home-history">
+          <span>{!loading && "Suggestions"}</span>
+          {history}
+        </div>
         {!loading && (
           <div className="home-suggestions" aria-label="Suggested questions">
             {(scans.length ? SUGGESTIONS : FIRST_SUGGESTIONS).map((suggestion) => (
@@ -458,7 +463,9 @@ function Composer({
     el.style.height = `${LINE_HEIGHT}px`;
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
   }, [value, inputRef]);
-  useEffect(() => { inputRef.current?.focus(); }, [inputRef]);
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches) inputRef.current?.focus();
+  }, [inputRef]);
   return (
     <form
       className={`composer composer-${variant}`}
@@ -489,20 +496,22 @@ function Composer({
         />
       </div>
       <div className="composer-bar" data-composer-pad="">
-        <Select
-          className="composer-pill"
-          aria-label="Project"
-          value={project}
-          onValueChange={onProjectChange}
-          options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
-        />
-        <span className="composer-spacer" data-composer-pad="" />
-        {picker ?? (
-          <a className="composer-pill composer-configure" href={routeHash("settings")}>
-            <Plug size={14} />
-            Configure provider
-          </a>
-        )}
+        <div className="composer-options" data-composer-pad="">
+          <Select
+            className="composer-pill"
+            aria-label="Project"
+            value={project}
+            onValueChange={onProjectChange}
+            options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
+          />
+          <span className="composer-spacer" data-composer-pad="" />
+          {picker ?? (
+            <a className="composer-pill composer-configure" href={routeHash("settings")}>
+              <Plug size={14} />
+              Configure provider
+            </a>
+          )}
+        </div>
         {busy ? (
           <button type="button" className="composer-send" aria-label="Stop answering" title="Stop (Esc)" onClick={onStop}>
             <Square size={10} fill="currentColor" />

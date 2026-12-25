@@ -270,7 +270,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
   .dash-content {
     padding: 0 16px 32px;
   }
@@ -280,6 +280,54 @@
   .posture-column {
     flex: 1 1 40%;
   }
+  .posture-row,
+  .dash-card-title {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .posture-sub,
+  .dash-card-meta,
+  .dash-item-main .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .dash-card {
+    padding-top: 4px;
+  }
+  .dash-card > header {
+    height: auto;
+    min-height: 48px;
+    padding: 4px 0;
+  }
+  .dash-card h2 {
+    flex-shrink: 1;
+    font-size: 15px;
+  }
+  .dash-link {
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .dash-item {
+    padding-block: 12px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+}
+@media (max-width: 540px) {
+  .dash-item:has(.dash-item-side) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .dash-item-side {
+    flex-flow: row wrap;
+    gap: 4px 10px;
+  }
+  .dash-item-side small {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 760px) {
   .dash-item-count,
   .dash-item .status {
     display: none;

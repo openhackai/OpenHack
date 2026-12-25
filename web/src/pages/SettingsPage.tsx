@@ -1,5 +1,6 @@
 import { Button } from "../components/controls/Button";
 import { NumberInput } from "../components/controls/NumberInput";
+import { Select } from "../components/controls/Select";
 import { Textarea } from "../components/controls/Textarea";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
@@ -32,7 +33,11 @@ export const SETTINGS_TABS = [
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
 
-export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: string; onEndpointsChange?: (endpoints: readonly EndpointInfo[]) => void }) {
+export function SettingsPage({ tab: requested, onEndpointsChange, mobile }: {
+  tab?: string;
+  onEndpointsChange?: (endpoints: readonly EndpointInfo[]) => void;
+  mobile?: boolean;
+}) {
   const { available: accountAvailable } = useOpenHackAccount();
   const tabs = SETTINGS_TABS.filter(([key]) => key !== "account" || accountAvailable);
   const tab: SettingsTab = tabs.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
@@ -143,14 +148,25 @@ export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: stri
         !error && <Loading />
       ) : (
         <div className="settings-layout">
-          <nav className="view-tabs settings-tabs" aria-label="Settings sections">
-            {tabs.map(([key, label]) => (
-              <a key={key} href={tabHref(key)} aria-current={tab === key ? "page" : undefined}>
-                {label}
-              </a>
-            ))}
-          </nav>
-          <div className="settings-scroll">
+          {mobile ? (
+            <div className="settings-section-picker">
+              <Select
+                aria-label="Settings section"
+                value={tabHref(tab)}
+                options={tabs.map(([key, label]) => ({ value: tabHref(key), label }))}
+                onValueChange={(href) => { window.location.hash = href; }}
+              />
+            </div>
+          ) : (
+            <nav className="view-tabs settings-tabs" aria-label="Settings sections">
+              {tabs.map(([key, label]) => (
+                <a key={key} href={tabHref(key)} aria-current={tab === key ? "page" : undefined}>
+                  {label}
+                </a>
+              ))}
+            </nav>
+          )}
+          <div className="settings-scroll" key={tab}>
             <div className="settings-cards">
               {tab === "provider" && (
                 <section className="settings-card">

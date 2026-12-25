@@ -162,12 +162,17 @@
   }
   .pro-feature-buttons button {
     flex-direction: column;
-    gap: 7px;
-    font-size: 11px;
-    padding: 14px 5px;
+    gap: 4px;
+    font-size: 14px;
+    padding: 14px 8px;
   }
   .pro-preview-heading {
     padding: 18px 14px;
+  }
+  .pro-preview-heading p,
+  .pro-preview figcaption {
+    font-size: 14px;
+    line-height: 20px;
   }
   .pro-image-link {
     margin: 0 12px;

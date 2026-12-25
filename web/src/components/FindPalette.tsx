@@ -6,7 +6,7 @@ import { request } from "../api";
 import { routeHash, type Page } from "../App";
 import { projectOptions } from "../project-options";
 import type { ThemeChoice } from "./SidebarMenu";
-import { Clock, File, GitHub, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Monitor, Moon, Search, Sun } from "./nucleo-icons";
+import { Clock, File, GitHub, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Monitor, Moon, Search, Sun, X } from "./nucleo-icons";
 import { GoldGroundMark, GroundMark, Severity, relative } from "./ui";
 
 interface Result {
@@ -51,7 +51,7 @@ const LIMIT = 8;
  * findings and Home chats. Opens with ⌘K or the sidebar Find button.
  */
 export function FindPalette({
-  open, onOpenChange, scans, findings, theme, onTheme,
+  open, onOpenChange, scans, findings, theme, onTheme, mobile,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -59,6 +59,7 @@ export function FindPalette({
   findings: FindingRecord[];
   theme: ThemeChoice;
   onTheme: (theme: ThemeChoice) => void;
+  mobile: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -124,7 +125,7 @@ export function FindPalette({
         <BaseDialog.Viewport className="find-viewport">
           <BaseDialog.Popup className="find" initialFocus={inputRef}>
             <BaseDialog.Title className="sr-only">Find</BaseDialog.Title>
-            <label className="find-input">
+            <div className="find-input">
               <Search size={16} />
               <input
                 ref={inputRef}
@@ -134,7 +135,7 @@ export function FindPalette({
                 aria-controls="find-results"
                 aria-activedescendant={results[current] ? `find-${current}` : undefined}
                 aria-label="Find pages, settings, projects, scans, findings and chats"
-                placeholder="Find pages, settings, projects, scans, findings and chats"
+                placeholder={mobile ? "Find in OpenHack" : "Find pages, settings, projects, scans, findings and chats"}
                 value={query}
                 onChange={(event) => { setQuery(event.target.value); setActive(0); }}
                 onKeyDown={(event) => {
@@ -144,7 +145,10 @@ export function FindPalette({
                 }}
               />
               <kbd>Esc</kbd>
-            </label>
+              <BaseDialog.Close className="icon-button find-close" aria-label="Close Find">
+                <X size={18} />
+              </BaseDialog.Close>
+            </div>
             <div id="find-results" role="listbox" aria-label="Results" className="find-results" ref={listRef}>
               {results.length === 0 && <p className="find-empty">No matches for “{query}”.</p>}
               {results.map((result, index) => {
