@@ -529,11 +529,17 @@ export class LocalWorkspace {
   }
   async recheckScan(id: string): Promise<Report> {
     const active = this.active.get(id);
-    if (!active || active.report.state !== "running" || !active.report.providerWait) {
+    if (active?.report.state === "running" && active.report.providerWait) {
+      active.control.recheck();
+      return structuredClone(active.report);
+    }
+    const report = await this.getScan(id);
+    const store = new Store(report.root, this.home);
+    if (report.state !== "running" || !report.providerWait || !(await store.isRunning(id))) {
       throw new Error("This scan is not waiting for a provider.");
     }
-    active.control.recheck();
-    return structuredClone(active.report);
+    await store.requestRecheck(id);
+    return report;
   }
   async shutdown(): Promise<void> {
     this.closing = true;

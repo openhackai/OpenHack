@@ -129,6 +129,39 @@ test("Recheck wakes a waiting scan through the dashboard API", async () => {
   expect(repeat.status).toBe(409);
 });
 
+test("Recheck wakes a scan owned by another workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openhack-external-recheck-test-")); directories.push(root);
+  const project = join(root, "project"); await mkdir(project);
+  await writeFile(join(project, "app.ts"), "export const value = 1;\n");
+  let available = false;
+  const client: AgentClient = { async run(options) {
+    if (!available) throw new RateLimitError(12 * 60 * 60 * 1000);
+    const result = options.name === "Recon"
+      ? { overview: "Fixture", stack: ["TypeScript"], entryPoints: ["app.ts"], trustBoundaries: [], risks: [] }
+      : { findings: [] };
+    return options.schema.parse(withReviews(result, options.prompt));
+  } };
+  const home = join(root, "home");
+  const owner = new LocalWorkspace({ home, clientFactory: () => client }); workspaces.push(owner);
+  const viewer = new LocalWorkspace({ home }); workspaces.push(viewer);
+  const server = startDashboard({ workspace: viewer, port: 0 }); servers.push(server);
+  const url = `http://127.0.0.1:${server.port}`;
+  const started = await owner.startScan({ path: project, workers: 1 });
+  let waiting: Report | undefined;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    waiting = await viewer.getScan(started.id);
+    if (waiting.providerWait) break;
+    await Bun.sleep(10);
+  }
+  expect(waiting?.providerWait).toBeDefined();
+  available = true;
+  const response = await fetch(`${url}/api/scans/${started.id}/recheck`, { method: "POST", headers: mutationHeaders, body: "{}" });
+  expect(response.status).toBe(202);
+  expect((await owner.waitForScan(started.id)).state).toBe("complete");
+  const repeat = await fetch(`${url}/api/scans/${started.id}/recheck`, { method: "POST", headers: mutationHeaders, body: "{}" });
+  expect(repeat.status).toBe(409);
+});
+
 describe("local dashboard API", () => {
   test("native folder chooser returns the chosen path, null on cancel, and 501 when unavailable", async () => {
     let next: () => Promise<string | null> = async () => "/Users/fixture/project";

@@ -201,6 +201,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   };
   if (!Number.isInteger(execution.workers) || execution.workers < 1 || execution.workers > MAX_WORKERS) throw new Error(`Workers must be between 1 and ${MAX_WORKERS}.`);
   const release = await store.lock(report.id);
+  let recheckVersion: string | undefined;
   let checkpointTimer: ReturnType<typeof setInterval> | undefined;
   let project: Project | undefined, writes = Promise.resolve(), writeError: unknown;
   const started = Date.now(), priorElapsed = execution.elapsed;
@@ -230,6 +231,18 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     report.phase = phase;
     event("coordinator", "The provider accepted a request; continuing the scan.");
   };
+  const waitForExternalRecheck = async (waitSignal: AbortSignal) => {
+    while (!waitSignal.aborted) {
+      await pause(1000, waitSignal);
+      if (waitSignal.aborted) return;
+      const next = await store.recheckVersion(report.id);
+      if (next && next !== recheckVersion) {
+        recheckVersion = next;
+        control.recheck();
+        return;
+      }
+    }
+  };
   const addTask = (id: string, role: AgentTask["role"], title: string, instruction: string, scope: string[] = [], candidate?: string) => {
     if (execution.tasks.some(t => t.id === id)) return;
     execution.tasks.push({ id, role, title, instruction, scope, candidate, state: "queued", elapsed: 0, duration: 0, files: 0, results: [], findingIds: [], trace: [] });
@@ -237,6 +250,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   };
   try {
     signal.throwIfAborted();
+    recheckVersion = await store.recheckVersion(report.id);
     const snapshot = await inventory(report.root, signal);
     const hash = createHash("sha256");
     for (const [path, source] of snapshot.files) hash.update(JSON.stringify([path, source]));
@@ -585,7 +599,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         const recheckAbort = new AbortController();
         const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
         try {
-          await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), retrySignal), control.waitForRecheck(retrySignal)] : [])]);
+          await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), retrySignal), control.waitForRecheck(retrySignal), waitForExternalRecheck(retrySignal)] : [])]);
         } finally { recheckAbort.abort(); }
       }
     } finally { await Promise.all(active); }
@@ -646,7 +660,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           await save();
           const recheckAbort = new AbortController();
           const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
-          try { await Promise.race([pause(wait, retrySignal), control.waitForRecheck(retrySignal)]); }
+          try { await Promise.race([pause(wait, retrySignal), control.waitForRecheck(retrySignal), waitForExternalRecheck(retrySignal)]); }
           finally { recheckAbort.abort(); }
           control.takeRecheck();
           signal.throwIfAborted();
