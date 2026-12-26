@@ -2,6 +2,10 @@ import { Suspense } from "react";
 import { CopyForAgent } from "./CopyForAgent";
 import Markdown from "react-markdown";
 import { lazyWithFallback } from "../stale-build";
+import { providerLabel } from "../../../src/shared/providers";
+import { parseReviews, type Review } from "../validation-reviews";
+import { ProviderMark, useEndpoints } from "./provider-icons";
+import { taskModel, useScan } from "./ScanProviders";
 
 // Plain, unhighlighted code if the highlighter's file can't load (a tab left open across an update).
 const SyntaxTokens = lazyWithFallback(
@@ -144,26 +148,51 @@ export function FindingMarkdown({ children, file = "" }: { children: unknown; fi
   }}>{text}</Markdown></div>;
 }
 
+const REVIEWERS = {
+  advocate: { name: "Advocate", job: "Makes the case for it" },
+  validator: { name: "Validator", job: "Tries to disprove it" },
+  judge: { name: "Judge", job: "Makes the final call" },
+} as const;
+
 /**
- * The Judge, Advocate and Validator reviews behind a verdict. They are
+ * The Advocate, Validator and Judge reviews behind a verdict. They are
  * supplementary detail, so the whole section is one accordion that stays
- * collapsed until the reader opens it.
+ * collapsed until the reader opens it. When the scan used several models, each
+ * review names the one that wrote it.
  */
-export function ValidationReason({ reason, file }: { reason: unknown; file: string }) {
+export function ValidationReason({ reason, file, scanId, findingId }: { reason: unknown; file: string; scanId: string; findingId: string }) {
+  const scan = useScan(scanId);
+  const endpoints = useEndpoints();
   const text = asMarkdown(reason);
-  const matches = [...text.matchAll(/^(Advocate|Validator|Judge): (validated|uncertain|rejected|missing) — /gm)];
-  const structured = matches.map(match => match[1]).join(",") === "Advocate,Validator,Judge" && matches[0]?.index === 0;
-  const body = structured
-    ? matches.map((match, i) => {
-        const role = match[1]!, verdict = match[2]!;
-        const segment = text.slice(match.index! + match[0].length, matches[i + 1]?.index).trim();
-        return <div key={role} className="fd-review">
-          <h4>{role} <span className={`validation validation-${verdict}`}>{verdict}</span></h4>
-          <FindingMarkdown file={file}>{segment}</FindingMarkdown>
-        </div>;
-      })
+  const parsed = parseReviews(text);
+  const modelFor = (role: Review["role"]) => {
+    if (!scan || !(scan.fallbackUsed || Object.values(scan.roleModels ?? {}).some(Boolean))) return null;
+    const task = scan.execution?.tasks.find((item) => item.role === role && item.candidate === findingId);
+    return task ? taskModel(scan, task) : null;
+  };
+  const body = parsed
+    ? <>
+        {parsed.reviews.map(({ role, verdict, lead, rest }) => {
+          const choice = modelFor(role);
+          return <div key={role} className="fd-review">
+            <div className="fd-reviewer">
+              <h4>{REVIEWERS[role].name} <span className={`validation validation-${verdict}`}>{verdict}</span></h4>
+              <span>{REVIEWERS[role].job}</span>
+              {choice && <span className="fd-reviewer-model" title={`${providerLabel(choice.provider, endpoints)} · ${choice.model}`}>
+                <ProviderMark provider={choice.provider} size={14} aria-hidden="true" />
+                <span className="truncate">{choice.model}</span>
+              </span>}
+            </div>
+            <div className="fd-review-text">
+              <div className="fd-review-lead"><FindingMarkdown file={file}>{lead}</FindingMarkdown></div>
+              {rest && <FindingMarkdown file={file}>{rest}</FindingMarkdown>}
+              {role === "judge" && parsed.withheld && <p className="fd-review-withheld">Not confirmed: {parsed.withheld}</p>}
+            </div>
+          </div>;
+        })}
+      </>
     : <FindingMarkdown file={file}>{text || "This finding has not yet been reviewed."}</FindingMarkdown>;
-  return <details className="fd-validation">
+  return <details className="fd-validation fd-plain-code">
     <summary>How this was validated</summary>
     <div className="fd-validation-body">{body}</div>
   </details>;

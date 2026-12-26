@@ -15,7 +15,7 @@ import { Select } from "./controls/Select";
 import { ProviderCredentials } from "./ProviderCredentials";
 import { CustomEndpointDialog } from "./CustomEndpointSettings";
 import { BrandMark, ProviderIcon } from "./provider-icons";
-import { ChevronDown, Plus } from "./nucleo-icons";
+import { ChevronRight } from "./nucleo-icons";
 import { Input } from "./controls/Input";
 import { ErrorBanner } from "./ui";
 import { errorMessage, request } from "../api";
@@ -90,6 +90,11 @@ export function ProviderSettings({
   ];
 
   return (
+    <>
+    <div className="provider-labels" aria-hidden="true">
+      <span>Provider</span>
+      <span>Status</span>
+    </div>
     <ul className="provider-list" aria-label="Providers">
       {entries.map((entry) => {
         if (entry.kind === "preset") {
@@ -130,24 +135,17 @@ export function ProviderSettings({
                   {isDefault && <span className="provider-default">Default</span>}
                 </span>
               </span>
-              <span className="provider-row-status">
-                {ready ? (model ? <ModelLabel model={model} lists={lists} refId={ref} /> : "Configured") : "Not configured"}
-              </span>
-              <ChevronDown size={15} className="provider-row-chevron" />
+              <ConnectionStatus ready={ready} />
+              <ChevronRight size={14} className="provider-row-chevron" />
             </button>
             {open && (
               <div className="provider-row-body">
-                <p className="provider-status">
-                  {ready
-                    ? (endpoint && lists[ref]?.error ? `${endpoint.baseUrl} · ${lists[ref]!.error}` : lists[ref]?.error ?? status?.detail ?? describe(ref))
-                    : setupHint(ref, status?.detail)}
-                </p>
                 {ready && (
+                  <div className="provider-fields">
                   <label className="provider-field">
-                    <span className="provider-field-label">Model</span>
+                    <span className="provider-field-label">Default model</span>
                     <ProviderModelControl refId={ref} ready={ready} model={model} lists={lists} disabled={disabled} onModel={onModel} settings={settings} />
                   </label>
-                )}
                 {isDefault && onReasoning && (
                   <label className="provider-field">
                     <span className="provider-field-label">Reasoning effort</span>
@@ -160,6 +158,14 @@ export function ProviderSettings({
                     />
                   </label>
                 )}
+                  </div>
+                )}
+                <div className="provider-row-foot">
+                <p className="provider-status">
+                  {ready
+                    ? (endpoint && lists[ref]?.error ? `${endpoint.baseUrl} · ${lists[ref]!.error}` : lists[ref]?.error ?? status?.detail ?? describe(ref))
+                    : setupHint(ref, status?.detail)}
+                </p>
                 <div className="provider-row-actions">
                   {ready && !isDefault && model && (
                     <Button className="button" disabled={disabled} onClick={() => onDefault(ref)}>
@@ -172,29 +178,37 @@ export function ProviderSettings({
                     <ProviderCredentials provider={ref} status={status} disabled={disabled} onMetadata={onMetadata} />
                   )}
                 </div>
+                </div>
               </div>
             )}
           </li>
         );
       })}
-      <li className="provider-row provider-row-add">
+      <li className="provider-row provider-row-add" data-open={expanded === "new" ? "true" : "false"}>
         <button type="button" className="provider-row-head" aria-expanded={expanded === "new"} onClick={() => setExpanded(expanded === "new" ? null : "new")}>
-          <span className="provider-tile provider-tile-add">
-            <Plus size={14} aria-hidden="true" />
-          </span>
           <span className="provider-text">
             <span className="provider-name">Add custom endpoint</span>
+            <span className="provider-add-hint">Any OpenAI-compatible API</span>
           </span>
-          <span className="provider-row-status">Any OpenAI-compatible API</span>
-          <ChevronDown size={15} className="provider-row-chevron" />
+          <ChevronRight size={14} className="provider-row-chevron" />
         </button>
         {expanded === "new" && (
           <div className="provider-row-body">
-            <CustomEndpointDialog settings={settings} disabled={disabled} onMetadata={(next) => { onMetadata(next); setExpanded(null); }} inline />
+            <CustomEndpointDialog settings={settings} disabled={disabled} onMetadata={(next) => { onMetadata(next); setExpanded(null); }} onCancel={() => setExpanded(null)} inline />
           </div>
         )}
       </li>
     </ul>
+    </>
+  );
+}
+
+function ConnectionStatus({ ready }: { ready: boolean }) {
+  return (
+    <span className="provider-row-status">
+      <i className={`status-mark ${ready ? "tone-success" : "tone-off"}`} aria-hidden="true" />
+      {ready ? "Connected" : "Not configured"}
+    </span>
   );
 }
 
@@ -248,31 +262,28 @@ function PresetRow({ preset, settings, open, disabled, onToggle, onConnected }: 
         <span className="provider-text">
           <span className="provider-name">{preset.label}</span>
         </span>
-        <span className="provider-row-status">Not configured</span>
-        <ChevronDown size={15} className="provider-row-chevron" />
+        <ConnectionStatus ready={false} />
+        <ChevronRight size={14} className="provider-row-chevron" />
       </button>
       {open && (
         <form className="provider-row-body" onSubmit={(event) => void connect(event)}>
-          <p className="provider-status">Add your {preset.label} API key to use its models. It is checked with {preset.label} before it is saved.</p>
           <label className="provider-field">
             <span className="provider-field-label">API key</span>
             <Input type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} maxLength={8192} placeholder={`${preset.label} API key`} disabled={busy || disabled} />
           </label>
           <ErrorBanner message={error} />
+          <div className="provider-row-foot">
+            <p className="provider-status">Add your {preset.label} API key to use its models. It is checked with {preset.label} before it is saved.</p>
           <div className="provider-row-actions">
             <Button type="submit" className="button primary" disabled={busy || disabled || !key.trim()}>
               {busy ? "Connecting…" : "Connect"}
             </Button>
           </div>
+          </div>
         </form>
       )}
     </li>
   );
-}
-
-function ModelLabel({ model, lists, refId }: { model: string; lists: ModelLists; refId: ProviderRef }) {
-  const label = lists[refId]?.models?.find((item) => item.id === model)?.label;
-  return <span className="provider-row-model">{label && label !== model ? label : model}</span>;
 }
 
 function ProviderModelControl({
@@ -317,6 +328,7 @@ function ProviderModelControl({
     <Select
       className="provider-model"
       aria-label={`${displayName(refId, settings)} model`}
+      searchable
       value={model ?? ""}
       onValueChange={(value) => onModel(refId, value)}
       options={options.map((option) => ({ value: option.id, label: option.label, detail: option.label === option.id ? undefined : option.id }))}

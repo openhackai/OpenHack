@@ -671,14 +671,57 @@
   background: var(--chip);
   padding: .12em .3em;
   border-radius: 3px;
+  color: var(--fg);
   font-size: .92em;
 }
-.fd-review h4 {
+/* One review per row: who said it on the left, why on the right. */
+.fd-review {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 8px 24px;
+}
+.fd-reviewer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--fg-3);
+}
+.fd-reviewer h4 {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 6px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.fd-reviewer .validation {
   font-size: 13px;
+  font-weight: 400;
+}
+.fd-reviewer-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  color: var(--fg);
+}
+/* The first sentence is the point; the rest supports it. */
+.fd-validation .fd-review-lead .fd-prose { color: var(--fg); }
+.fd-review-lead + .fd-prose { margin-top: 6px; }
+.fd-review-withheld {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--amber);
+}
+@container (max-width: 620px) {
+  .fd-review { grid-template-columns: minmax(0, 1fr); }
 }
 /* The validation reviews collapse into one accordion, shut by default. */
 .fd-validation > summary {
@@ -706,14 +749,19 @@
 .fd-validation[open] > summary::before { transform: rotate(45deg); }
 .fd-validation > summary:hover { color: var(--fg); }
 .fd-validation > summary:hover::before { border-color: var(--fg); }
-.fd-validation-body { margin-top: 14px; }
-.fd-validation-body .fd-review + .fd-review { margin-top: 14px; }
-.syntax .hljs-keyword, .syntax .hljs-selector-tag, .syntax .hljs-meta { color: light-dark(#6942a1, #c4a5ef); }
-.syntax .hljs-string, .syntax .hljs-regexp, .syntax .hljs-addition { color: light-dark(#20663f, #9bc8a9); }
-.syntax .hljs-title, .syntax .hljs-built_in, .syntax .hljs-type { color: light-dark(#23558b, #9cbee6); }
-.syntax .hljs-attr, .syntax .hljs-property, .syntax .hljs-attribute, .syntax .hljs-variable { color: light-dark(#75521d, #dbbd90); }
+.fd-validation > summary:focus-visible { outline: 2px solid var(--line-strong); outline-offset: 4px; border-radius: 4px; }
+.fd-validation-body { margin-top: 20px; container-type: inline-size; }
+.fd-validation-body .fd-review + .fd-review { margin-top: 32px; }
+/* Code inside text is white; only real code (keywords, calls, strings, numbers) is coloured, in the code block's
+   colours. The description and impact stay white throughout. */
+.syntax .hljs-keyword, .syntax .hljs-selector-tag, .syntax .hljs-meta { color: light-dark(#bd2864, #f75f8f); }
+.syntax .hljs-string, .syntax .hljs-regexp, .syntax .hljs-addition { color: light-dark(#107d32, #62c073); }
+.syntax .hljs-title, .syntax .hljs-built_in, .syntax .hljs-type { color: light-dark(#0068d6, #52a8ff); }
+.syntax .hljs-attr, .syntax .hljs-property, .syntax .hljs-attribute, .syntax .hljs-variable { color: inherit; }
 .syntax .hljs-comment, .syntax .hljs-quote { color: var(--fg-3); }
-.syntax .hljs-number, .syntax .hljs-literal, .syntax .hljs-deletion { color: light-dark(#973d49, #e6a5ac); }
+.syntax .hljs-number, .syntax .hljs-literal, .syntax .hljs-deletion { color: light-dark(#a35200, #ffb224); }
+
+.fd-plain-code .fd-inline-code [class^="hljs-"] { color: inherit; }
 
 .fd-snippet { min-width: 0; margin-block: 8px; }
 .fd-snippet-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }

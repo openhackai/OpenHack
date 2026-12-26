@@ -53,13 +53,22 @@ export function GlobalShortcuts({ onFind }: { onFind: () => void }) {
         navigate("settings");
         return;
       }
+      const searches = event.key === "/" && !mod && !event.altKey && !overlay
+        ? [...document.querySelectorAll<HTMLInputElement>("input[data-page-search]")].filter((input) => input.getClientRects().length) : [];
+      // On a page with two searches (Trace), "/" in the first while it is empty moves on to the next.
+      const current = searches.indexOf(event.target as HTMLInputElement);
+      if (current >= 0 && !searches[current]!.value && searches[current + 1]) {
+        event.preventDefault();
+        searches[current + 1]!.focus();
+        return;
+      }
       if (event.metaKey || event.ctrlKey || event.altKey || typing || overlay) {
         pendingSince = 0;
         return;
       }
       // "/" focuses the page's own search field (Scans, Findings), as in company/app.
       if (event.key === "/") {
-        const search = document.querySelector<HTMLInputElement>("input[data-page-search]");
+        const search = searches[0];
         pendingSince = 0;
         if (!search) return;
         event.preventDefault();

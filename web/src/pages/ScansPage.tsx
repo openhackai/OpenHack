@@ -5,7 +5,7 @@ import { Tooltip } from "../components/controls/Tooltip";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRequestGate } from "../use-request-gate";
-import { ArrowLeft, GitHub, Play, RefreshCw } from "../components/nucleo-icons";
+import { ArrowLeft, GitHub, PlayFill, RefreshCw } from "../components/nucleo-icons";
 import type { Report } from "../../../src/shared/contracts";
 import { navigate } from "../App";
 import { setUrlParams, useUrlState } from "../url-state";
@@ -23,7 +23,8 @@ import {
 import { openNewScan, openScanAgain } from "./NewScanPage";
 import { ScanRowMenu } from "../components/ScanRowMenu";
 import { ScanDetail } from "./ScanDetail";
-import { ProviderMark, useEndpoints } from "../components/provider-icons";
+import { useEndpoints } from "../components/provider-icons";
+import { ScanProviders } from "../components/ScanProviders";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import { SCANS_PER_PAGE, scanPage } from "../scan-pagination";
 
@@ -89,7 +90,7 @@ export function ScansPage({
   const rowVirtualizer = useVirtualizer({
     count: pageScans.length,
     getScrollElement: () => tableRef.current,
-    estimateSize: (index) => scanReason(pageScans[index]!) ? 110 : 56,
+    estimateSize: (index) => scanReason(pageScans[index]!) ? 116 : 62,
     getItemKey: (index) => pageScans[index]!.id,
     overscan: 5,
   });
@@ -126,7 +127,7 @@ export function ScansPage({
     }
   }
   return (
-    <section className="page">
+    <section className={`page geist-page ${showDetail ? "scan-detail-page" : "scans-page"}`}>
       {!showDetail && (
         <div className="pagebar">
           <div className="page-title">
@@ -140,10 +141,10 @@ export function ScansPage({
               </Button>
             )}
             <h1>{selected ? selected.project : "Scans"}</h1>
-            <span className="muted">
+            <span className="muted page-count">
               {selected
                 ? selected.id.slice(0, 8)
-                : `${scans.length} total${scans.some((scan) => scan.state === "running") ? ` · ${scans.filter((scan) => scan.state === "running").length} running` : ""}`}
+                : `${scans.length}${scans.some((scan) => scan.state === "running") ? ` · ${scans.filter((scan) => scan.state === "running").length} running` : ""}`}
             </span>
           </div>
           <div className="actions">
@@ -155,7 +156,7 @@ export function ScansPage({
               <RefreshCw size={14} />
             </Button>
             <Button className="button primary" onClick={() => openNewScan()}>
-              <Play size={12} />
+              <PlayFill size={12} />
               Run scan
             </Button>
           </div>
@@ -217,20 +218,22 @@ export function ScansPage({
             <table className="scans-table">
               <thead>
                 <tr>
-                  <th>Scan</th>
                   <th>Project</th>
-                  <th>Provider</th>
+                  <th>Model</th>
                   <th>Status</th>
                   <th>Findings</th>
                   <th>Started</th>
                 </tr>
               </thead>
               <tbody>
-                {paddingTop > 0 && <tr className="scan-spacer" aria-hidden="true"><td colSpan={6} style={{height: paddingTop}} /></tr>}
+                {paddingTop > 0 && <tr className="scan-spacer" aria-hidden="true"><td colSpan={5} style={{height: paddingTop}} /></tr>}
                 {virtualRows.map((virtual) => {
                   const scan = pageScans[virtual.index]!;
                   const href = `#/scans/${encodeURIComponent(scan.id)}`;
-                  const provider = (scan.provider ?? "openai") as ProviderRef;
+                  const primaryProvider = (scan.provider ?? "openai") as ProviderRef;
+                  const primaryModel = scan.model;
+                  const roleModels = Object.values(scan.roleModels ?? {}).filter((choice) => choice != null);
+                  const isCouncil = roleModels.length > 0;
                   const counts = (
                     ["critical", "high", "medium", "low"] as const
                   )
@@ -253,9 +256,6 @@ export function ScansPage({
                           navigate("scans", scan.id);
                       }}
                     >
-                      <td className="scan-number">
-                        #{numbers.get(scan.id)}
-                      </td>
                       <td>
                         <a href={href} className="project-name">
                           <span className="truncate">{scan.project}</span>
@@ -266,10 +266,10 @@ export function ScansPage({
                       </td>
                       <td>
                         <span className="provider-cell">
-                          <ProviderMark provider={provider} endpoints={endpoints} size={14} />
+                          <ScanProviders scan={scan} />
                           <span className="truncate">
-                            {providerLabel(provider, endpoints)}
-                            <small>{scan.model}</small>
+                            {isCouncil ? "Model Council" : "Single model"}
+                            <small title={`${providerLabel(primaryProvider, endpoints)} · ${primaryModel}`}>{primaryModel}</small>
                           </span>
                         </span>
                       </td>
@@ -316,13 +316,13 @@ export function ScansPage({
                         </span>
                       </td>
                     </tr>
-                    {reason && <tr className="scan-row-reason"><td colSpan={6}>
+                    {reason && <tr className="scan-row-reason"><td colSpan={5}>
                       <a href={`${href}?view=progress`} title={reason} className={`scan-reason ${scan.phase === "Model guardrail stopped source review" ? "scan-reason-info" : scan.paused ? "scan-reason-paused" : "scan-reason-failed"}`}>{reason}</a>
                     </td></tr>}
                     </Fragment>
                   );
                 })}
-                {paddingBottom > 0 && <tr className="scan-spacer" aria-hidden="true"><td colSpan={6} style={{height: paddingBottom}} /></tr>}
+                {paddingBottom > 0 && <tr className="scan-spacer" aria-hidden="true"><td colSpan={5} style={{height: paddingBottom}} /></tr>}
               </tbody>
             </table>
             {filtered.length === 0 && (
@@ -334,7 +334,7 @@ export function ScansPage({
                       className="button primary"
                       onClick={() => openNewScan()}
                     >
-                      <Play size={12} />
+                      <PlayFill size={12} />
                       Run your first scan
                     </Button>
                   )
