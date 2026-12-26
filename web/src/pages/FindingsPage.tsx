@@ -63,6 +63,7 @@ export function FindingsPage({
     <Select
       className="inbox-project"
       aria-label="Filter by project"
+      searchable
       value={project}
       onValueChange={setProject}
       options={[

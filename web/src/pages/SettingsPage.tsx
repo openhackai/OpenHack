@@ -75,17 +75,15 @@ export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: stri
     onEndpointsChange?.(next.customEndpoints ?? []);
   }
 
-  function setDefault(ref: ProviderRef) {
-    if (!settings) return;
-    const model = providerModel(settings, lists, ref) ?? settings.models?.[ref] ?? settings.model;
-    setSettings({ ...settings, provider: ref, model, reasoning: ref === settings.provider ? settings.reasoning : undefined });
-    void save({ provider: ref, model, models: { ...settings.models, [ref]: model }, reasoning: ref === settings.provider ? settings.reasoning ?? null : null });
-  }
+  /** Choosing a provider's model saves it and makes that provider the default for new scans. */
   function setModel(ref: ProviderRef, model: string) {
-    if (!settings) return;
+    if (!settings || !model) return;
+    const sameProvider = ref === settings.provider;
+    if (sameProvider && model === settings.model) return;
     const models = { ...settings.models, [ref]: model };
-    setSettings({ ...settings, models, ...(ref === settings.provider ? { model } : {}) });
-    void save({ models, ...(ref === settings.provider ? { model } : {}) });
+    // Reasoning effort belongs to the default provider's model, so another provider starts without one.
+    setSettings({ ...settings, provider: ref, model, models, ...(sameProvider ? {} : { reasoning: undefined }) });
+    void save({ provider: ref, model, models, ...(sameProvider ? {} : { reasoning: null }) });
   }
 
   // Live model lists for every connected provider (the API, or the signed-in CLI).
@@ -156,14 +154,13 @@ export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: stri
                 <section className="settings-card">
                   {!defaultReady && (
                     <p className="scan-note provider-note">
-                      Your default provider, {providerLabel(settings.provider, settings.customEndpoints)}, isn't connected. Make a connected provider the default for new scans.
+                      Your default provider, {providerLabel(settings.provider, settings.customEndpoints)}, isn't connected. Choose a model for a connected provider to use it for new scans.
                     </p>
                   )}
                   <ProviderSettings
                     settings={settings}
                     lists={lists}
                     disabled={refreshing}
-                    onDefault={setDefault}
                     onModel={setModel}
                     onReasoning={(effort) => {
                       setSettings({ ...settings, reasoning: (effort || undefined) as SettingsView["reasoning"] });

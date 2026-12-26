@@ -46,6 +46,10 @@ export function Select({
   const [popupSide, setPopupSide] = useState<"top" | "bottom">("bottom");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  /** The list's width before searching, kept so it does not resize as it is filtered. */
+  const [width, setWidth] = useState<number>();
+  const searchNoun = /provider/i.test(aria["aria-label"] ?? "") ? "providers" : /project/i.test(aria["aria-label"] ?? "") ? "projects" : "models";
   useEffect(() => {
     if (!open) return;
     const focus = window.setTimeout(() => searchRef.current?.focus(), 0);
@@ -85,7 +89,7 @@ export function Select({
         }
         setOpen(next);
         if (next) setMarked(Math.max(0, options.findIndex((option) => option.value === value)));
-        else setQuery("");
+        else { setQuery(""); setWidth(undefined); }
       } : undefined}
     >
       <BaseSelect.Trigger
@@ -112,7 +116,7 @@ export function Select({
           alignItemWithTrigger={false}
           align="start"
         >
-          <BaseSelect.Popup className="select-popup">
+          <BaseSelect.Popup ref={popupRef} className="select-popup" style={width ? { width } : undefined}>
             {searchable && (
               <label className="select-search">
                 <Search size={14} aria-hidden="true" />
@@ -120,8 +124,8 @@ export function Select({
                   ref={searchRef}
                   className="select-search-input"
                   type="search"
-                  aria-label={`Search ${/provider/i.test(aria["aria-label"] ?? "") ? "providers" : "models"}`}
-                  placeholder={/provider/i.test(aria["aria-label"] ?? "") ? "Search providers..." : "Search models..."}
+                  aria-label={`Search ${searchNoun}`}
+                  placeholder={`Search ${searchNoun}...`}
                   value={query}
                   autoFocus
                   role="combobox"
@@ -129,7 +133,7 @@ export function Select({
                   aria-autocomplete="list"
                   aria-controls={listId}
                   aria-activedescendant={markedIndex >= 0 ? `${listId}-${markedIndex}` : undefined}
-                  onChange={(event) => { setQuery(event.target.value); setMarked(0); }}
+                  onChange={(event) => { setWidth((current) => current ?? popupRef.current?.offsetWidth); setQuery(event.target.value); setMarked(0); }}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") return;
                     event.stopPropagation();
@@ -145,6 +149,7 @@ export function Select({
                         onValueChange(choice.value);
                         setOpen(false);
                         setQuery("");
+                        setWidth(undefined);
                       }
                     }
                   }}
@@ -163,7 +168,7 @@ export function Select({
                   onMouseMove={searchable && index !== markedIndex ? () => setMarked(index) : undefined}
                 >
                   {option.icon}
-                  <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
+                  <BaseSelect.ItemText className="select-item-text" title={option.label}>{option.label}</BaseSelect.ItemText>
                   {option.detail && <span className="select-detail">{option.detail}</span>}
                   <BaseSelect.ItemIndicator className="select-indicator">
                     <Check size={14} />

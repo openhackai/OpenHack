@@ -492,6 +492,7 @@ function Composer({
         <Select
           className="composer-pill"
           aria-label="Project"
+          searchable
           value={project}
           onValueChange={onProjectChange}
           options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}

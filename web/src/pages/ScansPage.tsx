@@ -26,7 +26,8 @@ import { ScanDetail } from "./ScanDetail";
 import { useEndpoints } from "../components/provider-icons";
 import { ScanProviders } from "../components/ScanProviders";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
-import { SCANS_PER_PAGE, scanPage } from "../scan-pagination";
+import { SeverityCounts, TableFooter } from "../components/ListTable";
+import { scanPage } from "../scan-pagination";
 
 function scanReason(scan: Report): string | undefined {
   if (scan.state === "partial" && scan.phase === "Model guardrail stopped source review")
@@ -86,7 +87,8 @@ export function ScansPage({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  const {page, pages, rows: pageScans, from, to} = scanPage(filtered, pageParam);
+  const paged = scanPage(filtered, pageParam);
+  const pageScans = paged.rows;
   const rowVirtualizer = useVirtualizer({
     count: pageScans.length,
     getScrollElement: () => tableRef.current,
@@ -194,6 +196,7 @@ export function ScansPage({
             <Select
               className="bar-filter"
               aria-label="Filter by project"
+              searchable
               value={project}
               onValueChange={(value) => changeFilter("project", value)}
               options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
@@ -234,18 +237,8 @@ export function ScansPage({
                   const primaryModel = scan.model;
                   const roleModels = Object.values(scan.roleModels ?? {}).filter((choice) => choice != null);
                   const isCouncil = roleModels.length > 0;
-                  const counts = (
-                    ["critical", "high", "medium", "low"] as const
-                  )
-                    .map((severity) => ({
-                      severity,
-                      count: scan.findings.filter(
-                        (f) =>
-                          f.severity === severity &&
-                          f.validation !== "rejected",
-                      ).length,
-                    }))
-                    .filter((item) => item.count);
+                  const count = (severity: Report["findings"][number]["severity"]) =>
+                    scan.findings.filter((f) => f.severity === severity && f.validation !== "rejected").length;
                   const reason = scanReason(scan);
                   return (
                     <Fragment key={scan.id}>
@@ -284,27 +277,8 @@ export function ScansPage({
                       <td>
                         {scan.state === "running" ? (
                           <span className="muted">Pending</span>
-                        ) : counts.length ? (
-                          <span className="severity-summary">
-                            {counts.slice(0, 2).map(({ severity, count }) => (
-                              <span key={severity}>
-                                <i className={`severity-square ${severity}`} />
-                                {count}{" "}
-                                {severity.charAt(0).toUpperCase() +
-                                  severity.slice(1)}
-                              </span>
-                            ))}
-                            {counts.length > 2 && (
-                              <span className="muted">
-                                +
-                                {counts
-                                  .slice(2)
-                                  .reduce((sum, item) => sum + item.count, 0)}
-                              </span>
-                            )}
-                          </span>
                         ) : (
-                          <span className="muted">No findings</span>
+                          <SeverityCounts open={{ critical: count("critical"), high: count("high"), medium: count("medium"), low: count("low") }} empty="No findings" />
                         )}
                       </td>
                       <td className="date-cell">
@@ -354,14 +328,7 @@ export function ScansPage({
               </EmptyState>
             )}
           </div>
-          <footer className="table-footer">
-            <span>{filtered.length} scan{filtered.length === 1 ? "" : "s"}{filtered.length > SCANS_PER_PAGE ? ` · ${from}–${to} shown` : ""}</span>
-            {pages > 1 && <nav className="table-pagination" aria-label="Scan pages">
-              <Button className="button" disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
-              <span>Page {page} of {pages}</span>
-              <Button className="button" disabled={page === pages} onClick={() => changePage(page + 1)}>Next</Button>
-            </nav>}
-          </footer>
+          <TableFooter noun="scan" total={filtered.length} paged={paged} onPage={changePage} />
         </>
       )}
     </section>
