@@ -3,7 +3,7 @@ import { navigate, routeHash } from "../App";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { openNewScan } from "./NewScanPage";
-import { ChevronRight, GitHub, Play, Plus } from "../components/nucleo-icons";
+import { ChevronRight, GitHub, PlayFill, Plus } from "../components/nucleo-icons";
 import { dateTime, EmptyState, Loading, relative, SearchField, Status } from "../components/ui";
 import { projectOptions } from "../project-options";
 import { useUrlState } from "../url-state";
@@ -42,16 +42,16 @@ export function ProjectsPage({
   const filtered = projects.filter((project) => `${project.name} ${project.root}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
-    <section className="page">
+    <section className="page geist-page">
       <div className="pagebar">
         <div className="page-title">
           <h1>Projects</h1>
-          {projects.length > 0 && <span className="muted">{projects.length} on this machine</span>}
+          {projects.length > 0 && <span className="muted page-count" aria-label={`${projects.length} on this machine`}>{projects.length}</span>}
         </div>
         <div className="actions">
           <Button className="button primary" onClick={() => setScanPath("")}>
             <Plus size={12} />
-            Add project
+            Scan new project
           </Button>
         </div>
       </div>
@@ -62,7 +62,7 @@ export function ProjectsPage({
           title="No projects yet"
           action={
             <Button className="button primary" onClick={() => setScanPath("")}>
-              <Play size={12} />
+              <PlayFill size={12} />
               Scan a project
             </Button>
           }
@@ -74,7 +74,7 @@ export function ProjectsPage({
           <div className="toolbar">
             <SearchField value={query} onChange={setQuery} placeholder="Search projects" />
           </div>
-          <div className="table-scroll">
+          <div className="table-scroll list-scroll">
             <table className="projects-table">
               <thead>
                 <tr>
@@ -124,10 +124,10 @@ export function ProjectsPage({
                       </td>
                       <td>
                         <span className="project-scan">
-                          <Tooltip content={dateTime(project.latest.startedAt)}>
-                            <span tabIndex={0}>{relative(project.latest.startedAt)}</span>
-                          </Tooltip>
                           <Status value={project.latest.paused ? "paused" : project.latest.state} />
+                          <Tooltip content={dateTime(project.latest.startedAt)}>
+                            <small tabIndex={0}>{relative(project.latest.startedAt)}</small>
+                          </Tooltip>
                         </span>
                       </td>
                       <td className="muted">{project.scans}</td>

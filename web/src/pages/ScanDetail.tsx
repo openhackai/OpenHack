@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
-import { scanRoles } from "../../../src/harnesses/code-scanning/types";
+import { type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
-  Play,
+  PlayFill,
   RefreshCw,
   ShieldCheck,
   Square,
   CircleAlert,
 } from "../components/nucleo-icons";
-import { ProviderMark, useEndpoints, useProviderName } from "../components/provider-icons";
+import { ProviderMark, useProviderName } from "../components/provider-icons";
+import { ScanProviders, scanProviders } from "../components/ScanProviders";
+import { ScanActivity, ScanProgress } from "../components/ScanProgress";
+import { isDone } from "../scan-progress";
 import { CopyForAgent } from "../components/CopyForAgent";
 import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
@@ -22,276 +24,11 @@ import { currentQuery, useUrlState } from "../url-state";
 import { request, ApiError } from "../api";
 import { dateTime, duration, ErrorBanner, relative, Status } from "../components/ui";
 
-type Task = NonNullable<Report["execution"]>["tasks"][number];
-type Tone = "running" | "success" | "danger" | "warning" | "muted";
-
-const STAGES: { key: string; label: string; roles: Task["role"][] }[] = [
-  { key: "recon", label: "Recon", roles: ["planner"] },
-  { key: "review", label: "Source review", roles: ["research"] },
-  { key: "validation", label: "Validation", roles: ["advocate", "validator"] },
-  { key: "judging", label: "Judging", roles: ["judge"] },
-  { key: "proof", label: "Proof of concept", roles: ["proof"] },
-];
-
-const SCAN_STATUS: Record<Report["state"], { label: string; tone: Tone }> = {
-  running: { label: "Scanning", tone: "running" },
-  complete: { label: "Completed", tone: "success" },
-  partial: { label: "Partial", tone: "warning" },
-  failed: { label: "Failed", tone: "danger" },
-  cancelled: { label: "Cancelled", tone: "muted" },
-};
-
-const TASK_STATUS: Record<Task["state"], { label: string; tone: Tone }> = {
-  queued: { label: "Queued", tone: "muted" },
-  blocked: { label: "Blocked", tone: "muted" },
-  running: { label: "Running", tone: "running" },
-  complete: { label: "Done", tone: "success" },
-  limited: { label: "Unreviewed", tone: "warning" },
-  failed: { label: "Failed", tone: "danger" },
-};
-
-const DONE: Task["state"][] = ["complete", "limited", "failed"];
-
-function seconds(value: number) {
-  if (!value) return "";
-  return value < 60 ? `${value}s` : `${Math.floor(value / 60)}m ${value % 60}s`;
-}
-
-function compact(value: number) {
-  return value >= 1_000_000
-    ? `${(value / 1_000_000).toFixed(1)}M`
-    : value >= 10_000
-      ? `${Math.round(value / 1000)}k`
-      : value.toLocaleString();
-}
-
-function StatusDot({ tone, label }: { tone: Tone; label: string }) {
+function Fact({ label, className = "", children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <span className={`dot-status tone-${tone}`}>
-      <i aria-hidden="true" />
-      {label}
-    </span>
-  );
-}
-
-function stageStatus(tasks: Task[]): { label: string; tone: Tone } {
-  if (tasks.some((task) => task.state === "running"))
-    return { label: "Running", tone: "running" };
-  if (tasks.some((task) => task.state === "failed")) {
-    if (tasks.some((task) => task.state === "queued"))
-      return { label: "In progress", tone: "running" };
-    return tasks.some((task) => task.state === "complete" || task.state === "limited")
-      ? { label: "Partial", tone: "warning" }
-      : { label: "Failed", tone: "danger" };
-  }
-  if (tasks.every((task) => DONE.includes(task.state)))
-    return tasks.some((task) => task.state === "limited")
-      ? { label: "Incomplete", tone: "warning" }
-      : { label: "Done", tone: "success" };
-  if (tasks.some((task) => DONE.includes(task.state)))
-    return { label: "In progress", tone: "running" };
-  return { label: "Queued", tone: "muted" };
-}
-
-/** A task records its actual model when it starts. Older reports without that
- * record can use the scan model unless a fallback makes attribution ambiguous. */
-function taskModel(scan: Report, task: Task) {
-  if (task.provider && task.model) return {provider: task.provider as ProviderRef, model: task.model};
-  if (scan.fallbackUsed) return null;
-  const choice = scan.roleModels?.[task.role];
-  return choice ?? {provider: (scan.provider ?? "openai") as ProviderRef, model: scan.model};
-}
-
-function stageModels(scan: Report, roles: Task["role"][], tasks: Task[], endpoints: ReturnType<typeof useEndpoints>) {
-  return roles.flatMap(role => {
-    const seen = new Set<string>();
-    return tasks.filter(task => task.role === role).flatMap(task => {
-      const choice = taskModel(scan, task);
-      const key = choice ? `${choice.provider}:${choice.model}` : "unrecorded";
-      if (seen.has(key)) return [];
-      seen.add(key);
-      return [
-        <span className="stage-model" key={`${role}:${key}`}>
-          {roles.length > 1 && <span>{role === "advocate" ? "Advocate" : "Validator"}: </span>}
-          {choice ? <>
-            <ProviderMark provider={choice.provider} size={12} aria-hidden="true" />
-            <span>{providerLabel(choice.provider, endpoints)} · {choice.model}</span>
-          </> : "Model not recorded"}
-        </span>,
-      ];
-    });
-  });
-}
-
-function Disclosure({
-  open,
-  onToggle,
-  children,
-  className = "",
-}: {
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      className={`disclosure ${className}`}
-      aria-expanded={open}
-      onClick={onToggle}
-    >
-      <ChevronRight size={12} className="disclosure-chevron" />
-      {children}
-    </button>
-  );
-}
-
-function Progress({ scan }: { scan: Report }) {
-  const endpoints = useEndpoints();
-  const tasks = scan.execution?.tasks ?? [];
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const stages = STAGES.map((stage) => ({
-    ...stage,
-    tasks: tasks.filter((task) => stage.roles.includes(task.role)),
-  })).filter((stage) => stage.tasks.length);
-  const done = tasks.filter((task) => DONE.includes(task.state)).length;
-  const percent = tasks.length ? (done / tasks.length) * 100 : 0;
-  const tone = scan.providerWait && scan.state === "running" ? "warning" : SCAN_STATUS[scan.state].tone;
-
-  return (
-    <section className="card" aria-label="Scan progress">
-      <header className="card-header">
-        <h3>Progress</h3>
-        <span className="muted truncate">{scan.phase}</span>
-        <span className="spacer" />
-        {tasks.length > 0 && (
-          <span className="muted nowrap">
-            {done} of {tasks.length} tasks
-          </span>
-        )}
-      </header>
-      <div
-        className="progress-track"
-        role="progressbar"
-        aria-label="Tasks complete"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
-      >
-        <div
-          className={`progress-fill tone-${tone}`}
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-      {scan.inventory.limited && (
-        <p className="card-note">
-          Source inventory was limited; coverage is partial.
-        </p>
-      )}
-      {stages.length > 0 && (
-        <ul className="stage-list">
-          {stages.map((stage) => {
-            const status = stageStatus(stage.tasks);
-            const stageDone = stage.tasks.filter((task) =>
-              DONE.includes(task.state),
-            ).length;
-            const open =
-              toggled[stage.key] ??
-              (status.tone === "running" || status.tone === "danger");
-            return (
-              <li key={stage.key} className="stage">
-                <Disclosure
-                  open={open}
-                  onToggle={() =>
-                    setToggled({ ...toggled, [stage.key]: !open })
-                  }
-                  className="stage-row"
-                >
-                  <span className="stage-main">
-                    <span className="stage-line">
-                      <span className="stage-name">{stage.label}</span>
-                      <span className="muted nowrap">{stageDone}/{stage.tasks.length}</span>
-                    </span>
-                    <span className="stage-models">{stageModels(scan, stage.roles, stage.tasks, endpoints)}</span>
-                  </span>
-                  {status.tone !== "success" && (
-                    <span className="stage-bar" aria-hidden="true">
-                      <span
-                        className={`tone-${status.tone}`}
-                        style={{
-                          width: `${(stageDone / stage.tasks.length) * 100}%`,
-                        }}
-                      />
-                    </span>
-                  )}
-                  <span className="stage-status">
-                    <StatusDot {...status} />
-                  </span>
-                </Disclosure>
-                {open && (
-                  <ul className="task-list">
-                    {stage.tasks.map((task) => {
-                      const choice = taskModel(scan, task);
-                      const label = choice ? `${providerLabel(choice.provider, endpoints)} · ${choice.model}` : "Model not recorded";
-                      return <li className="task-row" key={task.id}>
-                        <span className="truncate">{task.title}</span>
-                        <span className="task-model" title={label}>
-                          {choice ? <><ProviderMark provider={choice.provider} size={12} aria-hidden="true" />{providerLabel(choice.provider, endpoints)} · <code>{choice.model}</code></> : label}
-                        </span>
-                        <span className="muted nowrap">{seconds(task.elapsed)}</span>
-                        <span className="stage-status"><StatusDot {...TASK_STATUS[task.state]} /></span>
-                      </li>;
-                    })}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function Activity({ scan }: { scan: Report }) {
-  const [open, setOpen] = useState(false);
-  const events = scan.events.slice(-60).reverse();
-  if (!events.length) return null;
-  return (
-    <section className="card" aria-label="Activity">
-      <Disclosure
-        open={open}
-        onToggle={() => setOpen(!open)}
-        className="card-header"
-      >
-        <h3>Activity</h3>
-        <span className="muted nowrap">{scan.events.length} events</span>
-        {!open && (
-          <span className="muted truncate activity-latest">
-            · {events[0]?.message}
-          </span>
-        )}
-      </Disclosure>
-      {open && (
-        <ul className="activity-list">
-          {events.map((event, index) => (
-            <li className="activity-row" key={`${event.at}-${index}`}>
-              <time>{new Date(event.at).toLocaleTimeString()}</time>
-              <span>{event.message}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="detail-fact">
-      <span className="fact-label">{label}</span>
-      <span className="fact-value">{children}</span>
+    <div className={`scan-fact ${className}`}>
+      <span className="scan-fact-label">{label}</span>
+      <span className="scan-fact-value">{children}</span>
     </div>
   );
 }
@@ -364,10 +101,6 @@ function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boo
 }
 
 function Overview({ scan }: { scan: Report }) {
-  const provider = (scan.provider ?? "openai") as ProviderRef;
-  const providerName = useProviderName(provider);
-  const endpoints = useEndpoints();
-  const fallbackProviderName = useProviderName((scan.fallback?.provider ?? "openai") as ProviderRef);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -381,59 +114,34 @@ function Overview({ scan }: { scan: Report }) {
         ) : (
           <ErrorBanner message={unavailableTogetherModel(scan) ? `Together AI could not serve ${scan.model} (HTTP 404). Check the endpoint or model in Settings, then resume this scan; you can also run it again with a different model.` : scan.error} />
         ))}
-      <section className="card" aria-label="Scan details">
-        <div className="detail-facts">
-          <Fact label="Project">
-            <Tooltip content={scan.root}>
-              <span tabIndex={0}>{scan.project}</span>
+      <section className="scan-facts" aria-label="Scan details">
+        {/* The header shows these two, except on a phone. */}
+        <Fact label="Status" className="phone-only">
+          <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
+        </Fact>
+        <Fact label="Duration" className="phone-only">{duration(scan.startedAt, scan.finishedAt)}</Fact>
+        <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
+        <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>
+        <Fact label="Tokens">{tokens.toLocaleString()}</Fact>
+        <Fact label="Cost">
+          {scan.usage.costUsd === undefined ? (
+            <Tooltip content="No published price for this model, or the scan was saved before cost was recorded.">
+              <span tabIndex={0}>Unknown</span>
             </Tooltip>
-          </Fact>
-          <Fact label="Status">
-            <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
-          </Fact>
-          <Fact label="Started">{dateTime(scan.startedAt)}</Fact>
-          <Fact label="Duration">
-            {duration(scan.startedAt, scan.finishedAt)}
-          </Fact>
-          <Fact label="Provider">
-            <span className="fact-provider">
-              <ProviderMark provider={provider} size={13} />
-              {providerName}
-            </span>
-          </Fact>
-          <Fact label="Model">
-            <code>{scan.model}</code>
-          </Fact>
-          {scan.fallback && <Fact label="Fallback">
-            <span>{scan.fallbackUsed ? "Used" : "Ready"} · {fallbackProviderName} · <code>{scan.fallback.model}</code></span>
-          </Fact>}
-          {scanRoles.map(role => {
-            const choice = scan.roleModels?.[role];
-            return choice && <Fact key={role} label={`${{planner: "Recon", research: "Source hunter", advocate: "Advocate", validator: "Validator", judge: "Judge", proof: "Proof writer"}[role]} model`}>
-              {providerLabel(choice.provider, endpoints)} · <code>{choice.model}</code>
-            </Fact>;
-          })}
-          <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>
-          <Fact label="Tokens">{tokens.toLocaleString()}</Fact>
-          <Fact label="Cost">
-            {scan.usage.costUsd === undefined ? (
-              <Tooltip content="No published price for this model, or the scan was saved before cost was recorded.">
-                <span tabIndex={0}>Unknown</span>
-              </Tooltip>
-            ) : (
-              <Tooltip content="Estimated from the model's published token prices.">
-                <span tabIndex={0}>{scanCost(scan.usage.costUsd)}</span>
-              </Tooltip>
-            )}
-          </Fact>
-        </div>
-        <div className="detail-path">
-          <span className="fact-label">Directory</span>
-          <code>{scan.root}</code>
-        </div>
+          ) : (
+            <Tooltip content="Estimated from the model's published token prices.">
+              <span tabIndex={0}>{scanCost(scan.usage.costUsd)}</span>
+            </Tooltip>
+          )}
+        </Fact>
+        {scan.fallback && <Fact label="Fallback">
+          <ProviderMark provider={scan.fallback.provider as ProviderRef} size={14} />
+          {scan.fallback.model} <span className="muted">{scan.fallbackUsed ? "Used" : "Ready"}</span>
+        </Fact>}
+        <Fact label="Directory"><code>{scan.root}</code></Fact>
       </section>
-      <Progress scan={scan} />
-      <Activity scan={scan} />
+      <ScanProgress scan={scan} />
+      <ScanActivity scan={scan} />
     </div>
   );
 }
@@ -470,9 +178,7 @@ export function ScanDetail({
   const view = viewParam === "progress" ? "overview" : "findings";
   const setView = (next: "findings" | "overview") => setViewParam(next === "overview" ? "progress" : "findings");
   const tasks = scan.execution?.tasks ?? [];
-  const done = tasks.filter((task) =>
-    ["complete", "limited", "failed"].includes(task.state),
-  ).length;
+  const done = tasks.filter(isDone).length;
   const provider = (scan.provider ?? "openai") as ProviderRef;
   return (
     <>
@@ -493,12 +199,12 @@ export function ScanDetail({
           <span className="scan-bar-meta">
             <Status value={scan.paused ? "paused" : scan.state === "running" && scan.providerWait ? "waiting" : scan.state} />
             <span className="fact-provider">
-              <ProviderMark provider={provider} size={12} />
-              <code>{scan.model}</code>
+              {scanProviders(scan).length > 1 ? <ScanProviders scan={scan} row /> : <ProviderMark provider={provider} size={14} />}
+              <span className="truncate">{scan.model}</span>
             </span>
-            <span>{duration(scan.startedAt, scan.finishedAt)}</span>
+            <span className="mono-value">{duration(scan.startedAt, scan.finishedAt)}</span>
             <Tooltip content={dateTime(scan.startedAt)}>
-              <span tabIndex={0}>{relative(scan.startedAt)}</span>
+              <span className="mono-value" tabIndex={0}>{relative(scan.startedAt)}</span>
             </Tooltip>
           </span>
         </div>
@@ -519,7 +225,7 @@ export function ScanDetail({
                 disabled={busy}
                 onClick={() => onAction("resume")}
               >
-                <Play size={11} />
+                <PlayFill size={11} />
                 Resume scan
               </Button>
             )
@@ -601,7 +307,7 @@ export function ScanDetail({
           <CircleAlert size={14} aria-hidden="true" />
           <span>Paused because there are not enough credits. Add credits, then resume this scan from its saved checkpoint.</span>
           <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
-            <Play size={11} />
+            <PlayFill size={11} />
             Resume scan
           </Button>
         </div>
@@ -611,7 +317,7 @@ export function ScanDetail({
           <CircleAlert size={14} aria-hidden="true" />
           <span>Paused because {scan.error ?? "API billing is not configured. Set up billing, then resume this scan."}</span>
           <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
-            <Play size={11} />
+            <PlayFill size={11} />
             Resume scan
           </Button>
         </div>
@@ -624,7 +330,7 @@ export function ScanDetail({
             lost or repeated.
           </span>
           <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
-            <Play size={11} />
+            <PlayFill size={11} />
             Resume scan
           </Button>
         </div>

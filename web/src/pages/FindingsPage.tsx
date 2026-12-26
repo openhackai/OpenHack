@@ -1,6 +1,5 @@
 import { projectOptions } from "../project-options";
 import { Button } from "../components/controls/Button";
-import { Switch } from "../components/controls/Switch";
 import { Select } from "../components/controls/Select";
 import { GitHub, Globe, RefreshCw } from "../components/nucleo-icons";
 import { routeHash } from "../App";
@@ -24,9 +23,6 @@ export function FindingsPage({
 }) {
   // Filters live in the URL, so a refresh or a shared link shows the same list.
   const [project, setProject] = useUrlState("project", "all");
-  const [rejected, setRejected] = useUrlState("rejected", "");
-  const includeRejected = rejected === "1";
-  const setIncludeRejected = (value: boolean) => setRejected(value ? "1" : "");
   // One filter for where findings come from: all, every code scan, every pentest, or one project or pentest.
   const code = findings.filter((finding) => !isPentestFinding(finding));
   const pentests = [...new Map(findings.filter(isPentestFinding).map((finding) => [finding.engagementId, finding.engagementName])).entries()]
@@ -38,7 +34,7 @@ export function FindingsPage({
     return project === "code" || finding.root === project;
   };
   const scoped = findings.filter(
-    (finding) => (includeRejected || finding.validation !== "rejected") && inScope(finding),
+    (finding) => finding.validation !== "rejected" && inScope(finding),
   );
   const open = scoped.filter((finding) => finding.status === "open").length;
   const header = (
@@ -48,14 +44,6 @@ export function FindingsPage({
         <span className="muted">{open} open</span>
       </div>
       <div className="actions">
-        <label className="checkbox-label">
-          <Switch
-            checked={includeRejected}
-            onCheckedChange={setIncludeRejected}
-            aria-label="Include rejected findings"
-          />
-          Include rejected
-        </label>
         <CopyForAgent
           disabled={!open}
           label={open > 1 ? `Copy ${open} open for Agent` : "Copy for Agent"}
@@ -91,7 +79,7 @@ export function FindingsPage({
     />
   );
   return (
-    <section className="page">
+    <section className="page geist-page">
       {loading ? (
         <>
           {header}

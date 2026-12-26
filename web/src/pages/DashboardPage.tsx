@@ -1,14 +1,14 @@
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { ArrowRight, Play, RefreshCw } from "../components/nucleo-icons";
-import { ProviderMark, useEndpoints } from "../components/provider-icons";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { ArrowRight, PlayFill, RefreshCw } from "../components/nucleo-icons";
+import { useEndpoints } from "../components/provider-icons";
+import { providerLabel } from "../../../src/shared/providers";
+import { ScanProviders, scanProviders } from "../components/ScanProviders";
 import { openNewScan } from "./NewScanPage";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import { navigate, routeHash } from "../App";
 import {
   Loading,
-  Severity,
   Status,
   duration,
   relative,
@@ -128,7 +128,7 @@ export function DashboardPage({
     .slice(0, 6);
 
   return (
-    <section className="page dash-page">
+    <section className="page geist-page dash-page">
       <div className="pagebar">
         <div className="page-title">
           <h1>Dashboard</h1>
@@ -151,7 +151,7 @@ export function DashboardPage({
             <RefreshCw size={14} />
           </Button>
           <Button className="button primary" onClick={() => openNewScan()}>
-            <Play size={12} />
+            <PlayFill size={12} />
             Run scan
           </Button>
         </div>
@@ -212,7 +212,7 @@ export function DashboardPage({
           <div className="dash-row">
             <Card
               title="Fix first"
-              meta={urgent ? `${urgent} critical or high open` : undefined}
+              meta={urgent ? <span title="Critical or high, open">{urgent}</span> : undefined}
               href="#/findings"
             >
               {top.length ? (
@@ -223,11 +223,11 @@ export function DashboardPage({
                         href={routeHash("findings", f.key)}
                         className="dash-item"
                       >
-                        <Severity value={f.severity} />
+                        <i className={`severity-square ${f.severity}`} role="img" aria-label={cap(f.severity)} title={cap(f.severity)} />
                         <span className="dash-item-main">
                           <span className="truncate">{f.title}</span>
                           <small className="truncate">
-                            {f.project} · {f.file}:{f.line}
+                            {f.project} {f.file}:{f.line}
                           </small>
                         </span>
                       </a>
@@ -242,7 +242,7 @@ export function DashboardPage({
               title="Open by severity"
               href="#/findings"
               className="dash-narrow"
-              meta={`${open.length} total`}
+              meta={open.length}
             >
               <ul className="severity-rows">
                 {SEVERITIES.map((s) => (
@@ -259,7 +259,7 @@ export function DashboardPage({
           <div className="dash-row">
             <Card
               title="Recent scans"
-              meta={running.length ? `${running.length} running` : `${scans.length} total`}
+              meta={running.length ? `${scans.length} · ${running.length} running` : scans.length}
               href="#/scans"
             >
               {scans.length ? (
@@ -275,24 +275,21 @@ export function DashboardPage({
                           href={routeHash("scans", scan.id)}
                           className="dash-item"
                         >
-                          <Tooltip content={providerLabel((scan.provider ?? "openai") as ProviderRef, endpoints)}>
+                          <Tooltip content={scanProviders(scan).map((provider) => providerLabel(provider, endpoints)).join(", ")}>
                             <span className="dash-provider" tabIndex={-1}>
-                              <ProviderMark
-                                provider={(scan.provider ?? "openai") as ProviderRef}
-                                endpoints={endpoints}
-                                size={13}
-                                aria-hidden="true"
-                              />
+                              <ScanProviders scan={scan} />
                             </span>
                           </Tooltip>
                           <span className="dash-item-main">
                             <span className="truncate">{scan.project}</span>
                             <small className="truncate">
-                              {scan.model} ·{" "}
-                              {duration(scan.startedAt, scan.finishedAt)}
+                              {scan.model}
                             </small>
                           </span>
-                          <Status value={scan.paused ? "paused" : scan.state} />
+                          <span className="dash-item-status">
+                            <Status value={scan.paused ? "paused" : scan.state} />
+                            <small>{duration(scan.startedAt, scan.finishedAt)}</small>
+                          </span>
                           <span className="dash-item-count">
                             {pending
                               ? "Pending"
@@ -323,7 +320,7 @@ export function DashboardPage({
             </Card>
             <Card
               title="Projects"
-              meta={atRisk ? `${atRisk} at risk` : undefined}
+              meta={projects.length ? projects.length : undefined}
               href="#/scans"
               className="dash-narrow"
             >
@@ -339,7 +336,7 @@ export function DashboardPage({
                         <span className="dash-item-main">
                           <span className="truncate">{p.name}</span>
                           <small className="truncate">
-                            Scanned {relative(p.lastScan.startedAt)} · {p.root}
+                            {relative(p.lastScan.startedAt)} · {p.root}
                           </small>
                         </span>
                         <span className="dash-item-side">
@@ -349,8 +346,9 @@ export function DashboardPage({
                           {p.counts.length > 0 && (
                             <small>
                               {p.counts.slice(0, 2).map(({ severity, count }) => (
-                                <span key={severity} className={`severity-text ${severity}`}>
-                                  {count} {severity}
+                                <span key={severity} title={`${count} ${severity}`}>
+                                  <i className={`severity-square ${severity}`} role="img" aria-label={severity} />
+                                  {count}
                                 </span>
                               ))}
                             </small>

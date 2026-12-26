@@ -124,7 +124,7 @@ export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: stri
   const defaultReady = !!settings?.providers.find((item) => item.id === settings.provider)?.ready;
 
   return (
-    <section className="page">
+    <section className="page geist-page settings-page">
       <div className="pagebar">
         <div className="page-title">
           <h1>Settings</h1>
@@ -201,6 +201,12 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
   }, []);
   return (
     <section className="settings-card">
+      <div className="settings-card-header">
+        <div>
+          <h2>System instructions</h2>
+          <p>Added to every scan. Use it to explain what your code does and where to look.</p>
+        </div>
+      </div>
       <div className="settings-block">
         <Textarea
           rows={8}
@@ -219,7 +225,10 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
           maxLength={12000}
           placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
         />
-        <span className="settings-counter">{settings.context.length.toLocaleString()} / 12,000</span>
+        <div className="settings-block-foot">
+          <span>Saves as you type.</span>
+          <span className="settings-counter">{settings.context.length.toLocaleString()} / 12,000</span>
+        </div>
       </div>
     </section>
   );
@@ -259,13 +268,13 @@ function LimitRow({ title, desc, value, min, max, step = 1, digits = 0, suffix, 
           step={step}
           fractionDigits={digits}
           value={draft}
+          suffix={suffix}
           onValueChange={(next) => {
             setDraft(next);
             clearTimeout(timer.current);
             if (Number.isFinite(next) && next >= min && next <= max && next !== value) timer.current = setTimeout(() => onSave(next), 500);
           }}
         />
-        <span className="settings-limit-suffix">{suffix ?? ""}</span>
       </div>
     </div>
   );
@@ -418,14 +427,30 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
 
   return (
     <section className="settings-card">
+      <div className="settings-card-header">
+        <div>
+          <h2>Workspace</h2>
+        </div>
+      </div>
       <div className="settings-rows">
         <div className="settings-row">
           <div className="settings-row-text">
             <span className="settings-row-title">Dashboard port</span>
-            <span className="settings-row-desc">Applies the next time you start the dashboard.</span>
+            {needsRestart ? (
+              <span className="settings-row-desc settings-restart" role="status">
+                Saved. Restart the dashboard for port {savedOrCurrent}.
+                <a className="settings-restart-link" href={`http://127.0.0.1:${savedOrCurrent}/`} target="_blank" rel="noreferrer">Open :{savedOrCurrent}</a>
+              </span>
+            ) : (
+              <span className="settings-row-desc" role="status">The dashboard runs on port {runningPort}. A new port applies the next time you start it.</span>
+            )}
+            {error && <span className="error-text" role="alert">{error}</span>}
           </div>
-          <div className="settings-row-control">
+          <div className="settings-row-control settings-port-control">
             <NumberInput id="settings-port" aria-label="Dashboard port" min={1} max={65535} value={port} onValueChange={setPort} required />
+            <Button className="button" disabled={saving || !changed} onClick={() => void savePort()}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
           </div>
         </div>
         <div className="settings-row">
@@ -435,20 +460,6 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
           </div>
           <code className="settings-path">{settings.home}</code>
         </div>
-      </div>
-      <ErrorBanner message={error} />
-      <div className="settings-section-actions">
-        {needsRestart ? (
-          <span className="settings-restart" role="status">
-            Saved. Restart the dashboard for port {savedOrCurrent}.
-            <a className="settings-restart-link" href={`http://127.0.0.1:${savedOrCurrent}/`} target="_blank" rel="noreferrer">Open :{savedOrCurrent}</a>
-          </span>
-        ) : (
-          <span className="muted" role="status">The dashboard runs on port {runningPort}.</span>
-        )}
-        <Button className="button primary" disabled={saving || !changed} onClick={() => void savePort()}>
-          {saving ? "Saving…" : "Save"}
-        </Button>
       </div>
     </section>
   );

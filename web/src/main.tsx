@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./styles.css";
 import "./components/controls/controls.css";
+import "./geist-pages.css";
 import { TooltipProvider } from "./components/controls";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { markStale } from "./stale-build";

@@ -99,6 +99,12 @@ export const PlayFill = (p: IconProps) => (
   </NucleoSvg>
 );
 
+export const Download = (p: IconProps) => (
+  <NucleoSvg {...p}>
+    <path d="M9 2.75V11.25M5.75 8.25L9 11.5L12.25 8.25M2.75 11.75V13.25C2.75 14.355 3.645 15.25 4.75 15.25H13.25C14.355 15.25 15.25 14.355 15.25 13.25V11.75" />
+  </NucleoSvg>
+);
+
 /** OpenHack app: components/ui/nucleo-icons.tsx#IconMediaStopFill */
 export const Square = (p: IconProps) => (
   <NucleoSvg {...p} stroke="none" fill="currentColor">

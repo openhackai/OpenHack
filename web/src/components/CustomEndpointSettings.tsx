@@ -21,6 +21,7 @@ export function CustomEndpointDialog({
   disabled,
   onMetadata,
   inline = false,
+  onCancel,
 }: {
   settings: SettingsView;
   endpointId?: string;
@@ -28,6 +29,8 @@ export function CustomEndpointDialog({
   disabled?: boolean;
   onMetadata: (settings: SettingsView) => void;
   inline?: boolean;
+  /** Closes the inline form without saving. */
+  onCancel?: () => void;
 }) {
   const existing = endpointId ? settings.customEndpoints?.find((e) => e.id === endpointId) : undefined;
   const [open, setOpen] = useState(false);
@@ -105,7 +108,7 @@ export function CustomEndpointDialog({
   const set = <K extends keyof Draft>(name: K, value: Draft[K]) => setDraft((current) => ({ ...current, [name]: value }));
 
   const form = (
-    <form noValidate className="custom-endpoint-form" onSubmit={submit}>
+    <form noValidate className={inline ? "custom-endpoint-form custom-endpoint-inline" : "custom-endpoint-form"} onSubmit={submit}>
       <label className="field">
         <span>Name</span>
         <Input value={draft.name} onChange={(event) => set("name", event.target.value)} placeholder="Company gateway" maxLength={60} disabled={busy} />
@@ -145,13 +148,13 @@ export function CustomEndpointDialog({
         </div>
       </div>
       {draft.auth === "header" && (
-        <label className="field">
+        <label className="field custom-endpoint-header">
           <span>Header name</span>
           <Input value={draft.header} onChange={(event) => set("header", event.target.value)} placeholder="api-key" spellCheck={false} disabled={busy} />
         </label>
       )}
       {draft.auth !== "none" && (
-        <label className="field">
+        <label className="field custom-endpoint-key">
           <span>API key</span>
           <Input
             type="password"
@@ -179,8 +182,8 @@ export function CustomEndpointDialog({
           </Button>
         )}
         <span className="dialog-footer-spacer" />
-        {!inline && (
-          <Button className="button" disabled={busy} onClick={() => setOpen(false)}>
+        {(!inline || onCancel) && (
+          <Button className="button" disabled={busy} onClick={() => (inline ? onCancel?.() : setOpen(false))}>
             Cancel
           </Button>
         )}
@@ -195,7 +198,7 @@ export function CustomEndpointDialog({
     return (
       <>
         <p className="provider-status">
-          Any OpenAI-compatible API: a gateway such as OpenRouter or LiteLLM, a cloud deployment, or a model server on this machine (vLLM, Ollama, LM Studio).
+          A gateway such as OpenRouter or LiteLLM, a cloud deployment, or a model server on this machine (vLLM, Ollama, LM Studio).
         </p>
         {form}
       </>

@@ -15,6 +15,7 @@ import type {
 } from "../../src/shared/contracts";
 import type { PentestFindingRecord, PentestFindingsResponse } from "../../src/shared/pentest";
 import { request, errorMessage } from "./api";
+import { ScansProvider } from "./components/ScanProviders";
 import { EndpointsProvider, type EndpointInfo } from "./components/provider-icons";
 import { GroundMark, GoldGroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
 import {
@@ -284,6 +285,7 @@ export function App() {
   }
   return (
     <EndpointsProvider value={endpoints}>
+    <ScansProvider value={scans}>
     <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
       <GlobalShortcuts onFind={openFind} />
       <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} theme={theme} onTheme={setTheme} />
@@ -423,6 +425,7 @@ export function App() {
       </main>
       </div>
     </div>
+    </ScansProvider>
     </EndpointsProvider>
   );
 }

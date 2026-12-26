@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
+import { Popover } from "@base-ui/react/popover";
 import type { DirectoryPickResponse, Report, ScanResponse, SettingsResponse } from "../../../src/shared/contracts";
 import { scanRoleModelsSchema, scanRoles, type ScanRole, type ScanRoleModels } from "../../../src/harnesses/code-scanning/types";
 import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
-import { Switch } from "../components/controls/Switch";
 import { FolderPicker } from "../components/FolderPicker";
-import { ChevronRight, Folder, Microchip, Play, RefreshCw } from "../components/nucleo-icons";
+import { Check, ChevronRight, PlayFill, Search } from "../components/nucleo-icons";
 import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
 import { projectOptions } from "../project-options";
@@ -81,15 +82,30 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   const projects = projectOptions(scans).map((option) => {
     const own = scans.filter((scan) => scan.root === option.value);
     const latest = own.reduce((newest, scan) => (scan.startedAt > newest.startedAt ? scan : newest), own[0]!);
-    return { root: option.value, name: option.label, latest, count: own.length };
+    return { root: option.value, name: latest.project, latest, count: own.length };
   }).sort((a, b) => b.latest.startedAt.localeCompare(a.latest.startedAt));
+  const recentProjects = projects.slice(0, 3);
+  const moreProjects = projects.slice(3);
   const known = (root: string) => projects.some((project) => project.root === root);
   // `undefined` until the user (or the prefill) picks a project; OTHER is a folder typed or browsed to.
   const [choice, setChoice] = useState<string | undefined>(prefill.path ? prefill.path : undefined);
   const [path, setPath] = useState(prefill.path);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projectPopupSide, setProjectPopupSide] = useState<"top" | "bottom">("bottom");
+  const [projectQuery, setProjectQuery] = useState("");
+  const projectMoreRef = useRef<HTMLButtonElement>(null);
+  const projectSearchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!projectsOpen) return;
+    const focus = window.setTimeout(() => projectSearchRef.current?.focus(), 0);
+    return () => window.clearTimeout(focus);
+  }, [projectsOpen]);
   // A prefilled folder that is a known project selects it; before the scans load it shows as another folder.
   const selected = choice === undefined ? (projects.length ? undefined : OTHER) : choice !== OTHER && known(choice) ? choice : OTHER;
+  const selectedProject = projects.find((project) => project.root === selected);
   const target = (selected === OTHER ? path : selected ?? "").trim();
+  const matchingProjects = moreProjects.filter((project) =>
+    `${project.name} ${project.root}`.toLowerCase().includes(projectQuery.trim().toLowerCase()));
 
   const [settings, setSettings] = useState<SettingsResponse["settings"]>();
   const [busy, setBusy] = useState(false);
@@ -101,6 +117,12 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   const [provider, setProvider] = useState<ProviderRef>();
   const [model, setModel] = useState("");
   const [roleSelections, setRoleSelections] = useState<Partial<Record<ScanRole, {provider: ProviderRef; model: string}>>>(prefill.roleModels);
+  const [selectedSetId, setSelectedSetId] = useState("");
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+  const [councilOpen, setCouncilOpen] = useState(false);
+  const [savingSet, setSavingSet] = useState(false);
+  const [setName, setSetName] = useState("");
+  const [setEditorOpen, setSetEditorOpen] = useState(false);
   // Run again keeps the earlier scan's choice, including no fallback; only a new scan starts from the last one used.
   const [fallbackEnabled, setFallbackEnabled] = useState<boolean | undefined>(prefill.fallbackProvider ? true : prefill.again ? false : undefined);
   const [fallbackProvider, setFallbackProvider] = useState<ProviderRef | undefined>(prefill.fallbackProvider);
@@ -156,7 +178,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     if (fallbackChosenModel && !options.some(item => item.value === fallbackChosenModel)) options.unshift({value: fallbackChosenModel, label: fallbackChosenModel});
     return options;
   })();
-  const roleProviderKey = [...new Set(scanRoles.flatMap(role => roleSelections[role]?.provider ? [roleSelections[role]!.provider] : []))].sort().join("|");
+  const roleProviderKey = [...new Set(readyProviders)].sort().join("|");
   useEffect(() => {
     const requested = roleProviderKey.split("|").filter((ref): ref is ProviderRef => !!ref && readyProviders.includes(ref as ProviderRef) && !models[ref as ProviderRef]);
     if (!requested.length) return;
@@ -181,6 +203,12 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     if (selection) resolvedRoleModels[role] = {provider: selection.provider, model: roleModelFor(role)};
   }
   const invalidRole = scanRoles.find(role => roleSelections[role] && (!readyProviders.includes(roleSelections[role]!.provider) || !roleModelFor(role)));
+  const councilChoices = readyProviders.flatMap(ref => (models[ref] ?? []).map(item => ({
+    value: JSON.stringify([ref, item.id]), label: item.label,
+    icon: <ProviderMark provider={ref} endpoints={settings?.customEndpoints ?? []} size={14} aria-hidden="true" />,
+    choice: {provider: ref, model: item.id},
+  })));
+  const councilSets = settings?.councilSets ?? [];
   useEffect(() => {
     const controller = new AbortController();
     void request<SettingsResponse>("/settings", { signal: controller.signal })
@@ -201,8 +229,9 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       const result = await request<DirectoryPickResponse>("/directories/pick", { method: "POST", signal: controller.signal, body: "{}", timeoutMs: 11 * 60_000 });
       if (controller.signal.aborted) return;
       if (result.path) {
-        setPath(result.path);
-        setChoice(OTHER);
+        const picked = result.path;
+        // Applied before the focus, which would otherwise clear the field as if another project were still selected.
+        flushSync(() => { setPath(picked); setChoice(OTHER); });
         input.current?.focus();
       }
     } catch (failure) {
@@ -218,6 +247,33 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     }
   }
 
+  async function saveCouncilSet() {
+    const name = setName.trim();
+    if (!name || savingSet || !settings) return;
+    if (councilSets.some((set) => set.name.toLowerCase() === name.toLowerCase())) {
+      setError("A Model Council set with that name already exists.");
+      return;
+    }
+    if (councilSets.length >= 20) {
+      setError("You can save up to 20 Model Council sets.");
+      return;
+    }
+    const set = {id: crypto.randomUUID(), name, roleModels: resolvedRoleModels};
+    setSavingSet(true);
+    setError(null);
+    try {
+      const result = await request<SettingsResponse>("/settings", {method: "PATCH", body: JSON.stringify({councilSets: [...councilSets, set]})});
+      setSettings(result.settings);
+      setSelectedSetId(set.id);
+      setSetEditorOpen(false);
+      setSetName("");
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSavingSet(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!settings || picking || choosing || busy) return;
@@ -227,10 +283,12 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       return;
     }
     if (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel))) {
+      setFallbackOpen(true);
       setError(fallbackReady ? "Choose a fallback model different from the primary model." : "Connect the fallback provider or choose another one.");
       return;
     }
     if (invalidRole) {
+      setCouncilOpen(true);
       setError(`Choose a connected provider and model for ${roleInfo[invalidRole].name}.`);
       return;
     }
@@ -257,21 +315,23 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
 
   const folder = (
     <div className="directory-input new-scan-folder">
-      <Input
-        id="new-scan-path"
-        ref={input}
-        disabled={busy}
-        maxLength={4096}
-        aria-label="Project folder"
-        aria-describedby={error ? "new-scan-error" : undefined}
-        // A chosen project's folder is shown on its own row, not repeated here.
-        value={selected === OTHER ? path : ""}
-        onChange={(event) => { setPath(event.target.value); setChoice(OTHER); }}
-        onFocus={() => { if (selected !== OTHER) setPath(""); setChoice(OTHER); }}
-        placeholder="/path/to/your/project"
-        autoComplete="off"
-        spellCheck={false}
-      />
+      <div className="new-scan-folder-input">
+        <Input
+          id="new-scan-path"
+          ref={input}
+          disabled={busy}
+          maxLength={4096}
+          aria-label={selectedProject ? `Project folder, ${selectedProject.name}, ${selectedProject.root}` : "Project folder"}
+          aria-describedby={error ? "new-scan-error" : undefined}
+          value={selected === OTHER ? path : ""}
+          onChange={(event) => { setPath(event.target.value); setChoice(OTHER); }}
+          onFocus={() => { if (selected !== OTHER) setPath(""); setChoice(OTHER); }}
+          placeholder={selectedProject ? "" : "/path/to/your/project"}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        {selectedProject && <span className="new-scan-folder-selected" aria-hidden="true"><strong>{selectedProject.name}</strong><span>{selectedProject.root}</span></span>}
+      </div>
       <Button className="button" onClick={() => void browse()} disabled={busy || choosing} aria-busy={choosing} aria-label={choosing ? "Choosing a project folder" : "Browse project folders"}>
         {choosing ? "Choosing…" : "Browse"}
       </Button>
@@ -280,6 +340,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
 
   return (
     <section className="page new-scan-page">
+      <form className="new-scan-scroll" onSubmit={submit} noValidate>
       <header className="pagebar scan-bar new-scan-bar">
         <div className="scan-bar-main">
           <nav className="breadcrumb" aria-label="Breadcrumb">
@@ -293,45 +354,90 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
           </div>
         </div>
       </header>
-      <form className="new-scan-scroll" onSubmit={submit} noValidate>
         <div className="new-scan-card new-scan">
           <section className="new-scan-section">
             <div className="new-scan-section-head">
-              <span className="new-scan-section-title"><Folder size={15} aria-hidden="true" />
-                <h2>Project</h2>
-              </span>
-                <p>{projects.length ? "Choose a project you have scanned before, or another folder. It's scanned on this machine." : "Choose the folder to scan. It's scanned on this machine."}</p>
+              <h2>Project</h2>
+              <p>The folder to scan. Your code is read on this machine and never run.</p>
             </div>
-            {projects.length ? (
-              <RadioGroup className="new-scan-projects" aria-label="Project" value={selected ?? null} disabled={busy} onValueChange={(value) => { setChoice(String(value)); setError(null); }}>
-                {projects.map((project) => (
+            <div className="new-scan-folder-choice">
+              {folder}
+            </div>
+            {projects.length > 0 && <>
+              <RadioGroup className="new-scan-projects" aria-label="Recently scanned projects" value={selected && selected !== OTHER ? selected : null} disabled={busy} onValueChange={(value) => { setChoice(String(value)); setError(null); }}>
+                <div className="new-scan-recent-head" aria-hidden="true"><span>Recent</span><span>Folder</span><span>Scans</span><span>Last scan</span></div>
+                {recentProjects.map((project) => (
                   <label key={project.root} className="new-scan-project" data-selected={selected === project.root ? "true" : undefined}>
-                    <Radio.Root value={project.root} className="new-scan-radio"><Radio.Indicator className="new-scan-radio-dot" /></Radio.Root>
-                    <span className="new-scan-project-text">
-                      <span className="new-scan-project-name">{project.name}</span>
-                      <span className="new-scan-project-path">{project.root}</span>
-                    </span>
-                    <span className="new-scan-project-meta">
-                      {project.count} scan{project.count === 1 ? "" : "s"} · last {relative(project.latest.startedAt)}
-                    </span>
+                    <Radio.Root value={project.root} className="sr-only" aria-label={`${project.name}, ${project.root}`} />
+                    <span className="new-scan-project-name">{project.name}</span>
+                    <span className="new-scan-project-path">{project.root}</span>
+                    <span className="new-scan-project-meta">{project.count}</span>
+                    <span className="new-scan-project-meta">{relative(project.latest.startedAt)}</span>
                   </label>
                 ))}
-                <div className="new-scan-project new-scan-other" data-selected={selected === OTHER ? "true" : undefined}>
-                  <Radio.Root value={OTHER} className="new-scan-radio" aria-label="Another folder"><Radio.Indicator className="new-scan-radio-dot" /></Radio.Root>
-                  <span className="new-scan-project-text">
-                    <span className="new-scan-project-name">Another folder</span>
-                    {folder}
-                  </span>
-                </div>
+                {moreProjects.length > 0 && (
+                  <Popover.Root open={projectsOpen} onOpenChange={(open) => {
+                    if (open && projectMoreRef.current) {
+                      const rect = projectMoreRef.current.getBoundingClientRect();
+                      const expectedHeight = Math.min(moreProjects.length * 54, 320) + 64;
+                      const below = window.innerHeight - rect.bottom - 12;
+                      const above = rect.top - 12;
+                      setProjectPopupSide(below < expectedHeight && above > below ? "top" : "bottom");
+                    }
+                    setProjectsOpen(open);
+                    if (!open) setProjectQuery("");
+                  }}>
+                    <Popover.Trigger ref={projectMoreRef} type="button" className="new-scan-project-more" disabled={busy}>
+                      Show {moreProjects.length} more
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Positioner className="new-scan-project-positioner" side={projectPopupSide} sideOffset={6} align="start"
+                        collisionAvoidance={{side: "none", align: "shift", fallbackAxisSide: "none"}}>
+                        <Popover.Popup className="new-scan-project-popup">
+                          <label className="new-scan-project-search">
+                            <Search size={14} aria-hidden="true" />
+                            <Input
+                              ref={projectSearchRef}
+                              type="search"
+                              aria-label="Search scanned projects"
+                              placeholder="Search projects or paths"
+                              value={projectQuery}
+                              onChange={(event) => setProjectQuery(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key !== "Enter") return;
+                                event.preventDefault();
+                                if (matchingProjects[0]) {
+                                  setChoice(matchingProjects[0].root);
+                                  setError(null);
+                                  setProjectsOpen(false);
+                                }
+                              }}
+                            />
+                          </label>
+                          <div className="new-scan-project-options">
+                            {matchingProjects.map((project) => (
+                              <button type="button" key={project.root} className="new-scan-project-option" onClick={() => { setChoice(project.root); setError(null); setProjectsOpen(false); }}>
+                                <span className="new-scan-project-text">
+                                  <span className="new-scan-project-name">{project.name}</span>
+                                  <span className="new-scan-project-path">{project.root}</span>
+                                </span>
+                                {selected === project.root && <Check size={14} aria-label="Selected" />}
+                              </button>
+                            ))}
+                            {!matchingProjects.length && <p className="new-scan-project-empty">No matching projects</p>}
+                          </div>
+                        </Popover.Popup>
+                      </Popover.Positioner>
+                    </Popover.Portal>
+                  </Popover.Root>
+                )}
               </RadioGroup>
-            ) : folder}
+            </>}
           </section>
           <section className="new-scan-section new-scan-model-section">
             <div className="new-scan-section-head">
-              <span className="new-scan-section-title"><Microchip size={15} aria-hidden="true" />
-                <h2>Model</h2>
-              </span>
-                <p>The provider and model this scan uses. Your defaults are in <a href="#/settings">Settings</a>.</p>
+              <h2>Model</h2>
+              <p>Runs the scan. The Model Council below can change it for a role.</p>
             </div>
             {settings && readyProviders.length > 0 && (
               <div className="new-scan-model">
@@ -339,6 +445,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                   <span className="field-label">Provider</span>
                   <Select
                     aria-label="Provider"
+                    searchable
                     value={chosen ?? ""}
                     disabled={busy}
                     onValueChange={(value) => { setProvider(value as ProviderRef); setModel(""); }}
@@ -349,6 +456,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                   <span className="field-label">Model</span>
                   <Select
                     aria-label="Model"
+                    searchable
                     value={chosenModel}
                     disabled={busy || !modelOptions.length}
                     onValueChange={setModel}
@@ -371,98 +479,109 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
             )}
           </section>
           {settings && readyProviders.length > 0 && (
-            <section className="new-scan-section new-scan-role-section">
-              <div className="new-scan-section-head">
-                <span className="new-scan-section-title"><Microchip size={15} aria-hidden="true" />
-                  <h2>Models by role</h2>
-                  <span className="new-scan-optional">Optional</span>
+            <section className="new-scan-section new-scan-collapsible new-scan-fallback-section" data-open={fallbackOpen}>
+              <h2 className="sr-only">Fallback</h2>
+              <button type="button" className="new-scan-section-toggle" aria-expanded={fallbackOpen} onClick={() => setFallbackOpen(open => !open)}>
+                <span className="new-scan-toggle-copy">
+                  <span className="new-scan-toggle-title">Fallback</span>
+                  <span className="new-scan-toggle-description">Optional. Takes over if the model declines a review.</span>
                 </span>
-                <p>Every role uses the scan model above unless you choose another model for it.</p>
+                {!fallbackOpen && <span className="new-scan-toggle-summary">{useFallback ? `${providerLabel(fallbackChosen!, settings.customEndpoints)} · ${fallbackChosenModel || "Choose model"}` : "No fallback"}</span>}
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+              {fallbackOpen && <div className="new-scan-model">
+                <label className="field">
+                  <span className="field-label">Provider</span>
+                  <Select aria-label="Fallback provider" searchable value={useFallback ? fallbackChosen ?? "" : ""} disabled={busy}
+                    onValueChange={value => { setFallbackEnabled(!!value); if (value) {setFallbackProvider(value as ProviderRef); setFallbackModel("");} }}
+                    options={[{value: "", label: "No fallback"}, ...readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />}))]} />
+                </label>
+                <label className="field">
+                  <span className="field-label">Model</span>
+                  <Select aria-label="Fallback model" searchable value={useFallback ? fallbackChosenModel : ""} disabled={busy || !useFallback || !fallbackModelOptions.length}
+                    onValueChange={setFallbackModel}
+                    options={useFallback && fallbackModelOptions.length ? fallbackModelOptions : [{value: "", label: useFallback ? fallbackChosen && modelErrors[fallbackChosen] ? "Could not load models" : "Loading models…" : "Choose a fallback provider"}]} />
+                </label>
+              </div>}
+              {fallbackOpen && useFallback && fallbackChosen && modelErrors[fallbackChosen] && <p className="helper new-scan-warning" role="status">{modelErrors[fallbackChosen]}</p>}
+              {fallbackOpen && useFallback && !fallbackReady && <p className="helper new-scan-warning" role="status">The saved fallback provider is not connected. Connect it in Settings or choose another provider.</p>}
+              {fallbackOpen && useFallback && fallbackChosen === chosen && fallbackChosenModel === chosenModel && <p className="helper new-scan-warning" role="status">Choose a different model for the fallback.</p>}
+            </section>
+          )}
+          {settings && readyProviders.length > 0 && (
+            <section className="new-scan-section new-scan-collapsible new-scan-role-section" data-open={councilOpen}>
+              <h2 className="sr-only">Model Council</h2>
+              <div className="new-scan-section-head new-scan-council-head">
+                <button type="button" className="new-scan-section-toggle" aria-expanded={councilOpen} onClick={() => setCouncilOpen(open => !open)}>
+                  <span className="new-scan-toggle-copy">
+                    <span className="new-scan-toggle-title">Model Council</span>
+                    <span className="new-scan-toggle-description">Optional. Give each role its own model, then save the mix as a set to use it again.</span>
+                  </span>
+                  {!councilOpen && <span className="new-scan-toggle-summary">{Object.keys(resolvedRoleModels).length ? `${Object.keys(resolvedRoleModels).length} ${Object.keys(resolvedRoleModels).length === 1 ? "role" : "roles"} customized` : "All roles use scan model"}</span>}
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+                {councilOpen && <div className="new-scan-set-actions">
+                  <Select aria-label="Saved Model Council set" value={selectedSetId} disabled={busy || savingSet || !councilSets.length}
+                    onValueChange={(id) => {
+                      const set = councilSets.find((item) => item.id === id);
+                      if (set) { setRoleSelections(set.roleModels); setSelectedSetId(id); setError(null); }
+                    }}
+                    options={[{value: "", label: "Choose a saved set"}, ...councilSets.map((set) => ({value: set.id, label: set.name}))]} />
+                  <Popover.Root open={setEditorOpen} onOpenChange={setSetEditorOpen}>
+                    <Popover.Trigger type="button" className="button new-scan-save-set" disabled={busy || savingSet || !Object.keys(resolvedRoleModels).length}>Save as new set</Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Positioner className="new-scan-project-positioner" sideOffset={6} align="end">
+                        <Popover.Popup className="new-scan-set-popup">
+                          <label className="field-label" htmlFor="new-scan-set-name">Set name</label>
+                          <Input id="new-scan-set-name" value={setName} maxLength={80} placeholder="e.g. Fast discovery, thorough validation" onChange={(event) => setSetName(event.target.value)}
+                            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveCouncilSet(); } }} />
+                          <Button className="button primary" disabled={!setName.trim() || savingSet} onClick={() => void saveCouncilSet()}>{savingSet ? "Saving…" : "Save set"}</Button>
+                        </Popover.Popup>
+                      </Popover.Positioner>
+                    </Popover.Portal>
+                  </Popover.Root>
+                </div>}
               </div>
+              {councilOpen && <><div className="new-scan-role-head" aria-hidden="true"><span>Role</span><span>What it does</span><span>Model</span></div>
               <div className="new-scan-role-list">
                 {scanRoles.map(role => {
                   const selection = roleSelections[role];
                   const roleModel = roleModelFor(role);
-                  const listed = selection ? models[selection.provider] ?? [] : [];
-                  const roleModelOptions = listed.map(item => ({value: item.id, label: item.label}));
-                  if (roleModel && !roleModelOptions.some(item => item.value === roleModel)) roleModelOptions.unshift({value: roleModel, label: roleModel});
+                  const selectedValue = selection ? JSON.stringify([selection.provider, roleModel]) : "";
+                  const roleOptions = [
+                    {value: "", label: modelOptions.find(item => item.value === chosenModel)?.label ?? chosenModel ?? "Scan model", icon: <ProviderMark provider={chosen ?? "openai"} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />, choice: undefined as {provider: ProviderRef; model: string} | undefined},
+                    ...councilChoices,
+                  ];
+                  if (selection && roleModel && !roleOptions.some(item => item.value === selectedValue)) roleOptions.unshift({
+                    value: selectedValue, label: roleModel, icon: <ProviderMark provider={selection.provider} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />,
+                    choice: {provider: selection.provider, model: roleModel},
+                  });
                   return <div className="new-scan-role-row" key={role}>
-                    <div className="new-scan-role-info">
-                      <strong>{roleInfo[role].name}</strong>
-                      <span>{roleInfo[role].detail}</span>
-                    </div>
-                    <div className="new-scan-role-fields"><label className="field">
-                      <span className="field-label">Provider</span>
-                      <Select aria-label={`${roleInfo[role].name} provider`} value={selection?.provider ?? ""} disabled={busy}
-                        onValueChange={value => setRoleSelections(current => {
+                    <strong>{roleInfo[role].name}</strong>
+                    <span className="new-scan-role-detail">{roleInfo[role].detail}</span>
+                    <Select className="new-scan-role-select" data-inherited={selection ? undefined : "true"} aria-label={`${roleInfo[role].name} model`} searchable value={selectedValue} disabled={busy || !chosenModel}
+                      onValueChange={(value) => {
+                        const choice = roleOptions.find((option) => option.value === value)?.choice;
+                        setRoleSelections((current) => {
                           const next = {...current};
-                          if (value) next[role] = {provider: value as ProviderRef, model: ""};
+                          if (choice) next[role] = choice;
                           else delete next[role];
                           return next;
-                        })}
-                        options={[
-                          {value: "", label: chosenModel ? `Scan model · ${modelOptions.find(item => item.value === chosenModel)?.label ?? chosenModel}` : "Use scan model"},
-                          ...(selection && !readyProviders.includes(selection.provider) ? [{value: selection.provider, label: `${providerLabel(selection.provider, settings.customEndpoints)} (not connected)`}] : []),
-                          ...readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />})),
-                        ]} />
-                    </label>
-                    {selection && <label className="field">
-                      <span className="field-label">Model</span>
-                      <Select aria-label={`${roleInfo[role].name} model`} value={roleModel} disabled={busy || !roleModelOptions.length}
-                        onValueChange={value => setRoleSelections(current => ({...current, [role]: {...current[role]!, model: value}}))}
-                        options={roleModelOptions.length ? roleModelOptions : [{value: "", label: modelErrors[selection.provider] ? "Could not load models" : "Loading models…"}]} />
-                    </label>}
-                    </div>
+                        });
+                        setSelectedSetId("");
+                      }} options={roleOptions} />
                     {selection && !readyProviders.includes(selection.provider) && <p className="helper new-scan-warning" role="status">Connect this provider in Settings or use the scan model.</p>}
                     {selection && modelErrors[selection.provider] && <p className="helper new-scan-warning" role="status">{modelErrors[selection.provider]}</p>}
                   </div>;
                 })}
-              </div>
-            </section>
-          )}
-          {settings && readyProviders.length > 0 && (
-            <section className="new-scan-section new-scan-fallback-section">
-              <div className="new-scan-section-head new-scan-fallback-head">
-                <div>
-                  <span className="new-scan-section-title"><RefreshCw size={15} aria-hidden="true" />
-                    <h2>Fallback model</h2>
-                    <span className="new-scan-optional">Optional</span>
-                  </span>
-                  <p>Continue unfinished source review from the saved checkpoint if its model declines it.</p>
-                </div>
-                <label className="new-scan-fallback-control">
-                  <span>Use fallback</span>
-                  <Switch checked={useFallback} onCheckedChange={setFallbackEnabled} disabled={busy} />
-                </label>
-              </div>
-              {useFallback && (
-                <>
-                  <div className="new-scan-model">
-                    <label className="field">
-                      <span className="field-label">Fallback provider</span>
-                      <Select aria-label="Fallback provider" value={fallbackChosen ?? ""} disabled={busy}
-                        onValueChange={value => {setFallbackProvider(value as ProviderRef); setFallbackModel("");}}
-                        options={readyProviders.map(ref => ({value: ref, label: providerLabel(ref, settings.customEndpoints), icon: <ProviderMark provider={ref} endpoints={settings.customEndpoints ?? []} size={14} aria-hidden="true" />}))} />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Fallback model</span>
-                      <Select aria-label="Fallback model" value={fallbackChosenModel} disabled={busy || !fallbackModelOptions.length}
-                        onValueChange={setFallbackModel}
-                        options={fallbackModelOptions.length ? fallbackModelOptions : [{value: "", label: fallbackChosen && modelErrors[fallbackChosen] ? "Could not load models" : "Loading models…"}]} />
-                    </label>
-                  </div>
-                  {fallbackChosen && modelErrors[fallbackChosen] && <p className="helper new-scan-warning" role="status">{modelErrors[fallbackChosen]}</p>}
-                  {!fallbackReady && <p className="helper new-scan-warning" role="status">The saved fallback provider is not connected. Connect it in Settings or choose another provider.</p>}
-                  {fallbackChosen === chosen && fallbackChosenModel === chosenModel && <p className="helper new-scan-warning" role="status">Choose a different model for the fallback.</p>}
-                </>
-              )}
+              </div></>}
             </section>
           )}
           <ErrorBanner id="new-scan-error" message={error} />
           <div className="settings-section-actions new-scan-actions">
             <Button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</Button>
-            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || !!invalidRole || (prefill.unavailableModel && !chosenModel) || (useFallback && (!fallbackReady || !fallbackChosenModel || (fallbackChosen === chosen && fallbackChosenModel === chosenModel)))}>
-              <Play size={12} />
+            <Button type="submit" className="button primary" disabled={busy || choosing || !settings || !target || (prefill.unavailableModel && !chosenModel)}>
+              <PlayFill size={12} />
               {busy ? "Starting…" : "Run scan"}
             </Button>
           </div>
