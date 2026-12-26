@@ -335,6 +335,30 @@ test("OpenCode Go lists tool-capable chat models and checks Go entitlement", asy
   expect(await readFile(new URL("../../web/public/opencode.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 512 512"');
 });
 
+test("Scrokroad is a hosted preset that lists its models, rejects a bad key and can run pentests", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { canRunPentests } = await import("../../src/shared/providers");
+  const scrokroad = { id: "s", name: "Scrokroad", baseUrl: "https://api.scrokroad.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "scrokroad", brand: "scrokroad", label: "Scrokroad", baseUrl: scrokroad.baseUrl });
+  expect(presetForUrl("https://API.scrokroad.com/v1/")?.key).toBe("scrokroad");
+  expect(canRunPentests("custom:s", [scrokroad])).toBe(true);
+
+  const models = await listProviderModels("custom:s", { endpoint: scrokroad, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.scrokroad.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    // The row shape of our list: extra fields must not hide a model.
+    return Response.json({ object: "list", has_more: false, data: [
+      { id: "glm-5.3-uncensored", object: "model", type: "model", display_name: "GLM-5.3 Uncensored", created: 1, pricing: null },
+      { id: "deepseek-v4.1-flash-uncensored", object: "model", type: "model", display_name: "DeepSeek V4.1 Flash Uncensored", created: 2, architecture: { input_modalities: ["text"] } },
+    ] });
+  } });
+  expect(models.map(model => model.id)).toEqual(["deepseek-v4.1-flash-uncensored", "glm-5.3-uncensored"]);
+
+  const denied = listProviderModels("custom:s", { endpoint: scrokroad, key: "bad-key", request: async () => new Response("{}", { status: 401 }) });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("Scrokroad rejected the API key.");
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
