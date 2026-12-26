@@ -256,6 +256,23 @@ test("AI/ML API appears as a branded hosted preset", async () => {
   expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
 });
 
+test("Perplexity Orchestrator preset lists models from the Orchestrator endpoint", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  const preset = PROVIDER_PRESETS.find((item) => item.key === "perplexity");
+  expect(preset?.baseUrl).toBe("https://api.perplexity.ai/orchestrator/v1");
+  expect(presetForUrl("https://API.PERPLEXITY.AI/orchestrator/v1/")?.key).toBe("perplexity");
+  expect(brandMarks.perplexity?.title).toBe("Perplexity");
+  expect(brandMarks.perplexity?.viewBox).toBe("0 0 30 32");
+  const endpoint = { id: "p", name: "Perplexity Orchestrator", baseUrl: preset!.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:p", { endpoint, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.perplexity.ai/orchestrator/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [{ id: "perplexity/glm-5.3-flash" }] });
+  } });
+  expect(models).toEqual([{ id: "perplexity/glm-5.3-flash", label: "perplexity/glm-5.3-flash" }]);
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };

@@ -115,7 +115,7 @@ export function BrandMark({ brand, size = 16, ...props }: Props & { brand: strin
   const mark = brandMarks[brand];
   if (!mark) return <Plug size={size} aria-hidden="true" />;
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" role="img" aria-label={mark.title} {...props} style={{ flexShrink: 0, ...props.style }}>
+    <svg viewBox={mark.viewBox ?? "0 0 24 24"} width={size} height={size} fill="currentColor" fillRule="evenodd" role="img" aria-label={mark.title} {...props} style={{ flexShrink: 0, ...props.style }}>
       {mark.paths.map((path, index) => (
         <path key={index} d={path.d} fill={path.fill} clipRule="evenodd" />
       ))}

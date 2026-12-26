@@ -71,7 +71,7 @@ export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpo
   const endpoint = endpoints.find((item) => item.id === customRefId(ref));
   if (!endpoint) return false;
   const host = new URL(endpoint.baseUrl).hostname.replace(/\.$/, "");
-  return !["together.xyz", "fireworks.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
+  return !["together.xyz", "fireworks.ai", "perplexity.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */

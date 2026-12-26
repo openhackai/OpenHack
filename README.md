@@ -63,7 +63,7 @@ openhack
 
 OpenHack opens the dashboard at **http://127.0.0.1:6969**. The inline setup walks you through four steps:
 
-1. **Connect a provider.** Use an existing Codex or Claude Code login, save an API key (OpenAI, Anthropic, Morph, Silk Compute, or a hosted service such as OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras or AI/ML API), or add another OpenAI-compatible endpoint.
+1. **Connect a provider.** Use an existing Codex or Claude Code login, save an API key (OpenAI, Anthropic, Morph, Silk Compute, or a hosted service such as OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, AI/ML API or Perplexity Orchestrator), or add another OpenAI-compatible endpoint.
 2. **Choose a model.** Pick one the provider lists, or type a model ID.
 3. **Choose a project.** Browse with the native folder chooser or enter a directory path. On systems without a native chooser, use the built-in folder browser. You can skip this and scan later.
 4. **Start the scan.** Review the settings and follow the scan's progress.
@@ -80,7 +80,7 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | Anthropic API | Anthropic API key | Your API account |
 | Morph | Morph API key | Your Morph account |
 | Silk Compute | Silk Compute API key | Your Silk Compute account |
-| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras or AI/ML API | That service's account |
+| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, AI/ML API or Perplexity Orchestrator | That service's account |
 | Custom endpoint | Any other OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
@@ -103,7 +103,9 @@ openhack scan /path/to/project --provider silkcompute
 
 A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID in Settings; scans and the assistant refuse to use an endpoint that has no model and say so. Scans need a model that supports tool calling.
 
-Source scans work with every provider above. Pentests need OpenAI, Morph, Silk Compute, or an OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
+The Perplexity Orchestrator preset uses the Orchestrator API's Chat Completions endpoint and model catalog for source scans. It is not available in the pentest provider picker.
+
+Source scans work with every provider above. Pentests need OpenAI, Morph, Silk Compute, or a supported OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 
 For existing subscriptions:
 
