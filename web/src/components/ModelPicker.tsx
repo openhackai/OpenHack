@@ -65,7 +65,13 @@ export function ModelPicker({ groups, provider, model, onChange }: {
                 onKeyDown={(event) => {
                   if (event.key === "Escape") return;
                   event.stopPropagation();
-                  if (event.key === "Enter") event.preventDefault();
+                  if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+                  // From the search into the providers, where the menu's own keys take over; Enter also opens the first one.
+                  event.preventDefault();
+                  const providers = event.currentTarget.closest(".model-picker")!.querySelectorAll<HTMLElement>(".model-picker-provider");
+                  const provider = providers[event.key === "ArrowUp" ? providers.length - 1 : 0];
+                  provider?.focus();
+                  if (event.key === "Enter") provider?.click();
                 }} />
             </label>
             {visibleGroups.map((group) => {

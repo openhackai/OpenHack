@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Popover } from "@base-ui/react/popover";
@@ -228,8 +229,9 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       const result = await request<DirectoryPickResponse>("/directories/pick", { method: "POST", signal: controller.signal, body: "{}", timeoutMs: 11 * 60_000 });
       if (controller.signal.aborted) return;
       if (result.path) {
-        setPath(result.path);
-        setChoice(OTHER);
+        const picked = result.path;
+        // Applied before the focus, which would otherwise clear the field as if another project were still selected.
+        flushSync(() => { setPath(picked); setChoice(OTHER); });
         input.current?.focus();
       }
     } catch (failure) {

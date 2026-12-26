@@ -32,7 +32,7 @@ import { NotConfirmedDetail, PentestFindingDetail, leftOutReason } from "./Pente
 import { SourceLocation } from "./SourceLocation";
 import { Globe, GitHub } from "./nucleo-icons";
 import { replaceRoute } from "../App";
-import { useUrlState } from "../url-state";
+import { currentQuery, useUrlState } from "../url-state";
 import { errorMessage, request } from "../api";
 import { EmptyState, ErrorBanner, Loading, Severity, dateTime } from "./ui";
 import { CopyForAgent } from "./CopyForAgent";
@@ -282,12 +282,17 @@ export function FindingsInbox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, narrow, firstKey]);
 
-  // Switching to or from "Not confirmed" changes the whole list, so the detail follows it.
-  const wrongList = !!selectedId && !!notConfirmed?.length && !!fromLeftOut !== leftOut;
+  // A link names the finding to open, so the list shown is the one that holds it.
+  const wrongList = !!fromList && !!notConfirmed?.length && !!fromLeftOut !== leftOut;
   useEffect(() => {
-    if (wrongList && !narrow && firstKey) replaceRoute(hrefFor(firstKey));
+    if (wrongList) setOpenClosed(fromLeftOut ? "unconfirmed" : "all");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wrongList, narrow, firstKey]);
+  }, [wrongList, selectedId]);
+  function changeState(next: OpenClosed) {
+    setOpenClosed(next);
+    // "Not confirmed" is another list: let go of the open finding, and the first one there is selected.
+    if (selectedId && (next === "unconfirmed") !== leftOut) replaceRoute(`${listHref.split("?")[0]}${currentQuery()}`);
+  }
 
   // ↑/↓ moves the selection (`/` focuses the search, app-wide in Shortcuts).
   const keyState = useRef({ visibleRows, selectedId, hrefFor });
@@ -400,7 +405,7 @@ export function FindingsInbox({
                 key={value}
                 type="button"
                 aria-pressed={openClosed === value}
-                onClick={() => setOpenClosed(openClosed === value ? "all" : value)}
+                onClick={() => changeState(openClosed === value ? "all" : value)}
               >
                 {value === "open" ? "Open" : value === "closed" ? "Closed" : "Not confirmed"}
               </button>

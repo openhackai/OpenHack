@@ -143,8 +143,13 @@ input[type="search"]::-webkit-search-decoration {
   user-select: none;
   outline: none;
 }
-.select-item[data-highlighted] {
+.select-item[data-highlighted],
+.select-item.is-marked {
   background: var(--menu-hover);
+}
+/* A searchable list has one marker, shared by the pointer and the arrow keys. */
+.select-list.is-searchable .select-item[data-highlighted]:not(.is-marked) {
+  background: none;
 }
 .select-item[data-disabled] {
   opacity: 0.45;

@@ -8,14 +8,21 @@ export interface Review {
   rest: string;
 }
 
-/** Split off the first sentence. Full stops inside `code` and in short forms do not end one. */
+/** Whether bold, italics or a link is still open at the end of the text, so cutting there would break it. */
+function openMarkup(text: string): boolean {
+  const prose = text.replace(/(`+)[\s\S]*?\1/g, "").replace(/\\./g, "");
+  const odd = (mark: RegExp) => (prose.match(mark)?.length ?? 0) % 2 === 1;
+  return odd(/\*\*/g) || odd(/__/g) || odd(/(?<![*\s])\*(?!\*)|(?<!\*)\*(?![*\s])/g) || /\[[^\]]*$/.test(prose) || /\]\([^)]*$/.test(prose);
+}
+
+/** Split off the first sentence. Full stops inside `code`, open formatting and short forms do not end one. */
 export function splitLead(text: string): [lead: string, rest: string] {
   let code = false;
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\n" && !code) return [text.slice(0, i).trim(), text.slice(i).trim()];
+    if (text[i] === "\n" && !code && !openMarkup(text.slice(0, i))) return [text.slice(0, i).trim(), text.slice(i).trim()];
     if (text[i] === "`") code = !code;
     if (code || !/[.!?]/.test(text[i]!) || !/^\s+["'(`*]*[A-Z`]/.test(text.slice(i + 1, i + 8))) continue;
-    if (/\b(e\.g|i\.e|etc|vs|cf|no)\.$/i.test(text.slice(0, i + 1))) continue;
+    if (/\b(e\.g|i\.e|etc|vs|cf|no)\.$/i.test(text.slice(0, i + 1)) || openMarkup(text.slice(0, i + 1))) continue;
     return [text.slice(0, i + 1), text.slice(i + 1).trim()];
   }
   return [text, ""];

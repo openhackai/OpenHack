@@ -1,5 +1,5 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Search } from "../nucleo-icons";
 
 export interface SelectOption {
@@ -55,6 +55,14 @@ export function Select({
   const visibleOptions = searchable && needle
     ? options.filter((option) => `${option.label} ${option.detail ?? ""} ${option.value}`.toLowerCase().includes(needle))
     : options;
+  // The search keeps the focus; the arrow keys move this marker through the results and Enter picks it.
+  const listId = useId();
+  const [marked, setMarked] = useState(0);
+  const markedIndex = Math.min(marked, visibleOptions.length - 1);
+  const mark = (index: number) => {
+    setMarked(index);
+    document.getElementById(`${listId}-${index}`)?.scrollIntoView({ block: "nearest" });
+  };
   return (
     <BaseSelect.Root
       value={value}
@@ -76,7 +84,8 @@ export function Select({
           setPopupSide(below < expectedHeight && above > below ? "top" : "bottom");
         }
         setOpen(next);
-        if (!next) setQuery("");
+        if (next) setMarked(Math.max(0, options.findIndex((option) => option.value === value)));
+        else setQuery("");
       } : undefined}
     >
       <BaseSelect.Trigger
@@ -115,14 +124,25 @@ export function Select({
                   placeholder={/provider/i.test(aria["aria-label"] ?? "") ? "Search providers..." : "Search models..."}
                   value={query}
                   autoFocus
-                  onChange={(event) => setQuery(event.target.value)}
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-controls={listId}
+                  aria-activedescendant={markedIndex >= 0 ? `${listId}-${markedIndex}` : undefined}
+                  onChange={(event) => { setQuery(event.target.value); setMarked(0); }}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") return;
                     event.stopPropagation();
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      event.preventDefault();
+                      const count = visibleOptions.length;
+                      if (count) mark((markedIndex + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+                    }
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      if (visibleOptions[0]) {
-                        onValueChange(visibleOptions[0].value);
+                      const choice = visibleOptions[markedIndex];
+                      if (choice) {
+                        onValueChange(choice.value);
                         setOpen(false);
                         setQuery("");
                       }
@@ -131,12 +151,16 @@ export function Select({
                 />
               </label>
             )}
-            <BaseSelect.List className="select-list">
-              {visibleOptions.map((option) => (
+            <BaseSelect.List className={`select-list${searchable ? " is-searchable" : ""}`} id={searchable ? listId : undefined}
+              // Opening or hovering puts the focus on an option; typing should always reach the search.
+              onFocus={searchable ? () => searchRef.current?.focus({ preventScroll: true }) : undefined}>
+              {visibleOptions.map((option, index) => (
                 <BaseSelect.Item
                   key={option.value}
                   value={option.value}
-                  className="select-item"
+                  render={searchable ? <div id={`${listId}-${index}`} /> : undefined}
+                  className={`select-item${searchable && index === markedIndex ? " is-marked" : ""}`}
+                  onMouseMove={searchable && index !== markedIndex ? () => setMarked(index) : undefined}
                 >
                   {option.icon}
                   <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>

@@ -21,3 +21,11 @@ test("a short form, a file name or a list does not lose text", () => {
   expect(splitLead("Points:\n- one\n- two")).toEqual(["Points:", "- one\n- two"]);
   expect(splitLead("")).toEqual(["", ""]);
 });
+
+test("formatting and links are never cut in two", () => {
+  expect(splitLead("**The guard is missing. This path is unprotected.** More here.")).toEqual(["**The guard is missing. This path is unprotected.** More here.", ""]);
+  expect(splitLead("**Missing.** See it. Then fix it.")).toEqual(["**Missing.** See it.", "Then fix it."]);
+  expect(splitLead("See [the guard. It is missing](https://example.com). Then fix it.")).toEqual(["See [the guard. It is missing](https://example.com).", "Then fix it."]);
+  expect(splitLead("It is *never. Ever* checked. Then fix it.")).toEqual(["It is *never. Ever* checked.", "Then fix it."]);
+  expect(splitLead("Price is 2 * 3 here. Then fix it.")).toEqual(["Price is 2 * 3 here.", "Then fix it."]);
+});
