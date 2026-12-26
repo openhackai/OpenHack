@@ -25,7 +25,7 @@ for (const target of targets) {
     await mkdir(folder);
     const binary = executableName(target);
     await copyFile(resolve("dist/standalone", platform, binary), join(folder, binary));
-    for (const file of ["LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"]) {
+    for (const file of ["LICENSE", "README.md", "README.id.md", "THIRD_PARTY_NOTICES.md"]) {
       await copyFile(file, join(folder, file));
     }
     await copyFile("licenses/BUN-LICENSE.md", join(folder, "BUN-LICENSE.md"));
