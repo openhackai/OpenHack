@@ -96,8 +96,21 @@ export function newReport(root: string, model: string): Report {
 export class ScanControl {
   paused = false;
   private waiters = new Set<() => void>();
+  private recheckWaiters = new Set<() => void>();
+  private recheckPending = false;
   pause() { this.paused = true; }
   resume() { this.paused = false; for (const wake of this.waiters) wake(); this.waiters.clear(); }
+  recheck() { this.recheckPending = true; for (const wake of this.recheckWaiters) wake(); }
+  takeRecheck() { const pending = this.recheckPending; this.recheckPending = false; return pending; }
+  waitForRecheck(signal: AbortSignal): Promise<void> {
+    if (this.recheckPending || signal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const cleanup = () => { this.recheckWaiters.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+      const wake = () => cleanup();
+      this.recheckWaiters.add(wake); signal.addEventListener("abort", wake, { once: true });
+      if (this.recheckPending || signal.aborted) wake();
+    });
+  }
   async wait(signal: AbortSignal) {
     signal.throwIfAborted();
     while (this.paused) await new Promise<void>((resolve, reject) => {
@@ -127,17 +140,17 @@ export interface ScanLimits {
   prices?: { input: number; cachedInput: number; output: number };
   /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
-  /** Maximum wait between retries for a persistent throttle (2 minutes). */
+  /** Maximum wait between retries for a persistent throttle (1 minute). */
   maxRetryDelayMs?: number;
   /** Wait before retrying a task that failed for a non-rate-limit reason, drained behind current work (2 seconds). */
   transientRetryDelayMs?: number;
 }
 
 const isRateLimit = (error: unknown) => error instanceof RateLimitError || /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
-/** The wait a rate-limit error carries (a provider's Retry-After, set on RateLimitError), in ms, if positive and sane. */
+/** Recheck at least once a minute even if a provider advertises a much later reset. */
 const retryAfterFromError = (error: unknown): number | undefined => {
   const value = (error as { retryAfterMs?: unknown })?.retryAfterMs;
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 600_000) : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 60_000) : undefined;
 };
 /**
  * Whether a task failure is worth retrying within the run. Deterministic failures — an isolation or native-tool stop
@@ -148,8 +161,10 @@ const retryAfterFromError = (error: unknown): number | undefined => {
 const nonRetryable = /isolation|native tool|attempted a native|exposed native|connected external|conflicting native|ran a hook|unsupported event|required scanner isolation flags|exceeded its (?:source-)?tool budget|exhausted its source-tool budget|correction limit|invalid source-tool arguments|requested invalid|exceeded its limit|context exceeded/i;
 const retryableFailure = (error: unknown) => { const message = error instanceof Error ? error.message : String(error); return !(error instanceof ProviderStopError) && !nonRetryable.test(message) && !isRateLimit(error); };
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
-  const timer = setTimeout(resolve, ms);
-  signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener("abort", done, { once: true });
+  if (signal.aborted) done();
 });
 
 export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
@@ -186,6 +201,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   };
   if (!Number.isInteger(execution.workers) || execution.workers < 1 || execution.workers > MAX_WORKERS) throw new Error(`Workers must be between 1 and ${MAX_WORKERS}.`);
   const release = await store.lock(report.id);
+  let recheckVersion: string | undefined;
   let checkpointTimer: ReturnType<typeof setInterval> | undefined;
   let project: Project | undefined, writes = Promise.resolve(), writeError: unknown;
   const started = Date.now(), priorElapsed = execution.elapsed;
@@ -209,6 +225,24 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     report.events.push({ at: e.at, message: `${actor}: ${text}` }); if (report.events.length > 300) report.events.shift();
     changed();
   };
+  const providerAccepted = (phase: string, cooldownUntil = resumeAt) => {
+    if (!report.providerWait || Date.now() < cooldownUntil) return;
+    report.providerWait = undefined;
+    report.phase = phase;
+    event("coordinator", "The provider accepted a request; continuing the scan.");
+  };
+  const waitForExternalRecheck = async (waitSignal: AbortSignal) => {
+    while (!waitSignal.aborted) {
+      await pause(1000, waitSignal);
+      if (waitSignal.aborted) return;
+      const next = await store.recheckVersion(report.id);
+      if (next && next !== recheckVersion) {
+        recheckVersion = next;
+        control.recheck();
+        return;
+      }
+    }
+  };
   const addTask = (id: string, role: AgentTask["role"], title: string, instruction: string, scope: string[] = [], candidate?: string) => {
     if (execution.tasks.some(t => t.id === id)) return;
     execution.tasks.push({ id, role, title, instruction, scope, candidate, state: "queued", elapsed: 0, duration: 0, files: 0, results: [], findingIds: [], trace: [] });
@@ -216,6 +250,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   };
   try {
     signal.throwIfAborted();
+    recheckVersion = await store.recheckVersion(report.id);
     const snapshot = await inventory(report.root, signal);
     const hash = createHash("sha256");
     for (const [path, source] of snapshot.files) hash.update(JSON.stringify([path, source]));
@@ -358,12 +393,15 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
+      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>): Promise<T> => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
-        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
+        onUsage: (input, output, cached = 0) => {
+          providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed();
+        },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
           if (name === "read_file" && typeof result.source === "string") {
@@ -375,15 +413,19 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           event(task.id, `${name} · ${String(args.path ?? args.query ?? args.contains ?? "source files").slice(0, 200)}`);
           return result;
         },
+      }).then(result => {
+        // Some clients do not report token usage. A completed pass still proves the provider responded.
+        providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
+        return result;
       });
       try {
         await control.wait(taskSignal);
         if (task.role === "planner") {
-          report.phase = "Mapping trust boundaries";
+          if (!report.providerWait) report.phase = "Mapping trust boundaries";
           const recon = await run("Recon", `${task.instruction}\nCoordinator scope: build an orientation map from representative source, not an exhaustive audit. The hunter worklist covers every source segment. Stop once the architecture and trust boundaries are clear; list unknowns as risks for hunters.`, reconSchema);
           taskSignal.throwIfAborted(); report.recon = recon; planHunters();
         } else if (task.role === "research") {
-          report.phase = "Hunting · validation · judging";
+          if (!report.providerWait) report.phase = "Hunting · validation · judging";
           const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
             .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
@@ -504,7 +546,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           rateRetries.set(task.id, retries + 1);
           task.state = "queued";
           const asked = retryAfterFromError(error);
-          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 120_000);
+          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 60_000, 60_000);
           slots = Math.max(1, Math.floor(slots / 2)); calm = 0;
           resumeAt = Math.max(resumeAt, Date.now() + wait);
           const reason = error instanceof RateLimitError ? error.reason : "rate_limit";
@@ -535,10 +577,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     try {
       while (!signal.aborted && !fatal) {
         await control.wait(signal);
+        if (control.takeRecheck() && report.providerWait) {
+          resumeAt = 0;
+          event("coordinator", "Checking the provider again now.");
+        }
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
         while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
-          if (report.providerWait) { report.providerWait = undefined; report.phase = "Hunting · validation · judging"; }
           // Keep discovery moving instead of letting review work consume every freed slot.
           const hunters = execution.tasks.filter(t => t.role === "research" && t.state === "running").length;
           const reserve = slots > 1 ? Math.min(Math.max(2, Math.floor(slots / 2)), slots - 1) : 1;
@@ -551,7 +596,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         const waiting = !spendStop && queue.length > 0 && Date.now() < resumeAt;
         if (!active.size && !waiting) break;
         // A rate-limit pause ends on its own even while agents are still working.
-        await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), signal)] : [])]);
+        const recheckAbort = new AbortController();
+        const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
+        try {
+          await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), retrySignal), control.waitForRecheck(retrySignal), waitForExternalRecheck(retrySignal)] : [])]);
+        } finally { recheckAbort.abort(); }
       }
     } finally { await Promise.all(active); }
     signal.throwIfAborted();
@@ -587,6 +636,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
+          providerAccepted("Comparing findings", 0);
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
         },
       };
@@ -603,15 +653,17 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             break;
           }
           comparisonRetries++;
-          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 120_000);
+          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 60_000, 60_000);
           report.providerWait = {reason: error instanceof RateLimitError ? error.reason : "rate_limit", retryAt: new Date(Date.now() + wait).toISOString(), agents: 1};
           report.phase = "Waiting for provider";
           event("coordinator", `Finding comparison is waiting for the provider. Retrying in ${Math.round(wait / 1000)}s.`, "warning");
           await save();
-          await pause(wait, signal);
+          const recheckAbort = new AbortController();
+          const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
+          try { await Promise.race([pause(wait, retrySignal), control.waitForRecheck(retrySignal), waitForExternalRecheck(retrySignal)]); }
+          finally { recheckAbort.abort(); }
+          control.takeRecheck();
           signal.throwIfAborted();
-          report.providerWait = undefined;
-          report.phase = "Comparing findings";
         }
       }
       signal.throwIfAborted();

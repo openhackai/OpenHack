@@ -105,7 +105,7 @@ export function ScansPage({
     tableRef.current?.scrollTo({top: 0});
   };
   const showDetail = !loading && Boolean(selectedId && selected);
-  async function act(scanAction: "resume" | "cancel") {
+  async function act(scanAction: "resume" | "cancel" | "recheck") {
     if (!selected) return;
     const signal = action.begin();
     if (!signal) return;

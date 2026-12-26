@@ -2686,6 +2686,10 @@ button.sidebar-link {
   margin-top: 3px;
   color: var(--amber, var(--fg-3));
 }
+.scan-running-notice > .button {
+  flex-shrink: 0;
+  margin-left: auto;
+}
 /* Run a scan: provider and model side by side under the folder. */
 .new-scan-model {
   display: flex;
