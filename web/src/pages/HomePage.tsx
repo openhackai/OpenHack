@@ -14,6 +14,7 @@ import type { InboxFinding } from "../components/FindingsInbox";
 import { ArrowUp, ArrowUpRight, ChevronRight, Clock, Compose, File, GitHub, Plug, Square, Trash, X } from "../components/nucleo-icons";
 import { GroundMark, relative, Spinner } from "../components/ui";
 import { ProviderIcon } from "../components/provider-icons";
+import { groupChatsByDay } from "../chat-history";
 import { projectOptions } from "../project-options";
 import { currentQuery, useUrlState } from "../url-state";
 import "./home.css";
@@ -527,7 +528,7 @@ function ChatHistory({
   onDelete: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const groups = groupByDay(sessions ?? []);
+  const groups = groupChatsByDay(sessions ?? []);
   return (
     <BaseDialog.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) onOpen(); }}>
       <BaseDialog.Trigger className="button home-header-button">
@@ -576,26 +577,4 @@ function ChatHistory({
       </BaseDialog.Portal>
     </BaseDialog.Root>
   );
-}
-
-function groupByDay(sessions: ChatSummary[]) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const day = 86_400_000;
-  const label = (value: string) => {
-    const time = new Date(value).getTime();
-    if (time >= today.getTime()) return "Today";
-    if (time >= today.getTime() - day) return "Yesterday";
-    if (time >= today.getTime() - 7 * day) return "Previous 7 days";
-    if (time >= today.getTime() - 30 * day) return "Previous 30 days";
-    return "Older";
-  };
-  const groups: { label: string; items: ChatSummary[] }[] = [];
-  for (const session of sessions) {
-    const name = label(session.updatedAt);
-    const group = groups.find((item) => item.label === name);
-    if (group) group.items.push(session);
-    else groups.push({ label: name, items: [session] });
-  }
-  return groups;
 }
