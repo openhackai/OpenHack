@@ -1,4 +1,51 @@
-import { FileContent, GitHub, Monitor, Moon, Sun } from "./nucleo-icons";
+import { Dialog } from "@base-ui/react/dialog";
+import { useEffect, useState, type ReactNode } from "react";
+import { FileContent, GitHub, Monitor, Moon, PanelLeftOpen, Search, Sun, X } from "./nucleo-icons";
+import { OpenHackLogo } from "./ui";
+
+export function Sidebar({ children, mobile, onFind }: { children: ReactNode; mobile: boolean; onFind: () => void }) {
+  const sidebar = <aside className="sidebar" aria-label="Sidebar">{children}</aside>;
+  return mobile ? <MobileNavigation onFind={onFind}>{sidebar}</MobileNavigation> : sidebar;
+}
+
+/** Reuse the desktop links and theme controls in a single scrollable drawer. */
+function MobileNavigation({ children, onFind }: { children: ReactNode; onFind: () => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("hashchange", close);
+    return () => window.removeEventListener("hashchange", close);
+  }, [open]);
+  return (
+    <header className="mobile-bar">
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Trigger aria-label="Open navigation menu">
+          <PanelLeftOpen size={19} /> Menu
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="dialog-backdrop" />
+          <Dialog.Popup
+            className="mobile-drawer"
+            onClick={(event) => {
+              // A link to the current page won't fire hashchange.
+              if (event.target instanceof Element && event.target.closest("a")) setOpen(false);
+            }}
+          >
+            <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+            {children}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+      <a href="#/" aria-label="OpenHack home"><OpenHackLogo size={16} /> OpenHack</a>
+      <button type="button" onClick={onFind}><Search size={18} /> Find</button>
+    </header>
+  );
+}
+
+export function NavigationClose() {
+  return <Dialog.Close className="icon-button" aria-label="Close navigation"><X size={18} /></Dialog.Close>;
+}
 
 const LINKS = [
   { href: "https://openhack.com/docs", label: "Docs", Icon: FileContent },
@@ -64,6 +111,7 @@ export function SidebarLinks({
                 onClick={() => onThemeChange(value)}
               >
                 <Icon size={12} />
+                <span>{value}</span>
               </button>
             ))}
           </div>

@@ -75,29 +75,31 @@ export function ProjectsPage({
             <SearchField value={query} onChange={setQuery} placeholder="Search projects" />
           </div>
           <div className="table-scroll">
-            <table className="projects-table">
-              <thead>
-                <tr>
-                  <th>Project</th>
-                  <th>Open findings</th>
-                  <th>Last scan</th>
-                  <th>Scans</th>
-                  <th aria-label="Actions" />
+            {/* Explicit roles preserve table semantics when mobile rows use CSS grid. */}
+            <table className="projects-table" role="table" aria-label="Projects">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Project</th>
+                  <th role="columnheader" scope="col">Open findings</th>
+                  <th role="columnheader" scope="col">Last scan</th>
+                  <th role="columnheader" scope="col">Scans</th>
+                  <th role="columnheader" scope="col" aria-label="Actions" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {filtered.map((project) => {
                   const href = routeHash("scans", project.latest.id);
                   const counts = project.open.filter((item) => item.count);
                   return (
                     <tr
+                      role="row"
                       key={project.root}
                       className="row-link"
                       onClick={(event) => {
                         if (!(event.target as HTMLElement).closest("a, button")) window.location.hash = href.slice(1);
                       }}
                     >
-                      <td>
+                      <td role="cell">
                         <a href={href} className="project-cell">
                           <GitHub size={16} />
                           <span className="project-name">
@@ -106,7 +108,7 @@ export function ProjectsPage({
                           </span>
                         </a>
                       </td>
-                      <td>
+                      <td role="cell">
                         {project.latest.state === "running" && !counts.length ? (
                           <span className="muted">Scanning</span>
                         ) : counts.length ? (
@@ -122,7 +124,7 @@ export function ProjectsPage({
                           <span className="muted">No open findings</span>
                         )}
                       </td>
-                      <td>
+                      <td role="cell">
                         <span className="project-scan">
                           <Tooltip content={dateTime(project.latest.startedAt)}>
                             <span tabIndex={0}>{relative(project.latest.startedAt)}</span>
@@ -130,8 +132,11 @@ export function ProjectsPage({
                           <Status value={project.latest.paused ? "paused" : project.latest.state} />
                         </span>
                       </td>
-                      <td className="muted">{project.scans}</td>
-                      <td>
+                      <td className="muted" role="cell">
+                        {project.scans}
+                        <span className="project-count-label">{project.scans === 1 ? " scan" : " scans"}</span>
+                      </td>
+                      <td role="cell">
                         <span className="project-actions">
                           <ChevronRight size={12} className="project-chevron" />
                         </span>

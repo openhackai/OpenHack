@@ -589,7 +589,9 @@
 }
 
 @media (max-width: 680px) {
-  .setup-header { padding-inline: 18px; }
+  .setup-header { padding-inline: 16px; flex-wrap: wrap; gap: 8px; }
+  .setup-welcome { padding-bottom: clamp(24px, 8dvh, 80px); }
+  .setup-welcome p { font-size: 15px; line-height: 22px; text-wrap: balance; }
   .setup-body { padding-top: 32px; }
   .setup-model-name { width: 50%; }
   .setup-summary dt { width: 96px; }
