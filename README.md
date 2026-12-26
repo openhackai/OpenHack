@@ -55,6 +55,14 @@ Extract the archive, then run `openhack`. You can place the executable in a dire
 
 An AI provider is required to scan. API-key mode needs no additional provider software. To use a Codex or Claude Code subscription, install and sign in to that provider's official CLI.
 
+### Windows Subsystem for Linux (WSL)
+
+OpenHack can run inside a **WSL 2 Linux distribution** using the Linux release. Open a terminal in the distribution and run the [Linux installer](#install) there; install and run `openhack` inside WSL, not from Windows PowerShell. Use Linux paths for projects (for example, `/home/you/project` or `/mnt/c/Users/you/project`). The Linux releases require glibc, as noted above.
+
+If WSL does not open a browser automatically, start the dashboard with `openhack --no-open` and open **http://127.0.0.1:6969** in your Windows browser. This uses WSL's localhost forwarding; if you have disabled that forwarding, restore it or open the dashboard from a browser inside WSL. You can type a project path in the dashboard when a native folder chooser is unavailable.
+
+Source scans do not need Docker. For pentests, make Docker available to the same WSL distribution (for example, enable that distribution in Docker Desktop's WSL integration), start Docker, and check `docker version` in the WSL terminal. It must show a **Server** version before starting a pentest. OpenHack cannot start Docker Desktop from inside WSL.
+
 ## Start your first scan
 
 ```sh
