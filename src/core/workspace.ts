@@ -4,7 +4,7 @@ import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
 import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices, silkComputePrices } from "../providers/models";
-import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef, isOpenCodeGoEndpoint } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -276,7 +276,8 @@ export class LocalWorkspace {
       // Older settings had one model; it belongs to the saved provider.
       const models = {[merged.provider]: merged.model, ...merged.models};
       // The early single `custom` endpoint becomes the first saved endpoint.
-      const customEndpoints = merged.customEndpoints ?? (legacyEndpoint ? [legacyEndpoint] : undefined);
+      const customEndpoints = (merged.customEndpoints ?? (legacyEndpoint ? [legacyEndpoint] : undefined))?.map(endpoint =>
+        endpoint.name === "OpenCode Go" && isOpenCodeGoEndpoint(endpoint.baseUrl) ? { ...endpoint, name: "OpenCode" } : endpoint);
       return settingsSchema.safeParse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, customEndpoints});
     };
     const settings = build(saved);
@@ -525,6 +526,20 @@ export class LocalWorkspace {
     }
     active.abort.abort(new Error("Scan cancelled by the user."));
     return structuredClone(await active.done);
+  }
+  async recheckScan(id: string): Promise<Report> {
+    const active = this.active.get(id);
+    if (active?.report.state === "running" && active.report.providerWait) {
+      active.control.recheck();
+      return structuredClone(active.report);
+    }
+    const report = await this.getScan(id);
+    const store = new Store(report.root, this.home);
+    if (report.state !== "running" || !report.providerWait || !(await store.isRunning(id))) {
+      throw new Error("This scan is not waiting for a provider.");
+    }
+    await store.requestRecheck(id);
+    return report;
   }
   async shutdown(): Promise<void> {
     this.closing = true;
