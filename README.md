@@ -114,7 +114,8 @@ Changing the provider selects its default model. Resumed scans keep their origin
 ## Dashboard
 
 - **Assistant:** ask about projects and findings, start or resume scans, triage, and set up pentests. Pentest actions need your approval, and API keys never pass through the chat.
-- **Dashboard and Projects:** open findings, severity counts, recent scans, and every folder you have scanned.
+- **Dashboard:** open findings, severity counts and recent scans.
+- **Projects:** every folder you have scanned. Each has an overview, its own scans, and settings with a project context that is added to every new scan of it.
 - **Scans:** live activity, agent tasks, coverage, estimated cost, and stop/resume.
 - **Findings:** code and pentest findings with evidence, proof of concept, remediation guidance, notes and status. Filter to **Validated**, or use **Copy for agent** to hand one to a coding agent.
 - **Pentests:** engagements, live runs, and a graph of routes and findings.
