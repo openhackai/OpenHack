@@ -366,6 +366,7 @@ function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boo
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
   const providerName = useProviderName(provider);
+  const endpoints = useEndpoints();
   const fallbackProviderName = useProviderName((scan.fallback?.provider ?? "openai") as ProviderRef);
   const tokens = scan.usage.input + scan.usage.output;
   return (
@@ -409,7 +410,7 @@ function Overview({ scan }: { scan: Report }) {
           {scanRoles.map(role => {
             const choice = scan.roleModels?.[role];
             return choice && <Fact key={role} label={`${{planner: "Recon", research: "Source hunter", advocate: "Advocate", validator: "Validator", judge: "Judge", proof: "Proof writer"}[role]} model`}>
-              {providerLabel(choice.provider)} · <code>{choice.model}</code>
+              {providerLabel(choice.provider, endpoints)} · <code>{choice.model}</code>
             </Fact>;
           })}
           <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>

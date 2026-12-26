@@ -101,7 +101,8 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   const [provider, setProvider] = useState<ProviderRef>();
   const [model, setModel] = useState("");
   const [roleSelections, setRoleSelections] = useState<Partial<Record<ScanRole, {provider: ProviderRef; model: string}>>>(prefill.roleModels);
-  const [fallbackEnabled, setFallbackEnabled] = useState<boolean | undefined>(prefill.fallbackProvider ? true : undefined);
+  // Run again keeps the earlier scan's choice, including no fallback; only a new scan starts from the last one used.
+  const [fallbackEnabled, setFallbackEnabled] = useState<boolean | undefined>(prefill.fallbackProvider ? true : prefill.again ? false : undefined);
   const [fallbackProvider, setFallbackProvider] = useState<ProviderRef | undefined>(prefill.fallbackProvider);
   const [fallbackModel, setFallbackModel] = useState(prefill.fallbackModel ?? "");
   const [models, setModels] = useState<Partial<Record<ProviderRef, ProviderModel[]>>>({});
