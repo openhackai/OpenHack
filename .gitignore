@@ -1,12 +1,14 @@
-# Python
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.openhack/
+.DS_Store
+.wrangler/
+# Python pentest engine (src/harnesses/pentest/engine)
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-venv/
-env/
-ENV/
+.pytest_cache/
 .venv/
 *.egg-info/
 dist/
@@ -37,3 +39,4 @@ node_modules/
 
 # CodeQL databases
 .codeql-dbs/
+src/harnesses/pentest/engine/runs/

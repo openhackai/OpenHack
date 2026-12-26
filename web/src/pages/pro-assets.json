@@ -1,0 +1,32 @@
+{
+  "logo": {
+    "source": "components/ui.tsx GroundMark",
+    "notes": "Official OpenHack mark in currentColor (no gold)."
+  },
+  "screenshots": [
+    {
+      "file": "/pro/business-impact.png",
+      "page": "https://app.openhack.com/<org>/dashboard",
+      "captured": "2026-12-13",
+      "notes": "Captured from the hosted app at 1600x1000 @2x; names, repositories and numbers replaced with fictional Acme data in the browser before capture."
+    },
+    {
+      "file": "/pro/findings.png",
+      "page": "https://app.openhack.com/<org>/vulnerabilities",
+      "captured": "2026-12-13",
+      "notes": "Finding titles, paths, descriptions and repositories replaced with fictional Acme data before capture."
+    },
+    {
+      "file": "/pro/autofix.png",
+      "page": "https://app.openhack.com/<org>/vulnerabilities (Remediation tab)",
+      "captured": "2026-12-13",
+      "notes": "Recommended fix and repository replaced with fictional Acme data before capture."
+    },
+    {
+      "file": "/pro/slack.png",
+      "page": "https://app.openhack.com/<org>/integrations/slack",
+      "captured": "2026-12-13",
+      "notes": "Workspace, channels and people replaced with fictional Acme data before capture."
+    }
+  ]
+}

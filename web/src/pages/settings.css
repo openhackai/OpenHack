@@ -1,0 +1,443 @@
+/* Settings: company/app v2 settings (underline section tabs, flat sections with label/control rows). */
+.settings-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.settings-layout .settings-scroll {
+  padding: 8px 32px 48px;
+  scrollbar-width: thin;
+}
+.settings-columns {
+  display: flex;
+  width: 100%;
+  max-width: 1536px;
+  margin: 0 auto;
+}
+/* The same centred 1600px column as the page title above, so wide windows stay aligned. */
+.settings-cards {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 1536px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.settings-card {
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 0;
+}
+.settings-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 0 12px;
+}
+.settings-card-header h2 {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--fg);
+}
+.settings-card-header p {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-3);
+  max-width: 640px;
+}
+.settings-card-header .button {
+  flex-shrink: 0;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.settings-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-row-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.settings-row-desc {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-3);
+}
+.settings-row-text .success-text {
+  margin-top: 4px;
+}
+.settings-row-control {
+  width: 320px;
+  flex-shrink: 0;
+}
+.settings-row-control .control-field,
+.settings-row-control .number-field {
+  width: 100%;
+  min-height: 34px;
+}
+.mono-field {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.credentials-control {
+  width: auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.credentials-control .button {
+  flex-shrink: 0;
+}
+.settings-path {
+  max-width: 320px;
+  font-size: 12px;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.settings-block {
+  position: relative;
+  padding: 4px 0 0;
+}
+.settings-counter {
+  display: block;
+  margin-top: 8px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--fg-4);
+  font-variant-numeric: tabular-nums;
+}
+.settings-footer {
+  height: 56px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 0 32px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+@media (hover: hover) {
+}
+@media (max-width: 760px) {
+  .settings-layout .settings-scroll {
+    padding: 8px 16px 32px;
+  }
+  .settings-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .settings-row-control {
+    width: 100%;
+  }
+  .credentials-control {
+    justify-content: flex-start;
+  }
+  .settings-path {
+    text-align: left;
+  }
+  .settings-footer {
+    padding: 0 16px;
+  }
+}
+/* The first section sits right under the tabs, without a divider. */
+.settings-card:first-child {
+  border-top: 0;
+}
+/* The rule runs edge to edge; the tabs themselves start where the title does. */
+@media (min-width: 1700px) {
+  .view-tabs.settings-tabs {
+    padding-inline: max(32px, calc((100% - 1600px) / 2 + 32px));
+  }
+}
+.settings-tabs a {
+  display: flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--fg-3);
+  transition: color 120ms ease;
+}
+.settings-tabs a[aria-current="page"] {
+  color: var(--fg);
+  border-bottom-color: var(--fg);
+}
+@media (hover: hover) {
+  .settings-tabs a:not([aria-current="page"]):hover {
+    color: var(--fg-2);
+  }
+}
+/* Providers: collapsible rows. Collapsed shows status + chevron; expanding reveals controls. */
+.provider-note {
+  margin: 4px 0 12px;
+}
+.provider-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.provider-row + .provider-row {
+  border-top: 1px solid var(--line);
+}
+.provider-row-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .provider-row-head:hover {
+    background: var(--hover);
+  }
+  .provider-row[data-open="true"] .provider-row-head:hover {
+    background: none;
+  }
+}
+.provider-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--fg);
+}
+.provider-tile-add {
+  color: var(--fg-3);
+}
+.provider-row[data-ready="false"] .provider-tile {
+  opacity: 0.56;
+}
+.provider-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.provider-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.provider-row[data-ready="false"] .provider-name {
+  color: var(--fg-2);
+}
+.provider-default {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.provider-row-status {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--fg-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.provider-row-model {
+  font-size: 13px;
+}
+.provider-row-chevron {
+  flex-shrink: 0;
+  color: var(--fg-4);
+  transition: transform 150ms ease;
+}
+.provider-row[data-open="true"] .provider-row-chevron {
+  transform: rotate(180deg);
+}
+.provider-row-body {
+  padding: 2px 16px 18px 60px;
+}
+.provider-status {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--fg-3);
+  max-width: 560px;
+}
+.provider-field {
+  display: block;
+  max-width: 360px;
+  margin-bottom: 14px;
+}
+.provider-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.provider-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.provider-row-actions:empty {
+  display: none;
+}
+/* The model control reads clearly as an input: a raised fill, not a bare border. */
+.select-trigger.provider-model {
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  background: var(--raised-2);
+  border-color: var(--line-2);
+}
+@media (hover: hover) {
+  .select-trigger.provider-model:hover {
+    border-color: var(--line-strong);
+  }
+}
+.provider-model-input {
+  width: 100%;
+  background: var(--raised-2);
+  border-color: var(--line-2);
+}
+.provider-loading {
+  font-size: 13px;
+  color: var(--fg-4);
+}
+
+/* Custom endpoint form (inline under the Add row, and inside the Edit dialog). */
+.custom-endpoint-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.custom-endpoint-form .field {
+  margin-top: 0;
+}
+.custom-endpoint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialog-footer-spacer {
+  flex: 1;
+}
+
+/* Workspace rows in a card; a section-level save/restart bar below them. */
+.settings-rows {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.settings-rows .settings-row {
+  padding: 16px;
+  border-top: 0;
+}
+.settings-rows .settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+.settings-section-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.settings-restart {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--amber, var(--fg-2));
+}
+.settings-restart-link {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 900px) {
+  .provider-row-body {
+    padding-left: 16px;
+  }
+  .provider-field {
+    max-width: none;
+  }
+}
+
+.settings-limit-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 300px;
+  flex: none;
+}
+.settings-limit-control > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.settings-limit-suffix {
+  min-width: 72px;
+  font-size: 13px;
+  color: var(--fg-3);
+}
+
+.account-code {
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--fg);
+}
+.account-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.settings-update-actions {
+  display: flex;
+  justify-content: flex-end;
+}
