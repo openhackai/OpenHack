@@ -224,6 +224,12 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     report.events.push({ at: e.at, message: `${actor}: ${text}` }); if (report.events.length > 300) report.events.shift();
     changed();
   };
+  const providerAccepted = (phase: string) => {
+    if (!report.providerWait) return;
+    report.providerWait = undefined;
+    report.phase = phase;
+    event("coordinator", "The provider accepted a request; continuing the scan.");
+  };
   const addTask = (id: string, role: AgentTask["role"], title: string, instruction: string, scope: string[] = [], candidate?: string) => {
     if (execution.tasks.some(t => t.id === id)) return;
     execution.tasks.push({ id, role, title, instruction, scope, candidate, state: "queued", elapsed: 0, duration: 0, files: 0, results: [], findingIds: [], trace: [] });
@@ -373,12 +379,15 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
+      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>): Promise<T> => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
-        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
+        onUsage: (input, output, cached = 0) => {
+          providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed();
+        },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
           if (name === "read_file" && typeof result.source === "string") {
@@ -390,15 +399,19 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           event(task.id, `${name} · ${String(args.path ?? args.query ?? args.contains ?? "source files").slice(0, 200)}`);
           return result;
         },
+      }).then(result => {
+        // Some clients do not report token usage. A completed pass still proves the provider responded.
+        providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
+        return result;
       });
       try {
         await control.wait(taskSignal);
         if (task.role === "planner") {
-          report.phase = "Mapping trust boundaries";
+          if (!report.providerWait) report.phase = "Mapping trust boundaries";
           const recon = await run("Recon", `${task.instruction}\nCoordinator scope: build an orientation map from representative source, not an exhaustive audit. The hunter worklist covers every source segment. Stop once the architecture and trust boundaries are clear; list unknowns as risks for hunters.`, reconSchema);
           taskSignal.throwIfAborted(); report.recon = recon; planHunters();
         } else if (task.role === "research") {
-          report.phase = "Hunting · validation · judging";
+          if (!report.providerWait) report.phase = "Hunting · validation · judging";
           const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
             .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
@@ -557,7 +570,6 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
         while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
-          if (report.providerWait) { report.providerWait = undefined; report.phase = "Hunting · validation · judging"; }
           // Keep discovery moving instead of letting review work consume every freed slot.
           const hunters = execution.tasks.filter(t => t.role === "research" && t.state === "running").length;
           const reserve = slots > 1 ? Math.min(Math.max(2, Math.floor(slots / 2)), slots - 1) : 1;
@@ -610,6 +622,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
+          providerAccepted("Comparing findings");
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
         },
       };
@@ -637,8 +650,6 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           finally { recheckAbort.abort(); }
           control.takeRecheck();
           signal.throwIfAborted();
-          report.providerWait = undefined;
-          report.phase = "Comparing findings";
         }
       }
       signal.throwIfAborted();

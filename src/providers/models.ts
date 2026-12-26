@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, isCustomRef, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, isCustomRef, isOpenCodeGoEndpoint, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
@@ -202,6 +202,7 @@ function endpointHost(endpoint: CustomEndpoint): string {
 export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, request: NonNullable<ModelListOptions["request"]> = fetch): Promise<void> {
   const host = endpointHost(endpoint);
   const url = host === AIMLAPI_HOST ? `https://${AIMLAPI_HOST}/v1/billing/balance`
+    : isOpenCodeGoEndpoint(endpoint.baseUrl) ? "https://opencode.ai/inference/go/v1/usage"
     : host === "openrouter.ai" || host.endsWith(".openrouter.ai") ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
     : undefined;
   if (!url) return;
@@ -209,6 +210,7 @@ export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, re
     .catch(() => undefined);
   if (!response) return; // unreachable now: the model list already reached it, so don't block on this
   await response.body?.cancel().catch(() => {});
+  if (isOpenCodeGoEndpoint(endpoint.baseUrl) && response.status === 403) throw new KeyRejectedError("OpenCode Go access is not enabled for this API key. Check the subscription and key permissions.");
   if (response.status === 401 || response.status === 403) throw new KeyRejectedError(`${endpoint.name} rejected the API key.`);
 }
 
@@ -217,16 +219,24 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
   const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
+  const openCodeGo = isOpenCodeGoEndpoint(endpoint.baseUrl);
   const gemini = endpointHost(endpoint) === "generativelanguage.googleapis.com" && new URL(endpoint.baseUrl).pathname.replace(/\/$/, "") === "/v1beta/openai";
-  const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
+  const modelsUrl = openCodeGo ? "https://opencode.ai/inference/go/v1/models" : `${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`;
+  const response = await send(modelsUrl, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
   if (!response.ok) { await response.body?.cancel().catch(() => {});
     throw (response.status === 401 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
-  const model = z.object({ id: z.string(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional() }).passthrough();
+  const model = z.object({ id: z.string(), name: z.string().optional(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional() }).passthrough();
   const body = z.union([z.object({ data: z.array(model) }), z.array(model)]).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
   const listed = Array.isArray(body.data) ? body.data : body.data.data;
+  if (openCodeGo) {
+    const chat = z.object({ capabilities: z.object({ tools: z.object({ supported: z.literal(true) }) }) }).passthrough();
+    return listed.flatMap(item => item.type === "chat" && chat.safeParse(item).success
+      ? [{ id: item.id, label: item.name || item.id }]
+      : []).sort((a, b) => a.label.localeCompare(b.label));
+  }
   if (gemini) {
     // Google's OpenAI-compatible catalog prefixes IDs with `models/`, while
     // Chat Completions takes the bare Gemini ID. The catalog also includes

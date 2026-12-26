@@ -80,7 +80,7 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | Anthropic API | Anthropic API key | Your API account |
 | Morph | Morph API key | Your Morph account |
 | Silk Compute | Silk Compute API key | Your Silk Compute account |
-| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, AI/ML API, Perplexity Orchestrator or Google Gemini | That service's account |
+| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, AI/ML API, Perplexity Orchestrator, Google Gemini or OpenCode | That service's account or plan |
 | Custom endpoint | Any other OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
@@ -106,6 +106,8 @@ A custom endpoint is set up in **Settings · Provider**: its name, base URL (usu
 The Perplexity Orchestrator preset uses the Orchestrator API's Chat Completions endpoint and model catalog for source scans. It is not available in the pentest provider picker.
 
 The Google Gemini preset uses Google's OpenAI-compatible Chat Completions endpoint for source scans. It is not available in the pentest provider picker. Its provider mark is Google's Gemini icon, sourced from the [About Gemini](https://gemini.google.com/about/) page via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Google_Gemini_icon_2025.svg).
+
+The OpenCode preset uses the [Go inference gateway](https://opencode.ai/docs/console/gateways/) with a personal or workspace API key that has Go access. It lists [Go models](https://opencode.ai/docs/console/api/models/) that support tools and uses the plan's usage limits. Source excerpts are sent to OpenCode's gateway and the model it serves. OpenCode is not available in the pentest provider picker. Its mark is from [OpenCode's official favicon](https://opencode.ai/favicon.svg).
 
 Source scans work with every provider above. Pentests need OpenAI, Morph, Silk Compute, or a supported OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 

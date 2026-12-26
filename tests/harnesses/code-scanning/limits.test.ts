@@ -55,6 +55,34 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
 
+test("a provider recheck stays waiting until a model request succeeds", async () => {
+  const root = await project(4);
+  try {
+    const report = newReport(root, "test");
+    const observed: { waiting: boolean; phase: string }[] = [];
+    let reconAttempts = 0;
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      if (o.name === "Recon") {
+        reconAttempts++;
+        observed.push({ waiting: !!report.providerWait, phase: report.phase });
+        if (reconAttempts < 3) throw new RateLimitError(10);
+        o.onUsage(1, 1);
+        observed.push({ waiting: !!report.providerWait, phase: report.phase });
+      }
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 1,
+      limits: { retryDelayMs: 10, maxRetryDelayMs: 20 }, signal: AbortSignal.timeout(15_000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(observed).toEqual([
+      { waiting: false, phase: "Mapping trust boundaries" },
+      { waiting: true, phase: "Waiting for provider" },
+      { waiting: true, phase: "Waiting for provider" },
+      { waiting: false, phase: "Mapping trust boundaries" },
+    ]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 20_000);
+
 test("a long provider reset is checked within a minute and Recheck wakes the waiting task", async () => {
   const root = await project(4);
   try {

@@ -71,8 +71,15 @@ export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpo
   const endpoint = endpoints.find((item) => item.id === customRefId(ref));
   if (!endpoint) return false;
   const host = new URL(endpoint.baseUrl).hostname.replace(/\.$/, "");
-  if (host === "generativelanguage.googleapis.com") return false;
+  if (host === "generativelanguage.googleapis.com" || isOpenCodeGoEndpoint(endpoint.baseUrl)) return false;
   return !["together.xyz", "fireworks.ai", "perplexity.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+export function isOpenCodeGoEndpoint(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.origin === "https://opencode.ai" && url.pathname.replace(/\/+$/, "") === "/inference/go/openai/v1";
+  } catch { return false; }
 }
 
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */

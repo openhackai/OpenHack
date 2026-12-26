@@ -301,6 +301,40 @@ test("Google Gemini preset uses the OpenAI-compatible endpoint and official mark
   expect(await readFile(new URL("../../web/public/gemini.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 65 65"');
 });
 
+test("OpenCode Go lists tool-capable chat models and checks Go entitlement", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { BrandMark } = await import("../../web/src/components/provider-icons");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { readFile } = await import("node:fs/promises");
+  const { checkEndpointKey } = await import("../../src/providers/models");
+  const preset = PROVIDER_PRESETS.find((item) => item.key === "opencode-go");
+  expect(preset?.baseUrl).toBe("https://opencode.ai/inference/go/openai/v1");
+  expect(preset?.label).toBe("OpenCode");
+  expect(presetForUrl("https://OPENCODE.AI/inference/go/openai/v1/")?.key).toBe("opencode-go");
+  const endpoint = { id: "g", name: "OpenCode Go", baseUrl: preset!.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:g", { endpoint, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://opencode.ai/inference/go/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [
+      { id: "tool-chat", name: "Tool Chat", type: "chat", capabilities: { tools: { supported: true } } },
+      { id: "no-tools", type: "chat", capabilities: { tools: { supported: false } } },
+      { id: "embedding", type: "embedding", capabilities: { tools: { supported: true } } },
+    ] });
+  } });
+  expect(models).toEqual([{ id: "tool-chat", label: "Tool Chat" }]);
+  const usage = async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://opencode.ai/inference/go/v1/usage");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({});
+  };
+  await checkEndpointKey(endpoint, "test-key", usage);
+  await expect(checkEndpointKey(endpoint, "test-key", async () => new Response(null, { status: 401 }))).rejects.toBeInstanceOf(KeyRejectedError);
+  await expect(checkEndpointKey(endpoint, "test-key", async () => new Response(null, { status: 403 }))).rejects.toThrow("OpenCode Go access is not enabled");
+  expect(renderToStaticMarkup(createElement(BrandMark, { brand: "opencode" }))).toContain('href="/opencode.svg"');
+  expect(await readFile(new URL("../../web/public/opencode.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 512 512"');
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
