@@ -3,8 +3,8 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
-import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices, silkComputePrices } from "../providers/models";
+import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -131,7 +131,7 @@ export class LocalWorkspace {
   }
   /** The saved key slot for a provider ref: the ref itself for the API providers, custom:<id> for endpoints. */
   private keyForRef(ref: ProviderRef, credentials: ApiCredentials): string | undefined {
-    if (ref === "openai" || ref === "anthropic" || ref === "morph") return credentials[ref];
+    if (ref === "openai" || ref === "anthropic" || ref === "morph" || ref === "silkcompute") return credentials[ref];
     if (isCustomRef(ref)) return credentials[customKeyName(customRefId(ref))];
     return undefined;
   }
@@ -159,7 +159,7 @@ export class LocalWorkspace {
   }
   /**
    * The model pentests run on: the default provider when it can run them (OpenAI,
-   * Anthropic, Morph or a custom endpoint), else the first of those that is connected.
+   * Anthropic, Morph, Silk Compute or a custom endpoint), else the first of those that is connected.
    */
   private async pentestModel(choice?: {provider: string; name: string}): Promise<PentestModel> {
     const settings = await this.getConfiguration();
@@ -168,7 +168,7 @@ export class LocalWorkspace {
     const endpoints = settings.customEndpoints ?? [];
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
-    const supported: ProviderRef[] = ["openai", "anthropic", "morph", ...endpoints.map(e => customRef(e.id))];
+    const supported: ProviderRef[] = ["openai", "anthropic", "morph", "silkcompute", ...endpoints.map(e => customRef(e.id))];
     const candidates = supported.filter((ref) => canRunPentests(ref, endpoints));
     let provider: ProviderRef | undefined;
     let model: string | undefined;
@@ -183,7 +183,7 @@ export class LocalWorkspace {
       model = choice.name;
     } else {
       provider = candidates.includes(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Connect OpenAI, Anthropic, Morph or a supported custom endpoint in Settings to run pentests."};
+      if (!provider) return {ok: false, detail: "Connect OpenAI, Anthropic, Morph, Silk Compute or a supported custom endpoint in Settings to run pentests."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
@@ -204,6 +204,10 @@ export class LocalWorkspace {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
       const prices = await morphCatalog().then(catalog => morphPrices(catalog, model)).catch(() => undefined);
       return {ok: true, label: "Morph", ref: provider, model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
+    }
+    if (provider === "silkcompute") {
+      const prices = await silkComputePrices(credentials.silkcompute, model);
+      return {ok: true, label: "Silk Compute", ref: provider, model, api: "chat_completions", baseUrl: SILKCOMPUTE_BASE_URL, key: credentials.silkcompute!, ...(prices ? {prices} : {})};
     }
     const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
     return {
@@ -324,7 +328,7 @@ export class LocalWorkspace {
   private async settingsView(settings: Settings): Promise<SettingsView> {
     const credentials = await readCredentials(this.home);
     const effective = effectiveCredentials(credentials);
-    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
+    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph" || settings.provider === "silkcompute") && !!effective[settings.provider];
     return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
   }
   /**
@@ -463,6 +467,7 @@ export class LocalWorkspace {
     const cli = settings.provider === "codex" || settings.provider === "claude-code";
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
+    else if (settings.provider === "silkcompute") prices = await silkComputePrices(effectiveCredentials(await readCredentials(this.home)).silkcompute, settings.model);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), ...this.limitsOverride};
   }
