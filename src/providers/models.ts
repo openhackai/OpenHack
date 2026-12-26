@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, isCustomRef, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
@@ -31,6 +31,7 @@ export async function listProviderModels(provider: ProviderRef, options: ModelLi
     case "openai": return openAIModels(options.key, request, signal);
     case "anthropic": return anthropicModels(options.key, request, signal);
     case "morph": return morphModels(options.key, request, signal);
+    case "silkcompute": return (await silkComputeCatalog(options.key, request, signal)).map(({ id, label }) => ({ id, label }));
     case "codex": return codexModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   }
@@ -152,16 +153,59 @@ async function morphModels(key: string | undefined, request: NonNullable<ModelLi
   });
 }
 
+const silkComputeListSchema = z.object({ data: z.array(z.object({
+  id: z.string(),
+  pricing: z.object({ prompt: z.string(), completion: z.string(), input_cache_read: z.string().optional() }).passthrough().optional(),
+}).passthrough()) });
+export interface SilkComputeModelInfo extends ProviderModel { prices?: { input: number; cachedInput: number; output: number } }
+
+/**
+ * Silk Compute's models from the key's own GET /v1/models: the default model first,
+ * then Silk Compute's order. Each one carries the price that key pays (USD per token
+ * in the response, per million here), so cost estimates and spend limits apply.
+ */
+export async function silkComputeCatalog(key: string | undefined, request: NonNullable<ModelListOptions["request"]> = fetch, signal: AbortSignal = AbortSignal.timeout(20_000)): Promise<SilkComputeModelInfo[]> {
+  if (!key) throw new Error("Connect a Silk Compute API key to list its models.");
+  const response = await request(`${SILKCOMPUTE_BASE_URL}/models`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Silk Compute rejected the API key. Check it and try again.") : new Error(`Silk Compute could not list models (HTTP ${response.status}).`)); }
+  const body = silkComputeListSchema.parse(await readJsonLimited(response, MAX_LIST_BYTES));
+  // Anything but a plain number leaves the model unpriced, so a cost never reads as NaN. Cached input may be free.
+  const perMillion = (value: string | undefined) => {
+    const rate = value?.trim() ? Number(value) : NaN;
+    return Number.isFinite(rate) && rate >= 0 ? rate * 1_000_000 : undefined;
+  };
+  const first = (id: string) => id === providerDefinitions.silkcompute.defaultModel ? 0 : 1;
+  return body.data.map(({ id, pricing }) => {
+    const input = perMillion(pricing?.prompt), output = perMillion(pricing?.completion);
+    const cachedInput = perMillion(pricing?.input_cache_read ?? pricing?.prompt);
+    return { id, label: id, ...(input && output && cachedInput !== undefined ? { prices: { input, cachedInput, output } } : {}) };
+  }).sort((a, b) => first(a.id) - first(b.id));
+}
+
+/** A Silk Compute model's prices for this key, when they can be read. */
+export async function silkComputePrices(key: string | undefined, model: string): Promise<SilkComputeModelInfo["prices"]> {
+  return silkComputeCatalog(key).then(models => models.find(item => item.id === model)?.prices).catch(() => undefined);
+}
+
+const AIMLAPI_HOST = "api.aimlapi.com";
+
+function endpointHost(endpoint: CustomEndpoint): string {
+  try { return new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return ""; }
+}
+
 /** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */
 /**
  * Some providers list their models to anyone, so a working model list does not prove the key.
- * Those that have a key-check endpoint are asked directly (OpenRouter: GET /key, 401 for a bad key).
+ * Those that have a key-check endpoint are asked directly (OpenRouter: GET /key,
+ * AI/ML API: GET /v1/billing/balance; both return 401 for a bad key).
  */
 export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, request: NonNullable<ModelListOptions["request"]> = fetch): Promise<void> {
-  let host = "";
-  try { host = new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return; }
-  if (host !== "openrouter.ai" && !host.endsWith(".openrouter.ai")) return;
-  const response = await request(`${endpoint.baseUrl.replace(/\/$/, "")}/key`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(20_000) })
+  const host = endpointHost(endpoint);
+  const url = host === AIMLAPI_HOST ? `https://${AIMLAPI_HOST}/v1/billing/balance`
+    : host === "openrouter.ai" || host.endsWith(".openrouter.ai") ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
+    : undefined;
+  if (!url) return;
+  const response = await request(url, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(20_000) })
     .catch(() => undefined);
   if (!response) return; // unreachable now: the model list already reached it, so don't block on this
   await response.body?.cancel().catch(() => {});
@@ -172,14 +216,38 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (!endpoint) throw new Error("Set up the custom endpoint to list its models.");
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
-  const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
+  const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
+  const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
   if (!response.ok) { await response.body?.cancel().catch(() => {});
     throw (response.status === 401 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
-  const body = z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
+  const model = z.object({ id: z.string(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional() }).passthrough();
+  const body = z.union([z.object({ data: z.array(model) }), z.array(model)]).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
-  return body.data.data.map(model => ({ id: model.id, label: model.id })).sort((a, b) => a.id.localeCompare(b.id));
+  const listed = Array.isArray(body.data) ? body.data : body.data.data;
+  if (aimlapi) {
+    // Catalog rows for other API types can have different metadata shapes. Inspect
+    // each chat row independently so one malformed entry cannot hide the list.
+    const details = z.object({ capabilities: z.array(z.string()), info: z.object({ name: z.string().optional() }).nullable().optional() }).passthrough();
+    return listed.flatMap(item => {
+      if (item.type !== "openai/chat-completions") return [];
+      const parsed = details.safeParse(item);
+      if (!parsed.success || !parsed.data.capabilities.includes("tools")) return [];
+      return [{ id: item.id, label: parsed.data.info?.name || item.id }];
+    }).sort((a, b) => a.id.localeCompare(b.id));
+  }
+  const host = endpointHost(endpoint);
+  const together = ["together.xyz", "together.ai"].some(domain => host === domain || host.endsWith(`.${domain}`));
+  const choices = listed.filter(item => !together || !item.type || item.type === "chat");
+  // Together's catalog also includes old chat models that no longer have a serverless route.
+  // Put a current, verified serverless model first so an untouched picker can run a scan.
+  // Keep the rest available for accounts with dedicated endpoints and explicit selections.
+  if (together) choices.sort((a, b) =>
+    Number(b.id === "deepseek-ai/DeepSeek-V4.1-Flash-1214") - Number(a.id === "deepseek-ai/DeepSeek-V4.1-Flash-1214") ||
+    (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id));
+  else choices.sort((a, b) => a.id.localeCompare(b.id));
+  return choices.map(item => ({ id: item.id, label: together ? item.display_name || item.id : item.id }));
 }
 
 async function inTempDirectory<T>(run: (cwd: string) => Promise<T>): Promise<T> {

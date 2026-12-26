@@ -55,7 +55,7 @@ const specs = [
   { name: "get_pentest_run", description: "One pentest run: state, phase, error, cost and its findings.", args: z.object({ pentest_id: id, run_id: id }) },
   { name: "get_pentest_setup", description: "Whether pentests can run here: Docker, the sandbox images and a pentest-capable model.", args: z.object({}) },
   { name: "get_settings", description: "Default provider and model, workers, steps, reasoning, port, custom instructions and each provider's status.", args: z.object({}) },
-  { name: "list_models", description: "Models a provider offers.", args: z.object({ provider: text(80).describe("openai, anthropic, morph, codex, claude-code or custom:<id>") }) },
+  { name: "list_models", description: "Models a provider offers.", args: z.object({ provider: text(80).describe("openai, anthropic, morph, silkcompute, codex, claude-code or custom:<id>") }) },
   { name: "list_folders", description: "Subfolders of a local folder, to find a project to scan. Empty path lists the home folder.", args: z.object({ path: text(4096) }) },
   // Acting immediately
   { name: "start_scan", description: "Start a code scan of a local folder. Empty provider and model use the defaults.", args: z.object({ path: text(4096).min(1), provider: text(80), model: text(200) }) },
@@ -247,7 +247,7 @@ export async function runChatTool(actions: ChatActions, name: string, args: Reco
     }
     case "get_pentest_run": {
       const run = await actions.pentests.getRun(String(a.pentest_id), String(a.run_id));
-      const { events: _events, report, ...rest } = run;
+      const { events: _events, context: _context, report, ...rest } = run;
       return {
         result: { ...rest, link: pentestLink(run.engagementId, "runs", run.id), stopReason: report?.stop_reason, findings: (report?.findings ?? []).map(f => ({ key: `${run.engagementId}:${run.id}:${f.id}`, title: f.title, severity: f.severity, endpoint: f.endpoint, validation: f.validation, link: findingLink(`${run.engagementId}:${run.id}:${f.id}`) })) },
         step: "Opened a pentest run",

@@ -1,13 +1,22 @@
-import { useId, type SVGProps } from "react";
-import { isCustomRef, type ProviderRef } from "../../../src/shared/providers";
+import { createContext, useContext, useId, type SVGProps } from "react";
+import { customRefId, isCustomRef, providerLabel, type ProviderRef } from "../../../src/shared/providers";
 import { Plug } from "./nucleo-icons";
 import { brandMarks } from "./provider-brand-marks";
+import { presetForUrl } from "../provider-presets";
+
+/** The saved custom endpoints, so any provider mark or label can resolve a preset by base URL. */
+export type EndpointInfo = { id: string; name: string; baseUrl: string };
+const EndpointsContext = createContext<readonly EndpointInfo[]>([]);
+/** Makes the saved custom endpoints available to ProviderMark and providerName below. */
+export const EndpointsProvider = EndpointsContext.Provider;
+export const useEndpoints = () => useContext(EndpointsContext);
 
 /**
  * Official provider marks. Claude and Codex match company/app
  * public/assets/editor-logos (sourced from svgl.app); OpenAI and Anthropic
  * are the published brand marks; Morph is morphllm.com/favicon.svg in its
- * brand green. A custom endpoint uses the plug glyph.
+ * brand green, and Silk Compute is silkcompute.com/favicon.svg in its brand
+ * orange. A custom endpoint uses the plug glyph.
  */
 type Props = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -48,6 +57,8 @@ const CODEX =
 
 const MORPH =
   "M6.667 22.038C6.687 23.677 8.022 25 9.666 25h2.383c1.545 0 2.72 1.387 2.466 2.911-.201 1.205-1.244 2.089-2.466 2.089h-2.008c-1.466 0-2.718-1.06-2.959-2.507L6.666 25v-2.962zm4.965-22.038c1.371 0 2.554.93 2.895 2.234l.113.531c.34 1.305 1.523 2.235 2.894 2.235h1.598c1.371 0 2.554-.93 2.894-2.234l.114-.531C22.48.93 23.663 0 25.034 0h1.591c1.466 0 2.718 1.06 2.959 2.507l.048.287c.218 1.309 1.27 2.319 2.587 2.484l1.82.227c1.501.188 2.627 1.464 2.627 2.977v13.037c0 1.513-1.126 2.789-2.627 2.976l-1.82.228c-1.316.165-2.369 1.175-2.587 2.484l-.048.287c-.241 1.447-1.493 2.507-2.959 2.507h-2.008c-1.222 0-2.265-.884-2.466-2.089-.254-1.524.921-2.911 2.466-2.911H27c1.657 0 3-1.343 3-3V8c0-1.657-1.343-3-3-3h-2.334c-1.657 0-3 1.343-3 3v9c0 1.657-1.343 3-3 3h-.666c-1.657 0-3-1.343-3-3V8c0-1.657-1.343-3-3-3H9.666C8.01 5 6.666 6.343 6.666 8v17l-4.038-.505C1.127 24.308 0 23.032 0 21.519V8.481c0-1.513 1.127-2.789 2.628-2.976l1.82-.228c1.316-.165 2.368-1.175 2.586-2.484l.048-.287C7.323 1.06 8.575 0 10.041 0h1.591z";
+const SILKCOMPUTE =
+  "M0 273.63C0 269.39 1.69 265.31 4.69 262.31L35.31 231.69C38.31 228.69 42.39 227 46.63 227L191 227C210.88 227 227 210.88 227 191L227 46.63C227 42.39 228.69 38.31 231.69 35.31L262.31 4.69C265.31 1.69 269.39 0 273.63 0L407.37 0C411.61 0 415.69 1.69 418.69 4.69L449.31 35.31C452.31 38.31 454 42.39 454 46.63L454 191C454 210.88 470.12 227 490 227L634.37 227C638.61 227 642.69 228.69 645.69 231.69L676.31 262.31C679.31 265.31 681 269.39 681 273.63L681 418C681 437.88 697.12 454 717 454L718 454C737.88 454 754 437.88 754 418L754 46.63C754 42.39 755.69 38.31 758.69 35.31L789.31 4.69C792.31 1.69 796.39 0 800.63 0L991.37 0C995.61 0 999.69 1.69 1002.69 4.69L1033.31 35.31C1036.31 38.31 1038 42.39 1038 46.63L1038 107.37C1038 111.61 1036.31 115.69 1033.31 118.69L1002.69 149.31C999.69 152.31 995.61 154 991.37 154L944 154C924.12 154 908 170.12 908 190L908 567.5C908 630.19 857.19 681 794.5 681L46.63 681C42.39 681 38.31 679.31 35.31 676.31L4.69 645.69C1.69 642.69 0 638.61 0 634.37ZM252 288C252 268.12 268.12 252 288 252L393 252C412.88 252 429 268.12 429 288L429 393C429 412.88 412.88 429 393 429L288 429C268.12 429 252 412.88 252 393Z";
 
 /** Codex in its brand colors (lobehub "codex-color": #B1A7FF → #7A9DFF → #3941FF). */
 function CodexMark(props: Props) {
@@ -84,6 +95,8 @@ export function ProviderIcon({
       return <CodexMark {...props} />;
     case "morph":
       return <Mark viewBox="0 -3.333 36.666 36.666" d={MORPH} title="Morph" fill="#99D52A" {...props} />;
+    case "silkcompute":
+      return <Mark viewBox="0 -178.5 1038 1038" d={SILKCOMPUTE} title="Silk Compute" fill="#E46925" {...props} />;
     case "claude-code":
       return (
         <Mark
@@ -108,4 +121,34 @@ export function BrandMark({ brand, size = 16, ...props }: Props & { brand: strin
       ))}
     </svg>
   );
+}
+
+/**
+ * A provider's logo anywhere it is shown: a hosted preset (OpenRouter, OrcaRouter, …) saved as a
+ * custom endpoint shows that preset's brand mark; a base provider shows its own mark; only a genuine
+ * (non-preset) custom endpoint shows the plug glyph. Pass the saved endpoints so a custom ref can be
+ * matched to its preset by base URL — the same resolution the Settings provider list uses.
+ */
+export function ProviderMark({
+  provider,
+  endpoints,
+  ...props
+}: Props & { provider: ProviderRef; endpoints?: readonly { id: string; baseUrl: string }[] }) {
+  const fallback = useEndpoints();
+  const list = endpoints ?? fallback;
+  if (isCustomRef(provider)) {
+    const endpoint = list.find((item) => item.id === customRefId(provider));
+    const brand = endpoint ? presetForUrl(endpoint.baseUrl)?.brand : undefined;
+    if (brand) return <BrandMark brand={brand} {...props} />;
+  }
+  return <ProviderIcon provider={provider} {...props} />;
+}
+
+/**
+ * A provider's display name, resolving a preset custom endpoint to its saved name (OrcaRouter, …) the
+ * same way ProviderMark resolves its logo. Pass endpoints, or rely on EndpointsProvider via context.
+ */
+export function useProviderName(provider: ProviderRef, endpoints?: readonly EndpointInfo[]): string {
+  const fallback = useEndpoints();
+  return providerLabel(provider, endpoints ?? fallback);
 }

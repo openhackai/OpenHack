@@ -66,6 +66,11 @@
       "appExportSha256": "124058dff58a40645500cf1dd518bc199463360064748b8cdbaf2d01f8ddc7f5",
       "renderedFrom": "app"
     },
+    "PlayFill": {
+      "source": "fill/18px/Sound & Music/media-play.svg",
+      "sha256": "087e0942669bd1c9e5546bb6d35a51d608a3c158aa9ab6964c3d59979e03d5e7",
+      "renderedFrom": "desktop-nucleo"
+    },
     "Square": {
       "source": "fill/18px/Sound & Music/media-stop.svg",
       "sha256": "cf57f62ee9242f3857e25b007ea330f2176fe383ffd4ffd99c60167b999416ee",
@@ -292,6 +297,16 @@
       "renderedFrom": "app",
       "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app"
     },
+    "Code2": {
+      "source": "outline/18px/Design & Development/code-2.svg",
+      "sha256": "4743eb7c55b155bc62cc535e167b5ec0250ea7051d71905ab1cb7aa781ac81d8",
+      "renderedFrom": "desktop-nucleo"
+    },
+    "PenWriting": {
+      "source": "outline/18px/Communication/pen-writing.svg",
+      "sha256": "df0c1b3a72f66b2707950228a2bd34fd6ab2823316ac5c5b68d05d49b75f5357",
+      "renderedFrom": "desktop-nucleo"
+    },
     "ArrowUp": {
       "source": "components/v2-pages/home/icons.tsx",
       "appSource": "components/v2-pages/home/icons.tsx",
@@ -305,6 +320,16 @@
       "sha256": "3b65f746bd929734f04b4f4eebe636a1aa92d3049374a756daf37ae950e55749",
       "renderedFrom": "desktop-nucleo",
       "note": "Settings menu: Provider."
+    },
+    "FileContent": {
+      "source": "outline/18px/Files/file-content.svg",
+      "sha256": "6335f6ac9806709a084ece4aafc50a91ecdcbba769f8e5c24cdf9a468812d243",
+      "renderedFrom": "desktop-nucleo"
+    },
+    "Page2": {
+      "source": "outline/18px/Files/page-2.svg",
+      "sha256": "4b4382e24f9b5b88a3e105a4f7112171416082d6dc4b797e58f8602aac542542",
+      "renderedFrom": "desktop-nucleo"
     },
     "Notes": {
       "source": "outline/18px/Files/notes.svg",
@@ -346,6 +371,11 @@
       "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
       "note": "v2 sidebar Pentesting glyph, used for Pentests."
     },
+    "Globe2": {
+      "source": "outline/18px/Business & Finance/globe-2.svg",
+      "sha256": "e3a6f0670370fa5dd790a3895ecb8e3d905f201e84bffe07d7d20baa10d32299",
+      "renderedFrom": "desktop-nucleo"
+    },
     "Globe": {
       "source": "components/v2-pages/ai-pentesting/icons.tsx",
       "appSource": "components/v2-pages/ai-pentesting/icons.tsx",
@@ -354,6 +384,18 @@
       "renderedFrom": "app",
       "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
       "note": "Engagement target glyph on the app Pentesting pages."
+    },
+    "Maximize": {
+      "source": "outline/18px/Arrows/chevron-maximize-diagonal.svg",
+      "sha256": "48e49ab9d263f6a076cd23f84ccda4ce66737b116fb935796d9671bf88c625eb",
+      "renderedFrom": "desktop-nucleo",
+      "note": "Run graph: expand."
+    },
+    "Minimize": {
+      "source": "outline/18px/Arrows/chevron-minimize-diagonal.svg",
+      "sha256": "36994975f32b16283f4e0261a2e492f8277924f39d69795c8c9ec8df1fee57b8",
+      "renderedFrom": "desktop-nucleo",
+      "note": "Run graph: exit the expanded view."
     }
   },
   "appSourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app"

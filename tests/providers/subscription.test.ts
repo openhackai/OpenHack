@@ -153,13 +153,80 @@ describe("subscription CLI adapter", () => {
     expect(() => inspectEvent("claude", JSON.stringify({type: "system", subtype: "hook_started"}))).toThrow("hook");
     expect(() => inspectEvent("claude", JSON.stringify({type: "system", subtype: "init", tools: ["Read"]}))).toThrow("native tools");
   });
+  test("a provider rate limit or in-flight budget cap is surfaced as a retryable rate limit, never echoing provider text", () => {
+    // The scanner backs off when the error message says "rate limit"; a RateLimitError provides exactly that token.
+    const rateLimit = (fn: () => void) => { try { fn(); return ""; } catch (error) { return error instanceof Error ? error.message : String(error); } };
+    // Codex: a turn.failed carrying a 429 is a rate limit.
+    const codex429 = rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {statusCode: 429, message: "secret provider text and source"}})));
+    expect(codex429).toMatch(/rate limit/i);
+    expect(codex429).not.toContain("secret provider text");
+    // OpenRouter reports an in-flight budget cap as 402 with a throttle reason; that is still a retryable limit.
+    expect(rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, metadata: {reason: "in_flight_budget_exhausted"}}})))).toMatch(/in-flight budget/i);
+    // The reason may be buried in a stringified JSON field (OpenRouter puts it in responseBody); it is still detected.
+    const nested = {type: "result", subtype: "error", is_error: true, error: {statusCode: 402, responseBody: JSON.stringify({error: {code: 402, metadata: {reason: "in_flight_budget_exhausted", headers: {"Retry-After": "120"}}}})}};
+    expect(rateLimit(() => inspectEvent("claude", JSON.stringify(nested)))).toMatch(/in-flight budget/i);
+    // A bare 402 is ambiguous: it may be a temporary in-flight cap and must not be called out-of-funds.
+    const broke = rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402}})));
+    expect(broke).not.toMatch(/rate limit/i);
+    expect(broke).toMatch(/temporary in-flight budget limit/i);
+    const funds = rateLimit(() => inspectEvent("claude", JSON.stringify({type: "result", subtype: "error", is_error: true, error: {statusCode: 402, reason: "insufficient_balance"}})));
+    expect(funds).toMatch(/out of credits/i);
+    const denied = rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {statusCode: 401, message: "secret provider text"}})));
+    expect(denied).toMatch(/rejected the saved login/i);
+    expect(denied).not.toContain("secret provider text");
+    // An ordinary failure is not treated as a rate limit.
+    expect(rateLimit(() => inspectEvent("codex", JSON.stringify({type: "turn.failed", error: {message: "model unavailable"}})))).toMatch(/could not complete/i);
+  });
+  test("a rate-limit error carries the provider's Retry-After so the scanner can honor it", () => {
+    const catchError = (fn: () => void): Error => { try { fn(); throw new Error("expected a throw"); } catch (error) { return error as Error; } };
+    // Retry-After nested in the responseBody string (OpenRouter's shape): read as 120s = 120000ms.
+    const nested = {type: "turn.failed", error: {statusCode: 429, responseBody: JSON.stringify({headers: {"Retry-After": "120"}})}};
+    expect((catchError(() => inspectEvent("codex", JSON.stringify(nested))) as {retryAfterMs?: number}).retryAfterMs).toBe(120_000);
+    // No Retry-After given: the error carries none and the scanner falls back to its own delay.
+    const none = {type: "turn.failed", error: {statusCode: 429}};
+    expect((catchError(() => inspectEvent("codex", JSON.stringify(none))) as {retryAfterMs?: number}).retryAfterMs).toBeUndefined();
+  });
   test("invalid source calls never reach the scanner and invalid outputs remain incomplete", async () => {
     let called = false;
-    const cli = runner([codexOutput(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 0}}]))], "codex");
-    await expect(new CodexClient("test", undefined, {runner: cli}).run(options({onTool() {called = true;}}))).rejects.toThrow("invalid scanner output");
+    const invalidCall = codexOutput(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 0}}]));
+    const cli = runner([invalidCall, invalidCall, invalidCall], "codex");
+    await expect(new CodexClient("test", undefined, {runner: cli}).run(options({steps: 0, onTool() {called = true;}}))).rejects.toThrow("correction limit");
     expect(called).toBe(false);
     expect(() => parseAnswer("codex", codexOutput({toolCalls: [], result: null}), schema)).toThrow("invalid scanner output");
     expect(() => parseAnswer("codex", '{"type":"turn.started"}', schema)).toThrow("without completing");
+  });
+  test("one malformed source call is corrected within the same task", async () => {
+    for (const provider of ["codex", "claude"] as const) {
+      const requests: CliRequest[] = [], tools: unknown[] = [];
+      const output = provider === "codex" ? codexOutput : claudeOutput;
+      const cli = runner([
+        output(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 0}}])),
+        output(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 1}}])),
+        output(envelope({summary: "Checked"})),
+      ], provider, requests);
+      const agent = provider === "codex" ? new CodexClient("test", undefined, {runner: cli}) : new ClaudeCodeClient("test", undefined, {runner: cli});
+      expect(await agent.run(options({steps: 3, onTool(name, args) {tools.push({name, args}); return {source: "safe"};}}))).toEqual({summary: "Checked"});
+      expect(tools).toEqual([{name: "read_file", args: {path: "app.ts", start: 1}}]);
+      const passes = requests.filter(request => !request.args.includes("status"));
+      expect(passes).toHaveLength(3);
+      expect(passes[1]!.input).toContain("no operations were executed");
+      expect(passes[1]!.input).toContain("too_small");
+    }
+  });
+  test("a malformed source call on the final round can be corrected to a final result", async () => {
+    const requests: CliRequest[] = [];
+    const cli = runner([
+      codexOutput(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 0}}])),
+      codexOutput(envelope({summary: "Checked"})),
+    ], "codex", requests);
+    expect(await new CodexClient("test", undefined, {runner: cli}).run(options({steps: 0, onTool() {throw new Error("No source calls allowed");}}))).toEqual({summary: "Checked"});
+    expect(requests.filter(request => !request.args.includes("status"))).toHaveLength(2);
+  });
+  test("unknown source-tool names are never treated as correctable calls", async () => {
+    const requests: CliRequest[] = [];
+    const cli = runner([codexOutput(sourceEnvelope([{name: "unknown_tool", args: {}}]))], "codex", requests);
+    await expect(new CodexClient("test", undefined, {runner: cli}).run(options({onTool() {throw new Error("Must not execute");}}))).rejects.toThrow("invalid scanner output");
+    expect(requests.filter(request => !request.args.includes("status"))).toHaveLength(1);
   });
   test("a final-round result completes after the allowed source request", async () => {
     let finish: string | undefined;
@@ -329,8 +396,9 @@ test("typed source requests reject missing fields, invalid lines, unsafe integer
   ];
   for (const call of invalidCalls) {
     let executions = 0;
-    const client = new ClaudeCodeClient("sonnet", undefined, {runner: runner([claudeOutput(sourceEnvelope([call]))], "claude")});
-    await expect(client.run(options({onTool() {executions++;}}))).rejects.toThrow("invalid scanner output");
+    const invalidOutput = claudeOutput(sourceEnvelope([call]));
+    const client = new ClaudeCodeClient("sonnet", undefined, {runner: runner([invalidOutput, invalidOutput, invalidOutput], "claude")});
+    await expect(client.run(options({steps: 0, onTool() {executions++;}}))).rejects.toThrow("correction limit");
     expect(executions).toBe(0);
   }
   expect(() => parseAnswer("claude", claudeOutput(sourceEnvelope([{name: "read_file", args: {path: "app.ts", start: 0}}])), schema)).toThrow("args.start: too_small");
