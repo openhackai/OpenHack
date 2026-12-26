@@ -12,11 +12,11 @@ import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shar
 import { chatAskSchema } from "../shared/chat";
 import { dashboardFile } from "./static";
 import { standalone } from "./embedded";
-import { localRequestError, mutationRequestError, securityHeaders } from "./security";
+import { localRequestError, matchesSecret, mutationRequestError, securityHeaders } from "./security";
 import { DirectoryListingError, directoryListSchema, listDirectories } from "./directories";
 import { FolderPickerError, pickNativeFolder, type FolderPicker } from "./folder-picker";
 import { openFindingSource, sourceEditors } from "./editors";
-import { timingSafeEqual } from "node:crypto";
+import { dashboardAuthorities, dashboardHost, defaultDashboardHost, isLoopbackHost } from "./binding";
 import { version } from "../../package.json";
 import type { Updater } from "../core/updates";
 
@@ -46,6 +46,8 @@ function pentestInput<T>(schema: z.ZodType<T>, value: unknown): T {
 export interface DashboardOptions {
   workspace: DashboardWorkspace;
   port?: number;
+  host?: string;
+  remote?: { password: string; cert: Bun.BunFile; key: Bun.BunFile };
   webDir?: string;
   /** Explicit development origins only. Production has no cross-origin access. */
   devOrigins?: readonly string[];
@@ -100,7 +102,15 @@ function defaultWebDir(): string {
 export function startDashboard(options: DashboardOptions): Bun.Server<void> {
   const workspace = options.workspace;
   const webDir = options.webDir ?? defaultWebDir();
+  const host = dashboardHost(options.host ?? defaultDashboardHost);
+  const remote = options.remote;
+  if (!isLoopbackHost(host) && (!remote || !/^[a-f0-9]{64}$/.test(remote.password))) {
+    throw new Error("A non-loopback dashboard requires TLS and a dashboard password.");
+  }
+  const protocol = remote ? "https" : "http";
+  const authorization = remote && Buffer.from(`openhack:${remote.password}`).toString("base64");
   const devOrigins = options.devOrigins ?? [];
+  if (remote && devOrigins.length) throw new Error("Development origins require a local HTTP dashboard.");
   for (const origin of devOrigins) {
     const url = new URL(origin);
     if (url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname) || url.origin !== origin) {
@@ -114,13 +124,14 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid dashboard port.");
 
   return Bun.serve<void>({
-    hostname: "127.0.0.1",
+    hostname: host,
+    ...(remote ? { tls: { cert: remote.cert, key: remote.key } } : {}),
     port,
     maxRequestBodySize: 64 * 1024,
     async fetch(request, server) {
       const headers = new Headers({ ...securityHeaders, "Cache-Control": "no-store" });
       const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
-      const requestError = localRequestError(request, server.port!, devOrigins);
+      const requestError = localRequestError(request, dashboardAuthorities(host, server.port!, protocol), protocol, devOrigins);
       if (requestError) return json({ error: requestError }, 403);
       const origin = request.headers.get("origin");
       if (origin && devOrigins.includes(origin)) {
@@ -136,6 +147,16 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         const url = new URL(request.url);
         const path = url.pathname;
         const method = request.method;
+        const lifecycle = options.lifecycle;
+        const isLifecycleRoute = (path === "/api/health" && method === "GET") || (path === "/api/shutdown" && method === "POST");
+        const hasLifecycleToken = isLifecycleRoute && lifecycle && matchesSecret(request.headers.get("x-openhack-token"), lifecycle.token);
+        if (authorization && !hasLifecycleToken) {
+          const supplied = request.headers.get("authorization")?.match(/^Basic ([A-Za-z0-9+/=]+)$/i)?.[1];
+          if (!matchesSecret(supplied ?? null, authorization)) {
+            headers.set("WWW-Authenticate", 'Basic realm="OpenHack"');
+            return json({ error: "Dashboard authentication is required." }, 401);
+          }
+        }
         if (path === "/api/health" && method === "GET") {
           const home = options.lifecycle?.home ?? (await workspace.getSettings()).home;
           return json({ app: "openhack", version, home, ...(options.lifecycle ? {instanceId: options.lifecycle.instanceId, activeScans: options.lifecycle.activeScans()} : {}) });
@@ -145,10 +166,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         if (path === "/api/shutdown") {
           if (method !== "POST") throw new HttpError(405, "Method not allowed.");
           const input = z.object({ instanceId: z.string() }).strict().parse(await body(request));
-          const lifecycle = options.lifecycle;
-          const supplied = Buffer.from(request.headers.get("x-openhack-token") ?? "");
-          const expected = Buffer.from(lifecycle?.token ?? "");
-          if (!lifecycle || input.instanceId !== lifecycle.instanceId || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+          if (!lifecycle || input.instanceId !== lifecycle.instanceId || !hasLifecycleToken) {
             throw new HttpError(403, "This dashboard can only be stopped by its local owner.");
           }
           if (!shutdownRequested) {
