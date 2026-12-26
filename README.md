@@ -63,7 +63,7 @@ openhack
 
 OpenHack opens the dashboard at **http://127.0.0.1:6969**. The inline setup walks you through four steps:
 
-1. **Connect a provider.** Use an existing Codex or Claude Code login, save an API key (OpenAI, Anthropic, Morph, or a hosted service such as OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras or AI/ML API), or add another OpenAI-compatible endpoint.
+1. **Connect a provider.** Use an existing Codex or Claude Code login, save an API key (OpenAI, Anthropic, Morph, Silk Compute, or a hosted service such as OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, AI/ML API, Perplexity Orchestrator or Google Gemini), or add another OpenAI-compatible endpoint.
 2. **Choose a model.** Pick one the provider lists, or type a model ID.
 3. **Choose a project.** Browse with the native folder chooser or enter a directory path. On systems without a native chooser, use the built-in folder browser. You can skip this and scan later.
 4. **Start the scan.** Review the settings and follow the scan's progress.
@@ -79,7 +79,8 @@ The dashboard runs in the background. Closing the browser leaves it running; run
 | OpenAI API | OpenAI API key | Your API account |
 | Anthropic API | Anthropic API key | Your API account |
 | Morph | Morph API key | Your Morph account |
-| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras or AI/ML API | That service's account |
+| Silk Compute | Silk Compute API key | Your Silk Compute account |
+| Hosted OpenAI-compatible services | An API key for OpenRouter, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, Cerebras, AI/ML API, Perplexity Orchestrator, Google Gemini or OpenCode | That service's account or plan |
 | Custom endpoint | Any other OpenAI-compatible API (Chat Completions or Responses), with a bearer key, a key in another header, or no key | Wherever the endpoint bills |
 | Codex | Official Codex CLI login | ChatGPT plan limits or API billing, depending on the login |
 | Claude Code | Official Claude Code CLI login | Your Claude plan's usage limits |
@@ -95,11 +96,20 @@ openhack scan /path/to/project --anthropic
 
 export MORPH_API_KEY='your-api-key'
 openhack scan /path/to/project --provider morph
+
+export SILK_API_KEY='your-api-key'
+openhack scan /path/to/project --provider silkcompute
 ```
 
 A custom endpoint is set up in **Settings · Provider**: its name, base URL (usually ending in `/v1`), API (Chat Completions for most gateways and model servers, Responses for OpenAI and Azure OpenAI), and how it takes its key. It works with gateways such as OpenRouter or LiteLLM and with model servers on your machine such as vLLM, Ollama or LM Studio. When the endpoint cannot list its models, type the model ID in Settings; scans and the assistant refuse to use an endpoint that has no model and say so. Scans need a model that supports tool calling.
 
-Source scans work with every provider above. Pentests need OpenAI, Morph, or an OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
+The Perplexity Orchestrator preset uses the Orchestrator API's Chat Completions endpoint and model catalog for source scans. It is not available in the pentest provider picker.
+
+The Google Gemini preset uses Google's OpenAI-compatible Chat Completions endpoint for source scans. It is not available in the pentest provider picker. Its provider mark is Google's Gemini icon, sourced from the [About Gemini](https://gemini.google.com/about/) page via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Google_Gemini_icon_2025.svg).
+
+The OpenCode preset uses the [Go inference gateway](https://opencode.ai/docs/console/gateways/) with a personal or workspace API key that has Go access. It lists [Go models](https://opencode.ai/docs/console/api/models/) that support tools and uses the plan's usage limits. Source excerpts are sent to OpenCode's gateway and the model it serves. OpenCode is not available in the pentest provider picker. Its mark is from [OpenCode's official favicon](https://opencode.ai/favicon.svg).
+
+Source scans work with every provider above. Pentests need OpenAI, Morph, Silk Compute, or a supported OpenAI-compatible endpoint (hosted or custom); a Codex or Claude Code subscription cannot run a pentest yet.
 
 For existing subscriptions:
 
@@ -152,7 +162,7 @@ Only test systems you are authorized to test. Each engagement records who author
 What a pentest needs:
 
 - **Docker**, running (Docker Desktop, OrbStack or Colima). When one is installed but stopped, the Pentests page starts it. When none is installed, the page links to [Docker's install page](https://docs.docker.com/get-started/get-docker/); OpenHack does not download or install Docker for you.
-- **A model** from OpenAI, Morph or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
+- **A model** from OpenAI, Morph, Silk Compute or a custom OpenAI-compatible endpoint. Pentests use the default provider when it can run them, otherwise the first of those that is connected.
 
 Nothing else is installed by hand. The pentest engine runs in its own container, so no Python is needed. Its three images (the engine, the agent's sandbox with a browser and testing tools, and the egress proxy) are downloaded before the first pentest and reused after that; a build that has not been published builds them locally instead.
 
@@ -164,7 +174,7 @@ Many apps send a code or a link by email before a new account can sign in. To te
 
 Signing in is optional, and nothing else in OpenHack needs it. Without it, pentests run as before and skip flows that need email. When signed in, the only things sent to OpenHack are the request for addresses (how many, and a label made from the target's host name) and the checks for new mail. Mail sent to those addresses is received by OpenHack and deleted after seven days. Your source code, findings, reports and model keys stay on your machine. Sign out in the same place; the sign-in is stored in `account.json` in the workspace, readable only by you.
 
-Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph publishes its prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
+Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph and Silk Compute publish their prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
 
 ## Terminal commands
 

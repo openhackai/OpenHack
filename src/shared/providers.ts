@@ -1,17 +1,21 @@
 import { z } from "zod";
 
-export const providerIds = ["openai", "anthropic", "morph", "codex", "claude-code"] as const;
+export const providerIds = ["openai", "anthropic", "morph", "silkcompute", "codex", "claude-code"] as const;
 export type ProviderId = typeof providerIds[number];
 export const providerDefinitions: Record<ProviderId, {label: string; defaultModel: string; description: string; pentests: boolean}> = {
   openai: {label: "OpenAI API", defaultModel: "gpt-5-mini", description: "Uses your OpenAI API key. Billed to your OpenAI API account.", pentests: true},
   anthropic: {label: "Anthropic API", defaultModel: "claude-sonnet-4-6", description: "Uses your Anthropic API key. Billed to your Anthropic API account.", pentests: true},
   morph: {label: "Morph", defaultModel: "morph-glm53-744b", description: "Uses your Morph API key. Open models served by Morph, billed to your Morph account.", pentests: true},
+  silkcompute: {label: "Silk Compute", defaultModel: "deepseek-v4.1-flash-1214-uncensored", description: "Uses your Silk Compute API key. Uncensored open models served by Silk Compute, billed to your Silk Compute account.", pentests: true},
   codex: {label: "Codex", defaultModel: "gpt-6-sol", description: "Uses your installed Codex CLI and its existing login. ChatGPT plan limits or API billing apply based on that login.", pentests: false},
   "claude-code": {label: "Claude Code", defaultModel: "claude-opus-4-8", description: "Uses your installed Claude Code CLI and its Claude login. Your plan's usage limits apply.", pentests: false},
 };
 
 /** Morph's OpenAI-compatible API. */
 export const MORPH_BASE_URL = "https://api.morphllm.com/v1";
+
+/** Silk Compute's OpenAI-compatible API. */
+export const SILKCOMPUTE_BASE_URL = "https://api.silkcompute.com/v1";
 
 /**
  * Anthropic's OpenAI-compatible Chat Completions endpoint. Pentests reach Anthropic
@@ -67,7 +71,15 @@ export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpo
   const endpoint = endpoints.find((item) => item.id === customRefId(ref));
   if (!endpoint) return false;
   const host = new URL(endpoint.baseUrl).hostname.replace(/\.$/, "");
-  return !["together.xyz", "fireworks.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
+  if (host === "generativelanguage.googleapis.com" || isOpenCodeGoEndpoint(endpoint.baseUrl)) return false;
+  return !["together.xyz", "fireworks.ai", "perplexity.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+export function isOpenCodeGoEndpoint(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.origin === "https://opencode.ai" && url.pathname.replace(/\/+$/, "") === "/inference/go/openai/v1";
+  } catch { return false; }
 }
 
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */
