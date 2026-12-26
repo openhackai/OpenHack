@@ -1,7 +1,8 @@
 import { projectOptions } from "../project-options";
 import { Button } from "../components/controls/Button";
 import { Select } from "../components/controls/Select";
-import { GitHub, Globe, RefreshCw } from "../components/nucleo-icons";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { Globe, RefreshCw } from "../components/nucleo-icons";
 import { routeHash } from "../App";
 import { currentQuery, useUrlState } from "../url-state";
 import { EmptyState, Loading } from "../components/ui";
@@ -63,17 +64,18 @@ export function FindingsPage({
     <Select
       className="inbox-project"
       aria-label="Filter by project"
+      searchable
       value={project}
       onValueChange={setProject}
       options={[
-        { value: "all", label: pentests.length ? "All findings" : "All projects", icon: <GitHub size={14} /> },
+        { value: "all", label: pentests.length ? "All findings" : "All projects", icon: <ProjectIcon /> },
         ...(pentests.length && projects.length
           ? [
-              { value: "code", label: "All code scans", icon: <GitHub size={14} /> },
+              { value: "code", label: "All code scans", icon: <ProjectIcon /> },
               { value: "pentests", label: "All pentests", icon: <Globe size={14} /> },
             ]
           : []),
-        ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> })),
+        ...projects.map((option) => ({ ...option, icon: <ProjectIcon root={option.value} /> })),
         ...pentests.map(([id, name]) => ({ value: `pentest:${id}`, label: name, icon: <Globe size={14} /> })),
       ]}
     />

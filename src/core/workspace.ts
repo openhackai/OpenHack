@@ -14,9 +14,10 @@ import { Store, projectStores } from "../harnesses/code-scanning/store";
 import { activeRoleModels, scanRoles, stateFor, type Report, type ScanRole, type ScanRoleModels } from "../harnesses/code-scanning/types";
 import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { coverageSummary } from "../harnesses/code-scanning/coverage";
-import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
+import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type ProjectSettings, type RepositoryHost, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
+import { repositoryHost } from "./repository-host";
 import { LocalPentests, type PentestModel, type PentestsOptions } from "../harnesses/pentest/pentests";
 import { OpenHackAccount, type AccountOptions } from "./account";
 
@@ -367,6 +368,28 @@ export class LocalWorkspace {
     }
     return report;
   }
+  /** Only a folder scanned before is a project, so no other path can be read or written here. */
+  private async projectStore(root: string): Promise<Store> {
+    const store = (await projectStores(this.home)).find(item => item.root === root);
+    if (!store) throw new Error("Project not found.");
+    return store;
+  }
+  async getProjectSettings(root: string): Promise<ProjectSettings> {
+    return (await this.projectStore(root)).settings();
+  }
+  async updateProjectSettings(root: string, settings: ProjectSettings): Promise<ProjectSettings> {
+    return (await this.projectStore(root)).saveSettings(settings);
+  }
+  private readonly hosts = new Map<string, {at: number; host: ReturnType<typeof repositoryHost>}>();
+  /** Where each project's repository is hosted, by folder. Kept for a minute: the dashboard asks with every refresh. */
+  async repositoryHosts(roots: string[]): Promise<Record<string, RepositoryHost>> {
+    const found = await Promise.all([...new Set(roots)].map(async root => {
+      let known = this.hosts.get(root);
+      if (!known || Date.now() - known.at > 60_000) this.hosts.set(root, known = {at: Date.now(), host: repositoryHost(root)});
+      return [root, await known.host] as const;
+    }));
+    return Object.fromEntries(found.flatMap(([root, host]) => host ? [[root, host]] : []));
+  }
   async listScans(root?: string): Promise<Report[]> {
     const stores = root ? [new Store(await realpath(root), this.home)] : await projectStores(this.home);
     const groups = await Promise.all(stores.map(async store => Promise.all((await store.history()).map(report => this.visible(report, store)))));
@@ -438,8 +461,12 @@ export class LocalWorkspace {
       report.provider = settings.provider;
       report.fallback = fallback;
       report.roleModels = roleModels;
-      initializeExecution(report, settings);
-      await new Store(root, this.home).save(report);
+      const store = new Store(root, this.home);
+      // Instructions given for this scan alone replace the saved ones, the project's included.
+      const project = valid.context === undefined ? (await store.settings()).context.trim() : "";
+      const context = project ? [settings.context.trim(), `About this project:\n${project}`].filter(Boolean).join("\n\n") : settings.context;
+      initializeExecution(report, {...settings, context});
+      await store.save(report);
       this.launch(report, settings, clients.client, await this.scanLimits(settings, roleModels), false, clients.roleClients);
       return structuredClone(report);
     });
@@ -454,7 +481,8 @@ export class LocalWorkspace {
       if (report.state === "complete") throw new Error("This scan is already complete. Start a new scan to review changes.");
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
       if (valid.fallback && (!report.fallback || report.fallbackUsed || report.state !== "partial" || coverageSummary(report).guardrail === 0)) throw new Error("No model guardrail fallback is available for this scan.");
-      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, context: "", provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      // `context` above is unused: a resumed scan reads the instructions saved with it, which can be longer than a setting.
       const credentials = await readCredentials(this.home);
       // The fallback takes over source review only. Every other role keeps the provider the user chose for it.
       const roleModels = activeRoleModels({...report, fallbackUsed: valid.fallback || report.fallbackUsed});

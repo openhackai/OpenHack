@@ -675,16 +675,18 @@
   font-size: .92em;
 }
 /* One review per row: who said it on the left, why on the right. */
+.fd-reviews { border: 1px solid var(--line); border-radius: 10px; }
+/* One row per reviewer: who and which model on a line, the reasoning at full width under it. */
 .fd-review {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 8px 24px;
+  gap: 8px;
+  padding: 14px 16px;
 }
 .fd-reviewer {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
   min-width: 0;
   font-size: 13px;
   line-height: 18px;
@@ -709,6 +711,7 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
+  margin-left: auto;
   color: var(--fg);
 }
 /* The first sentence is the point; the rest supports it. */
@@ -721,7 +724,7 @@
   color: var(--amber);
 }
 @container (max-width: 620px) {
-  .fd-review { grid-template-columns: minmax(0, 1fr); }
+  .fd-reviewer-model { flex-basis: 100%; margin-left: 0; }
 }
 /* The validation reviews collapse into one accordion, shut by default. */
 .fd-validation > summary {
@@ -751,7 +754,7 @@
 .fd-validation > summary:hover::before { border-color: var(--fg); }
 .fd-validation > summary:focus-visible { outline: 2px solid var(--line-strong); outline-offset: 4px; border-radius: 4px; }
 .fd-validation-body { margin-top: 20px; container-type: inline-size; }
-.fd-validation-body .fd-review + .fd-review { margin-top: 32px; }
+.fd-validation-body .fd-review + .fd-review { border-top: 1px solid var(--line); }
 /* Code inside text is white; only real code (keywords, calls, strings, numbers) is coloured, in the code block's
    colours. The description and impact stay white throughout. */
 .syntax .hljs-keyword, .syntax .hljs-selector-tag, .syntax .hljs-meta { color: light-dark(#bd2864, #f75f8f); }

@@ -1,3 +1,4 @@
+import { NoResults } from "./NoResults";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { Button, Input } from "./controls";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, PlayFill, Plus, RefreshCw, Search } from "./nucleo-icons";
@@ -675,7 +676,7 @@ export function Onboarding({
                   </label>
                   {!matches.length && (
                     <p className="setup-empty" role="status">
-                      No provider matches “{query.trim()}”. Any OpenAI-compatible API works as a custom endpoint.
+                      <NoResults>No provider matches “{query.trim()}”. Any OpenAI-compatible API works as a custom endpoint.</NoResults>
                     </p>
                   )}
                   <ScrollList
@@ -898,10 +899,12 @@ export function Onboarding({
                             })}
                             {!visibleModels.length && (
                               <p className="setup-empty" role="status">
-                                No listed model matches “{modelQuery.trim()}”.{" "}
-                                <Button className="text-button" disabled={busy} onClick={() => chooseModelId(modelQuery.trim())}>
-                                  Use it as a custom model ID
-                                </Button>
+                                <NoResults>
+                                  No listed model matches “{modelQuery.trim()}”.{" "}
+                                  <Button className="text-button" disabled={busy} onClick={() => chooseModelId(modelQuery.trim())}>
+                                    Use it as a custom model ID
+                                  </Button>
+                                </NoResults>
                               </p>
                             )}
                           </ScrollList>

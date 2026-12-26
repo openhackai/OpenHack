@@ -1,18 +1,19 @@
+import { useRef } from "react";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
-import { navigate, routeHash } from "../App";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { openNewScan } from "./NewScanPage";
-import { ChevronRight, GitHub, PlayFill, Plus } from "../components/nucleo-icons";
-import { dateTime, EmptyState, Loading, relative, SearchField, Status } from "../components/ui";
-import { projectOptions } from "../project-options";
-import { useUrlState } from "../url-state";
-
-const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+import { SeverityCounts, TableFooter } from "../components/ListTable";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { PlayFill, Plus } from "../components/nucleo-icons";
+import { dateTime, duration, EmptyState, Loading, relative, SearchField, Status } from "../components/ui";
+import { projectHash, projectOptions, projectSlugs } from "../project-options";
+import { scanPage } from "../scan-pagination";
+import { setUrlParams, useUrlState } from "../url-state";
 
 /**
  * Projects (company/app Repositories list): every folder scanned on this
- * machine, with its open findings and latest scan. A project opens its latest scan.
+ * machine, with its open findings and latest scan. A project opens its own page.
  */
 export function ProjectsPage({
   scans,
@@ -25,21 +26,27 @@ export function ProjectsPage({
   loading: boolean;
   refresh: () => Promise<void>;
 }) {
-  const [query, setQuery] = useUrlState("q", "");
+  const [query] = useUrlState("q", "");
+  const [pageParam, setPage] = useUrlState("page", "1");
+  const tableRef = useRef<HTMLDivElement>(null);
   const setScanPath = (path: string) => openNewScan({ path });
   const labels = new Map(projectOptions(scans).map((option) => [option.value, option.label]));
+  const slugs = projectSlugs(scans);
   const projects = [...labels.keys()].map((root) => {
     const projectScans = scans.filter((scan) => scan.root === root);
     const open = findings.filter((finding) => finding.root === root && finding.status === "open" && finding.validation !== "rejected");
+    const count = (severity: FindingRecord["severity"]) => open.filter((finding) => finding.severity === severity).length;
     return {
       root,
       name: labels.get(root)!,
       latest: projectScans[0]!,
       scans: projectScans.length,
-      open: SEVERITIES.map((severity) => ({ severity, count: open.filter((finding) => finding.severity === severity).length })),
+      open: { critical: count("critical"), high: count("high"), medium: count("medium"), low: count("low") },
     };
   });
   const filtered = projects.filter((project) => `${project.name} ${project.root}`.toLowerCase().includes(query.toLowerCase()));
+  const paged = scanPage(filtered, pageParam);
+  const toTop = () => tableRef.current?.scrollTo({ top: 0 });
 
   return (
     <section className="page geist-page">
@@ -50,7 +57,7 @@ export function ProjectsPage({
         </div>
         <div className="actions">
           <Button className="button primary" onClick={() => setScanPath("")}>
-            <Plus size={12} />
+            <Plus size={14} strokeWidth={2.25} />
             Scan new project
           </Button>
         </div>
@@ -72,23 +79,23 @@ export function ProjectsPage({
       ) : (
         <>
           <div className="toolbar">
-            <SearchField value={query} onChange={setQuery} placeholder="Search projects" />
+            <SearchField value={query} onChange={(value) => { setUrlParams({ q: value, page: null }); toTop(); }} placeholder="Search projects" />
           </div>
-          <div className="table-scroll list-scroll">
-            <table className="projects-table">
+          <div className="table-scroll scans-scroll" ref={tableRef}>
+            <table className="scans-table list-table">
               <thead>
                 <tr>
                   <th>Project</th>
+                  <th>Scans</th>
+                  <th>Status</th>
                   <th>Open findings</th>
                   <th>Last scan</th>
-                  <th>Scans</th>
-                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((project) => {
-                  const href = routeHash("scans", project.latest.id);
-                  const counts = project.open.filter((item) => item.count);
+                {paged.rows.map((project) => {
+                  const href = projectHash(slugs.get(project.root)!);
+                  const { latest } = project;
                   return (
                     <tr
                       key={project.root}
@@ -99,42 +106,27 @@ export function ProjectsPage({
                     >
                       <td>
                         <a href={href} className="project-cell">
-                          <GitHub size={16} />
+                          <ProjectIcon root={project.root} size={16} />
                           <span className="project-name">
-                            <span className="truncate">{project.name}</span>
+                            <span className="truncate" title={project.name}>{project.name}</span>
                             <small className="truncate" title={project.root}>{project.root}</small>
                           </span>
                         </a>
                       </td>
+                      <td><span className="muted list-number">{project.scans}</span></td>
                       <td>
-                        {project.latest.state === "running" && !counts.length ? (
-                          <span className="muted">Scanning</span>
-                        ) : counts.length ? (
-                          <span className="severity-summary">
-                            {counts.map(({ severity, count }) => (
-                              <span key={severity} title={`${count} ${severity}`}>
-                                <i className={`severity-square ${severity}`} />
-                                {count}
-                              </span>
-                            ))}
-                          </span>
-                        ) : (
-                          <span className="muted">No open findings</span>
-                        )}
-                      </td>
-                      <td>
-                        <span className="project-scan">
-                          <Status value={project.latest.paused ? "paused" : project.latest.state} />
-                          <Tooltip content={dateTime(project.latest.startedAt)}>
-                            <small tabIndex={0}>{relative(project.latest.startedAt)}</small>
-                          </Tooltip>
+                        <span className="scan-status">
+                          <Status value={latest.paused ? "paused" : latest.state} />
+                          <span className="muted scan-elapsed" title="How long the last scan took">{duration(latest.startedAt, latest.finishedAt)}</span>
                         </span>
                       </td>
-                      <td className="muted">{project.scans}</td>
                       <td>
-                        <span className="project-actions">
-                          <ChevronRight size={12} className="project-chevron" />
-                        </span>
+                        <SeverityCounts open={project.open} empty={latest.state === "running" ? "Scanning" : "No open findings"} />
+                      </td>
+                      <td className="date-cell">
+                        <Tooltip content={dateTime(latest.startedAt)}>
+                          <span tabIndex={0}>{relative(latest.startedAt)}</span>
+                        </Tooltip>
                       </td>
                     </tr>
                   );
@@ -142,9 +134,10 @@ export function ProjectsPage({
               </tbody>
             </table>
             {filtered.length === 0 && (
-              <EmptyState title="No matching projects">Try another search.</EmptyState>
+              <EmptyState title="No matching projects" noResults>Try another search.</EmptyState>
             )}
           </div>
+          <TableFooter noun="project" total={filtered.length} paged={paged} onPage={(next) => { setPage(String(next)); toTop(); }} />
         </>
       )}
     </section>

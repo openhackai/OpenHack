@@ -30,7 +30,8 @@ import type {
 import type { PentestFindingRecord } from "../../../src/shared/pentest";
 import { NotConfirmedDetail, PentestFindingDetail, leftOutReason } from "./PentestFindingDetail";
 import { SourceLocation } from "./SourceLocation";
-import { Globe, GitHub } from "./nucleo-icons";
+import { ProjectIcon } from "./ProjectIcon";
+import { Globe } from "./nucleo-icons";
 import { replaceRoute } from "../App";
 import { currentQuery, useUrlState } from "../url-state";
 import { errorMessage, request } from "../api";
@@ -433,7 +434,7 @@ export function FindingsInbox({
           {findings.length === 0 && emptyListText ? (
             <p className="inbox-empty-text">{emptyListText}</p>
           ) : groups.length === 0 ? (
-            <EmptyState title="No matching findings">
+            <EmptyState title="No matching findings" noResults={findings.length > 0 && (validatedOnly || openClosed !== "open" || Boolean(query) || severity !== "all")}>
               {validatedOnly && !query && severity === "all"
                 ? "No validated findings here. Turn off Validated to see uncertain ones."
                 : openClosed === "open" && !query && severity === "all"
@@ -472,7 +473,7 @@ export function FindingsInbox({
                           ) : (
                             <Tooltip content={item.group.root || item.group.label}>
                               <span className="inbox-project-chip">
-                                {item.group.pentest ? <Globe size={12} /> : <GitHub size={12} />}
+                                {item.group.pentest ? <Globe size={12} /> : <ProjectIcon root={item.group.root} size={12} />}
                                 <span className="truncate">{item.group.label}</span>
                               </span>
                             </Tooltip>

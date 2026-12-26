@@ -356,8 +356,8 @@ function engagementFromArgs(a: Record<string, unknown>, d: Settings["pentestDefa
   const input: EngagementInput = {
     name: String(a.name), description: String(a.description), targetUrl: String(a.target_url), scope,
     authorization: { authorizedBy: String(a.authorized_by), reference: String(a.reference), confirmed: true },
-    rules: { destructive: Boolean(a.destructive), scanners: true, acceptInvalidTls: false, maxRequestsPerSecond: Number(a.max_requests_per_second) || d.maxRequestsPerSecond || 20, notes: "" },
-    budget: { minutes: Number(a.budget_minutes) || d.minutes || 120, usd: Number(a.budget_usd) || d.usd || 200 },
+    rules: { destructive: Boolean(a.destructive), scanners: true, acceptInvalidTls: true, maxRequestsPerSecond: Number(a.max_requests_per_second) || d.maxRequestsPerSecond || 20, notes: "" },
+    budget: { minutes: Number(a.budget_minutes) || d.minutes || 480, usd: Number(a.budget_usd) || d.usd || 1000 },
     ...(d.poc ? { poc: d.poc } : {}),
   };
   const parsed = engagementInputSchema.safeParse(input);
