@@ -257,7 +257,7 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
 
   if (chatId) {
     return (
-      <section className="page home-chat">
+      <section className="page geist-page home-chat">
         <header className="home-chat-header">
           <h1 className="truncate">{chat?.title ?? ""}</h1>
           <div className="actions">
@@ -280,7 +280,7 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
 
 
   return (
-    <section className="page home-page">
+    <section className="page geist-page home-page">
       <div className="home-brand" aria-label="OpenHack">
         <GroundMark size={16} />
         <span>OpenHack</span>

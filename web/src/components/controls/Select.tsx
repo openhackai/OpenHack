@@ -1,6 +1,6 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
-import type { ReactNode } from "react";
-import { Check, ChevronDown } from "../nucleo-icons";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Search } from "../nucleo-icons";
 
 export interface SelectOption {
   value: string;
@@ -21,6 +21,7 @@ export interface SelectProps {
   name?: string;
   disabled?: boolean;
   required?: boolean;
+  searchable?: boolean;
   "aria-label"?: string;
   "aria-describedby"?: string;
   "aria-invalid"?: boolean;
@@ -37,8 +38,23 @@ export function Select({
   name,
   disabled,
   required,
+  searchable = false,
   ...aria
 }: SelectProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [popupSide, setPopupSide] = useState<"top" | "bottom">("bottom");
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const focus = window.setTimeout(() => searchRef.current?.focus(), 0);
+    return () => window.clearTimeout(focus);
+  }, [open]);
+  const needle = query.trim().toLowerCase();
+  const visibleOptions = searchable && needle
+    ? options.filter((option) => `${option.label} ${option.detail ?? ""} ${option.value}`.toLowerCase().includes(needle))
+    : options;
   return (
     <BaseSelect.Root
       value={value}
@@ -50,8 +66,21 @@ export function Select({
       name={name}
       disabled={disabled}
       required={required}
+      open={searchable ? open : undefined}
+      onOpenChange={searchable ? (next) => {
+        if (next && triggerRef.current) {
+          const rect = triggerRef.current.getBoundingClientRect();
+          const expectedHeight = Math.min(options.length * 36, 320) + 64;
+          const below = window.innerHeight - rect.bottom - 12;
+          const above = rect.top - 12;
+          setPopupSide(below < expectedHeight && above > below ? "top" : "bottom");
+        }
+        setOpen(next);
+        if (!next) setQuery("");
+      } : undefined}
     >
       <BaseSelect.Trigger
+        ref={triggerRef}
         className={`control-field select-trigger ${className}`}
         {...aria}
       >
@@ -68,13 +97,42 @@ export function Select({
       <BaseSelect.Portal>
         <BaseSelect.Positioner
           className="select-positioner"
+          side={searchable ? popupSide : undefined}
+          collisionAvoidance={searchable ? { side: "none", align: "shift", fallbackAxisSide: "none" } : undefined}
           sideOffset={6}
           alignItemWithTrigger={false}
           align="start"
         >
           <BaseSelect.Popup className="select-popup">
+            {searchable && (
+              <label className="select-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  ref={searchRef}
+                  className="select-search-input"
+                  type="search"
+                  aria-label={`Search ${/provider/i.test(aria["aria-label"] ?? "") ? "providers" : "models"}`}
+                  placeholder={/provider/i.test(aria["aria-label"] ?? "") ? "Search providers..." : "Search models..."}
+                  value={query}
+                  autoFocus
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") return;
+                    event.stopPropagation();
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (visibleOptions[0]) {
+                        onValueChange(visibleOptions[0].value);
+                        setOpen(false);
+                        setQuery("");
+                      }
+                    }
+                  }}
+                />
+              </label>
+            )}
             <BaseSelect.List className="select-list">
-              {options.map((option) => (
+              {visibleOptions.map((option) => (
                 <BaseSelect.Item
                   key={option.value}
                   value={option.value}
@@ -88,6 +146,7 @@ export function Select({
                   </BaseSelect.ItemIndicator>
                 </BaseSelect.Item>
               ))}
+              {searchable && !visibleOptions.length && <div className="select-search-empty">No matching options</div>}
             </BaseSelect.List>
           </BaseSelect.Popup>
         </BaseSelect.Positioner>

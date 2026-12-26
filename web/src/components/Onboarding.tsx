@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { Button, Input } from "./controls";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, Play, Plus, RefreshCw, Search } from "./nucleo-icons";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, PlayFill, Plus, RefreshCw, Search } from "./nucleo-icons";
 import { BrandMark, ProviderIcon, ProviderMark } from "./provider-icons";
 import { ErrorBanner, GroundMark, Loading } from "./ui";
 import {
@@ -1045,7 +1045,7 @@ export function Onboarding({
             </Button>
             {/* A provider's card has its own Connect; once it is connected, Continue returns here. */}
             {!(step === 0 && selected && !status?.ready) && <Button className="button primary" type="submit" disabled={!canContinue}>
-              {step === 3 && <Play size={12} />}
+              {step === 3 && <PlayFill size={12} />}
               {busy ? "Working…" : step === 3 ? "Start first scan" : "Continue"}
             </Button>}
           </div>

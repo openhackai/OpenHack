@@ -107,6 +107,28 @@ input[type="search"]::-webkit-search-decoration {
   overscroll-behavior: contain;
   outline: none;
 }
+.select-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--fg-3);
+}
+.select-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+.select-search-input::placeholder { color: var(--fg-3); }
+.select-search-input:focus-visible { outline: none; }
+.select-search-empty { padding: 10px; color: var(--fg-3); }
 .select-item {
   position: relative;
   display: flex;
@@ -171,17 +193,18 @@ input[type="search"]::-webkit-search-decoration {
   gap: 8px;
   cursor: pointer;
 }
-/* Switch dimensions and colors match the OpenHack v2 Settings toggle. */
+/* A wide white pill that slides over the track; the same pill in light and dark. */
 .control-switch {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  width: 38px;
+  width: 50px;
   height: 22px;
   padding: 2px;
   border: 0;
   border-radius: 999px;
-  background: light-dark(#e5e5e5, #2a2a2a);
+  background: light-dark(#e9e9e9, #46454a);
+  box-shadow: inset 0 0 0 1px light-dark(#0000000f, transparent);
   cursor: pointer;
   transition: background-color 150ms ease;
 }
@@ -191,20 +214,18 @@ input[type="search"]::-webkit-search-decoration {
 }
 .switch-thumb {
   flex-shrink: 0;
-  width: 18px;
+  width: 29px;
   height: 18px;
   border-radius: 999px;
-  background: light-dark(#fff, #8a8a8a);
-  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 20%), transparent);
+  background: #fff;
+  box-shadow: 1px 1px 3px #00000059;
   transition: transform 150ms ease;
 }
 .control-switch[data-checked] {
-  background: #34c759;
+  background: #43b548;
 }
 .control-switch[data-checked] .switch-thumb {
-  transform: translateX(16px);
-  border: 1.5px solid #fff;
-  background: #e9f7ee;
+  transform: translateX(17px);
   box-shadow: -1px 1px 3px #00000059;
 }
 @media (prefers-reduced-motion: reduce) {

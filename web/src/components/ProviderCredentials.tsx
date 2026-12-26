@@ -98,7 +98,7 @@ export function ProviderCredentials({
   return (
     <>
       {savedKey && (
-        <Button className="button" disabled={disabled || busy} onClick={() => open("remove")}>
+        <Button className="button tone-danger-text" disabled={disabled || busy} onClick={() => open("remove")}>
           Remove key
         </Button>
       )}
