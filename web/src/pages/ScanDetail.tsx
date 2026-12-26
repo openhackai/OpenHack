@@ -406,7 +406,7 @@ export function ScanDetail({
   findingId?: string;
   busy: boolean;
   error: string | null;
-  onAction: (action: "resume" | "cancel") => void;
+  onAction: (action: "resume" | "cancel" | "recheck") => void;
   onRefresh: () => Promise<void>;
 }) {
   const { records, reload, error: findingsError } = useScanFindings(scan);
@@ -544,6 +544,10 @@ export function ScanDetail({
               : "The provider is rate-limiting this scan. OpenHack reduced concurrency and is retrying."}{" "}
             Next retry: {dateTime(scan.providerWait.retryAt)} with {scan.providerWait.agents} {scan.providerWait.agents === 1 ? "agent" : "agents"}.
           </span>
+          <Button className="button" disabled={busy} onClick={() => onAction("recheck")}>
+            <RefreshCw size={12} />
+            Recheck now
+          </Button>
         </div>
       )}
       {scan.paused?.reason === "credits" && !scan.paused.billingSetup && scan.state !== "running" && (

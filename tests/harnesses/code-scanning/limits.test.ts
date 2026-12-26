@@ -3,10 +3,10 @@ import { test, expect } from "bun:test";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
+import { newReport, scan, ScanControl } from "../../../src/harnesses/code-scanning/scanner";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import type { AgentClient, AgentOptions } from "../../../src/harnesses/code-scanning/openai";
-import { ProviderStopError } from "../../../src/providers/cli-protocol";
+import { ProviderStopError, RateLimitError } from "../../../src/providers/cli-protocol";
 import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
 
@@ -54,6 +54,31 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
     expect(report.execution!.events.some(e => e.text.includes("rate-limiting"))).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
+
+test("a long provider reset is checked within a minute and Recheck wakes the waiting task", async () => {
+  const root = await project(4);
+  try {
+    let ready = false;
+    let signalWaiting!: () => void;
+    const waiting = new Promise<void>(resolve => { signalWaiting = resolve; });
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      if (!ready) throw new RateLimitError(12 * 60 * 60 * 1000);
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    const report = newReport(root, "test");
+    const control = new ScanControl();
+    const running = scan({report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 1,
+      control, signal: AbortSignal.timeout(15_000), onChange() { if (report.providerWait) signalWaiting(); }});
+    await waiting;
+    expect(new Date(report.providerWait!.retryAt).getTime() - Date.now()).toBeLessThanOrEqual(60_000);
+    ready = true;
+    control.recheck();
+    await running;
+    expect(report.state).toBe("complete");
+    expect(report.providerWait).toBeUndefined();
+    expect(report.execution!.events.some(event => event.text.includes("Checking the provider again now"))).toBe(true);
+  } finally { await rm(root, {recursive: true, force: true}); }
+}, 20_000);
 
 test("a permanent provider refusal stops with an actionable reason and keeps the checkpoint", async () => {
   const root = await project(4);

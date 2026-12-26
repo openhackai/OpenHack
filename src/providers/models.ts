@@ -217,6 +217,7 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
   const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
+  const gemini = endpointHost(endpoint) === "generativelanguage.googleapis.com" && new URL(endpoint.baseUrl).pathname.replace(/\/$/, "") === "/v1beta/openai";
   const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
@@ -226,6 +227,18 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   const body = z.union([z.object({ data: z.array(model) }), z.array(model)]).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
   const listed = Array.isArray(body.data) ? body.data : body.data.data;
+  if (gemini) {
+    // Google's OpenAI-compatible catalog prefixes IDs with `models/`, while
+    // Chat Completions takes the bare Gemini ID. The catalog also includes
+    // image, speech, embedding and other models that cannot review source.
+    const nonChat = /(?:image|audio|live|transcribe|tts|embedding|decision|banana|robotics|computer-use|omni)/;
+    return listed.flatMap(item => {
+      const id = item.id.replace(/^models\//, "");
+      return id.startsWith("gemini-") && !nonChat.test(id)
+        ? [{ id, label: item.display_name || id }]
+        : [];
+    }).sort((a, b) => Number(b.id === "gemini-4-neon") - Number(a.id === "gemini-4-neon") || a.id.localeCompare(b.id));
+  }
   if (aimlapi) {
     // Catalog rows for other API types can have different metadata shapes. Inspect
     // each chat row independently so one malformed entry cannot hide the list.

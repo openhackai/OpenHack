@@ -71,6 +71,7 @@ export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpo
   const endpoint = endpoints.find((item) => item.id === customRefId(ref));
   if (!endpoint) return false;
   const host = new URL(endpoint.baseUrl).hostname.replace(/\.$/, "");
+  if (host === "generativelanguage.googleapis.com") return false;
   return !["together.xyz", "fireworks.ai", "perplexity.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 

@@ -526,6 +526,14 @@ export class LocalWorkspace {
     active.abort.abort(new Error("Scan cancelled by the user."));
     return structuredClone(await active.done);
   }
+  async recheckScan(id: string): Promise<Report> {
+    const active = this.active.get(id);
+    if (!active || active.report.state !== "running" || !active.report.providerWait) {
+      throw new Error("This scan is not waiting for a provider.");
+    }
+    active.control.recheck();
+    return structuredClone(active.report);
+  }
   async shutdown(): Promise<void> {
     this.closing = true;
     await this.operations;

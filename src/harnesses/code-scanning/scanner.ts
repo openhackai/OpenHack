@@ -96,8 +96,21 @@ export function newReport(root: string, model: string): Report {
 export class ScanControl {
   paused = false;
   private waiters = new Set<() => void>();
+  private recheckWaiters = new Set<() => void>();
+  private recheckPending = false;
   pause() { this.paused = true; }
   resume() { this.paused = false; for (const wake of this.waiters) wake(); this.waiters.clear(); }
+  recheck() { this.recheckPending = true; for (const wake of this.recheckWaiters) wake(); }
+  takeRecheck() { const pending = this.recheckPending; this.recheckPending = false; return pending; }
+  waitForRecheck(signal: AbortSignal): Promise<void> {
+    if (this.recheckPending || signal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const cleanup = () => { this.recheckWaiters.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+      const wake = () => cleanup();
+      this.recheckWaiters.add(wake); signal.addEventListener("abort", wake, { once: true });
+      if (this.recheckPending || signal.aborted) wake();
+    });
+  }
   async wait(signal: AbortSignal) {
     signal.throwIfAborted();
     while (this.paused) await new Promise<void>((resolve, reject) => {
@@ -127,17 +140,17 @@ export interface ScanLimits {
   prices?: { input: number; cachedInput: number; output: number };
   /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
-  /** Maximum wait between retries for a persistent throttle (2 minutes). */
+  /** Maximum wait between retries for a persistent throttle (1 minute). */
   maxRetryDelayMs?: number;
   /** Wait before retrying a task that failed for a non-rate-limit reason, drained behind current work (2 seconds). */
   transientRetryDelayMs?: number;
 }
 
 const isRateLimit = (error: unknown) => error instanceof RateLimitError || /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
-/** The wait a rate-limit error carries (a provider's Retry-After, set on RateLimitError), in ms, if positive and sane. */
+/** Recheck at least once a minute even if a provider advertises a much later reset. */
 const retryAfterFromError = (error: unknown): number | undefined => {
   const value = (error as { retryAfterMs?: unknown })?.retryAfterMs;
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 600_000) : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 60_000) : undefined;
 };
 /**
  * Whether a task failure is worth retrying within the run. Deterministic failures — an isolation or native-tool stop
@@ -148,8 +161,10 @@ const retryAfterFromError = (error: unknown): number | undefined => {
 const nonRetryable = /isolation|native tool|attempted a native|exposed native|connected external|conflicting native|ran a hook|unsupported event|required scanner isolation flags|exceeded its (?:source-)?tool budget|exhausted its source-tool budget|correction limit|invalid source-tool arguments|requested invalid|exceeded its limit|context exceeded/i;
 const retryableFailure = (error: unknown) => { const message = error instanceof Error ? error.message : String(error); return !(error instanceof ProviderStopError) && !nonRetryable.test(message) && !isRateLimit(error); };
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
-  const timer = setTimeout(resolve, ms);
-  signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener("abort", done, { once: true });
+  if (signal.aborted) done();
 });
 
 export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
@@ -504,7 +519,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           rateRetries.set(task.id, retries + 1);
           task.state = "queued";
           const asked = retryAfterFromError(error);
-          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 120_000);
+          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 60_000, 60_000);
           slots = Math.max(1, Math.floor(slots / 2)); calm = 0;
           resumeAt = Math.max(resumeAt, Date.now() + wait);
           const reason = error instanceof RateLimitError ? error.reason : "rate_limit";
@@ -535,6 +550,10 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     try {
       while (!signal.aborted && !fatal) {
         await control.wait(signal);
+        if (report.providerWait && control.takeRecheck()) {
+          resumeAt = 0;
+          event("coordinator", "Checking the provider again now.");
+        }
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
         while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
@@ -551,7 +570,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         const waiting = !spendStop && queue.length > 0 && Date.now() < resumeAt;
         if (!active.size && !waiting) break;
         // A rate-limit pause ends on its own even while agents are still working.
-        await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), signal)] : [])]);
+        const recheckAbort = new AbortController();
+        const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
+        try {
+          await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), retrySignal), control.waitForRecheck(retrySignal)] : [])]);
+        } finally { recheckAbort.abort(); }
       }
     } finally { await Promise.all(active); }
     signal.throwIfAborted();
@@ -603,12 +626,16 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             break;
           }
           comparisonRetries++;
-          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 120_000);
+          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 60_000, 60_000);
           report.providerWait = {reason: error instanceof RateLimitError ? error.reason : "rate_limit", retryAt: new Date(Date.now() + wait).toISOString(), agents: 1};
           report.phase = "Waiting for provider";
           event("coordinator", `Finding comparison is waiting for the provider. Retrying in ${Math.round(wait / 1000)}s.`, "warning");
           await save();
-          await pause(wait, signal);
+          const recheckAbort = new AbortController();
+          const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
+          try { await Promise.race([pause(wait, retrySignal), control.waitForRecheck(retrySignal)]); }
+          finally { recheckAbort.abort(); }
+          control.takeRecheck();
           signal.throwIfAborted();
           report.providerWait = undefined;
           report.phase = "Comparing findings";

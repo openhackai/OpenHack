@@ -273,6 +273,34 @@ test("Perplexity Orchestrator preset lists models from the Orchestrator endpoint
   expect(models).toEqual([{ id: "perplexity/glm-5.3-flash", label: "perplexity/glm-5.3-flash" }]);
 });
 
+test("Google Gemini preset uses the OpenAI-compatible endpoint and official mark", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { BrandMark } = await import("../../web/src/components/provider-icons");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { readFile } = await import("node:fs/promises");
+  const preset = PROVIDER_PRESETS.find((item) => item.key === "gemini");
+  expect(preset?.baseUrl).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
+  expect(presetForUrl("https://GENERATIVELANGUAGE.GOOGLEAPIS.COM/v1beta/openai/")?.key).toBe("gemini");
+  const endpoint = { id: "g", name: "Google Gemini", baseUrl: preset!.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:g", { endpoint, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/openai/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [
+      { id: "models/gemini-2.5-flash-image" },
+      { id: "models/gemini-4-neon", display_name: "Gemini 4 Neon" },
+      { id: "models/gemini-3.8-flash" },
+      { id: "models/gemini-embedding-001" },
+    ] });
+  } });
+  expect(models).toEqual([
+    { id: "gemini-4-neon", label: "Gemini 4 Neon" },
+    { id: "gemini-3.8-flash", label: "gemini-3.8-flash" },
+  ]);
+  expect(renderToStaticMarkup(createElement(BrandMark, { brand: "gemini" }))).toContain('href="/gemini.svg"');
+  expect(await readFile(new URL("../../web/public/gemini.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 65 65"');
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };

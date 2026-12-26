@@ -22,7 +22,7 @@ import type { Updater } from "../core/updates";
 
 export type DashboardWorkspace = Pick<LocalWorkspace,
   "getSettings" | "updateSettings" | "listScans" | "getScan" | "listFindings" | "listScanFindings" |
-  "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
+  "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" | "recheckScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
 > & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
@@ -87,7 +87,7 @@ function errorStatus(error: Error): number {
   if (/action already ran|action was cancelled|action is no longer available|wait for the answer to finish/i.test(error.message)) return 409;
   if (/Docker is not running|Docker is not installed|Install Docker|engine is missing|Stop the running pentest/i.test(error.message)) return 409;
   if (/shutting down/i.test(error.message)) return 503;
-  if (/already running|already complete|another process|scan lock|currently running|not running|no resumable checkpoint|storage is busy/i.test(error.message)) return 409;
+  if (/already running|already complete|another process|scan lock|currently running|not running|not waiting|no resumable checkpoint|storage is busy/i.test(error.message)) return 409;
   if (/invalid|must |requires?|cannot |can't |not a directory|no folder at|ENOENT|not resumable|API.key|no source/i.test(error.message)) return 400;
   return 500;
 }
@@ -168,7 +168,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (method !== "GET") throw new HttpError(405, "Method not allowed.");
           return json({ findings: await workspace.listScanFindings(routeId(decodeURIComponent(scanFindingsRoute[1]!))) });
         }
-        const scanRoute = path.match(/^\/api\/scans\/([^/]+)(?:\/(resume|cancel))?$/);
+        const scanRoute = path.match(/^\/api\/scans\/([^/]+)(?:\/(resume|cancel|recheck))?$/);
         if (scanRoute) {
           const id = routeId(decodeURIComponent(scanRoute[1]!));
           const action = scanRoute[2];
@@ -177,6 +177,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             const input = await body(request);
             if (action === "resume") return json({ scan: await workspace.resumeScan(id, resumeSchema.parse(input)) }, 202);
             z.object({}).strict().parse(input);
+            if (action === "recheck") return json({ scan: await workspace.recheckScan(id) }, 202);
             return json({ scan: await workspace.cancelScan(id) });
           }
           throw new HttpError(405, "Method not allowed.");
