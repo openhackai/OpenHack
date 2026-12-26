@@ -152,15 +152,74 @@ test("a saved per-scan fallback finishes refused source reviews without repeatin
   const finished = await app.waitForScan(started.id);
   expect(finished.state).toBe("complete");
   expect(finished.fallbackUsed).toBe(true);
-  expect(finished.primaryProvider).toBe("openai");
-  expect(finished.primaryModel).toBe("primary-model");
-  expect(finished.provider).toBe("anthropic");
-  expect(finished.model).toBe("fallback-model");
+  expect(finished.provider).toBe("openai");
+  expect(finished.model).toBe("primary-model");
   expect(finished.fallback).toEqual({provider: "anthropic", model: "fallback-model"});
   expect(calls.filter(call => call.name === "Recon")).toHaveLength(1);
   expect(calls.some(call => call.model === "hunter-model")).toBe(true);
   expect(calls.some(call => call.provider === "anthropic" && call.model === "fallback-model" && call.name !== "Recon")).toBe(true);
   expect((await new Store(project, home).latest(started.id)).fallbackUsed).toBe(true);
+});
+
+const refusal = (prompt: string) => ({findings: [], reviews: reviewed(prompt).map(review => ({
+  ...review, status: "unreviewed", defect: "none", reason: "I cannot perform targeted vulnerability discovery against this application.",
+}))});
+
+test("the fallback reviews source only: roles without their own model stay on the primary provider", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.(); options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({verdict: "validated", severity: "high", reason: "Read fixture source"});
+    if (options.name === "Proof of concept") return options.schema.parse({possible: false, reason: "No safe local demonstration", language: "bash", prerequisites: "", script: "", expected: ""});
+    if (settings.provider === "openai") return options.schema.parse(refusal(options.prompt));
+    return options.schema.parse(withReviews({findings: [candidate]}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels: {judge: {provider: "morph", model: "judge-model"}}, fallback: {provider: "anthropic", model: "fallback-model"}});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.fallbackUsed).toBe(true);
+  expect(finished.findings).toHaveLength(1);
+  const usedBy = (role: string) => [...new Set(finished.execution!.tasks.filter(task => task.role === role && task.state === "complete").map(task => `${task.provider}/${task.model}`))];
+  expect(usedBy("research")).toContain("anthropic/fallback-model");
+  for (const role of ["advocate", "validator", "proof"]) expect(usedBy(role)).toEqual(["openai/primary-model"]);
+  expect(usedBy("judge")).toEqual(["morph/judge-model"]);
+  for (const name of ["Advocacy", "Validation", "Proof of concept"]) {
+    expect(calls.filter(call => call.name === name).map(call => call.provider)).toEqual(["openai"]);
+  }
+});
+
+test("the fallback spends what is left of the scan's limit, and a manual resume starts a new allowance", async () => {
+  const {home, project} = await fixture();
+  // One dollar per input token, so each call's cost is its token count.
+  const prices = {input: 1_000_000, cachedInput: 1_000_000, output: 0};
+  let fallbackCalls = 0;
+  const app = new LocalWorkspace({home, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0, spendUsd: 50, prices, rolePrices: {research: prices}},
+    clientFactory: settings => ({async run(options) {
+      await options.beforeRequest?.(); options.onFinish?.("completed");
+      if (options.name === "Recon") { options.onUsage(49, 0); return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []}); }
+      if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({verdict: "validated", severity: "high", reason: "Read fixture source"});
+      if (options.name === "Proof of concept") return options.schema.parse({possible: false, reason: "No safe local demonstration", language: "bash", prerequisites: "", script: "", expected: ""});
+      if (settings.provider === "openai") return options.schema.parse(refusal(options.prompt));
+      fallbackCalls++; options.onUsage(1, 0);
+      return options.schema.parse(withReviews({findings: [candidate]}, options.prompt));
+    }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", workers: 1, fallback: {provider: "anthropic", model: "fallback-model"}});
+  const paused = await app.waitForScan(started.id);
+  expect(fallbackCalls).toBe(1);
+  expect(paused.autoResumeSpentUsd).toBe(50);
+  expect(paused.state).toBe("partial");
+  expect(paused.paused).toEqual({reason: "spend", limitUsd: 50});
+
+  await app.resumeScan(started.id);
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.autoResumeSpentUsd).toBe(finished.usage.costUsd! - 50);
+  expect(finished.autoResumeSpentUsd).toBeLessThan(50);
 });
 
 test("only confirmed insufficient credits pause a scan and manual resume continues its checkpoint", async () => {

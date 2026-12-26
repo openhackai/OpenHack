@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type ScanRole } from "./types";
+import { activeRoleModels, reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type ScanRole } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority, isModelGuardrailReview } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -172,7 +172,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 export async function scan(options: { report: Report; store: Store; client: AgentClient; roleClients?: Partial<Record<ScanRole, AgentClient>>; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
-  const limits = options.limits ?? {};
+  const limits = options.limits ?? {}, roleModels = activeRoleModels(report);
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = limits.autoResume ? (report.autoResumeSpentUsd ?? 0) : 0;
@@ -186,13 +186,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const transientRetries = new Map<string, number>();
   // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
   // stays unknown: adding only the new requests would show part of the cost as the whole.
-  const allPricesKnown = !!limits.prices && Object.keys(report.roleModels ?? {}).every(role =>
-    (report.fallbackUsed && role === "research") || !!limits.rolePrices?.[role as ScanRole]);
+  const allPricesKnown = !!limits.prices && Object.keys(roleModels).every(role =>
+    !!limits.rolePrices?.[role as ScanRole]);
   // Keep an earlier estimate on an unpriced Resume, as before. New multi-model scans
   // only show a total when every configured model has published prices.
   const costKnown = report.usage.costUsd !== undefined || (report.usage.requests === 0 && allPricesKnown);
   const charge = (input: number, output: number, cached: number, role: ScanRole) => {
-    const prices = report.roleModels?.[role] && !(report.fallbackUsed && role === "research") ? limits.rolePrices?.[role] : limits.prices;
+    const prices = roleModels[role] ? limits.rolePrices?.[role] : limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     // Total cost spans manual resumes; the automatic chain has its own allowance counter.
@@ -399,10 +399,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const selected = report.fallbackUsed && task.role === "research" ? undefined : report.roleModels?.[task.role];
-      const taskModel = selected ?? {provider: report.provider ?? "openai", model: report.model};
+      const taskModel = roleModels[task.role] ?? {provider: report.provider ?? "openai", model: report.model};
       task.provider = taskModel.provider; task.model = taskModel.model;
-      const roleClient = report.fallbackUsed && task.role === "research" ? client : options.roleClients?.[task.role] ?? client;
+      const roleClient = options.roleClients?.[task.role] ?? client;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>, segments = assignedSegments) => roleClient.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, segments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(segments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(segments)}\n\nAssigned review keys: ${JSON.stringify(segments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of segments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },

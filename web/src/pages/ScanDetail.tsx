@@ -367,7 +367,6 @@ function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
   const providerName = useProviderName(provider);
   const fallbackProviderName = useProviderName((scan.fallback?.provider ?? "openai") as ProviderRef);
-  const primaryProviderName = useProviderName((scan.primaryProvider ?? "openai") as ProviderRef);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -407,7 +406,6 @@ function Overview({ scan }: { scan: Report }) {
           {scan.fallback && <Fact label="Fallback">
             <span>{scan.fallbackUsed ? "Used" : "Ready"} · {fallbackProviderName} · <code>{scan.fallback.model}</code></span>
           </Fact>}
-          {scan.fallbackUsed && scan.primaryModel && <Fact label="Initial model">{primaryProviderName} · <code>{scan.primaryModel}</code></Fact>}
           {scanRoles.map(role => {
             const choice = scan.roleModels?.[role];
             return choice && <Fact key={role} label={`${{planner: "Recon", research: "Source hunter", advocate: "Advocate", validator: "Validator", judge: "Judge", proof: "Proof writer"}[role]} model`}>

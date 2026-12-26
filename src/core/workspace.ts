@@ -11,7 +11,7 @@ import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } fr
 /** A scan's spend limit when Settings has none. */
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
-import { scanRoles, stateFor, type Report, type ScanRole, type ScanRoleModels } from "../harnesses/code-scanning/types";
+import { activeRoleModels, scanRoles, stateFor, type Report, type ScanRole, type ScanRoleModels } from "../harnesses/code-scanning/types";
 import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
 import { coverageSummary } from "../harnesses/code-scanning/coverage";
 import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
@@ -454,39 +454,29 @@ export class LocalWorkspace {
       if (report.state === "complete") throw new Error("This scan is already complete. Start a new scan to review changes.");
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
       if (valid.fallback && (!report.fallback || report.fallbackUsed || report.state !== "partial" || coverageSummary(report).guardrail === 0)) throw new Error("No model guardrail fallback is available for this scan.");
-      const choice = valid.fallback ? report.fallback! : {provider: report.provider ?? "openai", model: report.model};
-      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: choice.provider, model: choice.model, reasoning: valid.fallback ? undefined : report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
       const credentials = await readCredentials(this.home);
-      const fallbackActive = valid.fallback === true || report.fallbackUsed === true;
-      const clients = await this.scanClients(settings, report.roleModels, credentials, fallbackActive);
-      if (valid.fallback) {
-        report.primaryProvider = report.provider ?? "openai";
-        report.primaryModel = report.model;
-        report.provider = settings.provider;
-        report.model = settings.model;
-        report.fallbackUsed = true;
-        report.execution.reasoning = undefined;
-      }
+      // The fallback takes over source review only. Every other role keeps the provider the user chose for it.
+      const roleModels = activeRoleModels({...report, fallbackUsed: valid.fallback || report.fallbackUsed});
+      const clients = await this.scanClients(settings, roleModels, credentials);
+      if (valid.fallback) report.fallbackUsed = true;
       report.execution.steps = settings.steps;
       // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
-      report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
-      if (!valid.auto) report.autoResumeSpentUsd = 0;
+      // The fallback starts without the user, so it stays inside the allowance the scan already has.
+      const automatic = valid.auto === true || valid.fallback === true;
+      if (!valid.fallback) report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
+      if (!automatic) report.autoResumeSpentUsd = 0;
       report.state = "running"; report.phase = valid.fallback ? "Resuming with fallback model" : valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
-      this.launch(report, settings, clients.client, {...await this.scanLimits(settings, report.roleModels, fallbackActive), autoResume: valid.auto === true}, valid.auto === true || valid.fallback === true, clients.roleClients);
+      this.launch(report, settings, clients.client, {...await this.scanLimits(settings, roleModels), autoResume: automatic}, automatic, clients.roleClients);
       return structuredClone(report);
     });
   }
-  /**
-   * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
-   * get at most 8 at once; the spend limit applies where the model's prices are known.
-   */
-  private async scanClients(settings: Settings, roleModels: ScanRoleModels | undefined, credentials: ApiCredentials, fallbackActive = false) {
+  private async scanClients(settings: Settings, roleModels: ScanRoleModels | undefined, credentials: ApiCredentials) {
     if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
     const saved = effectiveCredentials(credentials);
     const client = this.clientFactory(settings, saved);
     const roleClients: Partial<Record<ScanRole, AgentClient>> = {};
     for (const role of scanRoles) {
-      if (fallbackActive && role === "research") continue;
       const choice = roleModels?.[role];
       if (!choice) continue;
       this.requireModel(choice.provider, choice.model, settings);
@@ -496,8 +486,12 @@ export class LocalWorkspace {
     }
     return {client, roleClients};
   }
-  private async scanLimits(settings: Settings, roleModels?: ScanRoleModels, fallbackActive = false): Promise<ScanLimits> {
-    const choices = [{provider: settings.provider, model: settings.model}, ...scanRoles.flatMap(role => roleModels?.[role] && !(fallbackActive && role === "research") ? [roleModels[role]!] : [])];
+  /**
+   * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
+   * get at most 8 at once; the spend limit applies where the model's prices are known.
+   */
+  private async scanLimits(settings: Settings, roleModels?: ScanRoleModels): Promise<ScanLimits> {
+    const choices = [{provider: settings.provider, model: settings.model}, ...scanRoles.flatMap(role => roleModels?.[role] ? [roleModels[role]!] : [])];
     const cli = choices.some(choice => choice.provider === "codex" || choice.provider === "claude-code");
     const catalog = choices.some(choice => choice.provider === "morph")
       ? (this.checkProvider ? morphCatalog().catch(() => []) : Promise.resolve([])) : undefined;
@@ -513,7 +507,6 @@ export class LocalWorkspace {
     const prices = await priceFor(settings.provider, settings.model);
     const rolePrices: ScanLimits["rolePrices"] = {};
     for (const role of scanRoles) {
-      if (fallbackActive && role === "research") continue;
       const choice = roleModels?.[role];
       if (choice) rolePrices[role] = await priceFor(choice.provider, choice.model);
     }

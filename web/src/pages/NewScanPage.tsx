@@ -50,7 +50,7 @@ export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0]) => { wi
 export const unavailableTogetherModel = (scan: Report) => !!scan.error?.startsWith("Together AI HTTP 404.");
 export const openScanAgain = (scan: Report) => {
   const unavailableModel = unavailableTogetherModel(scan);
-  openNewScan({ path: scan.root, provider: scan.primaryProvider ?? scan.provider, model: unavailableModel ? undefined : scan.primaryModel ?? scan.model, fallback: scan.fallback, roleModels: scan.roleModels, again: true, unavailableModel });
+  openNewScan({ path: scan.root, provider: scan.provider, model: unavailableModel ? undefined : scan.model, fallback: scan.fallback, roleModels: scan.roleModels, again: true, unavailableModel });
 };
 
 /**
