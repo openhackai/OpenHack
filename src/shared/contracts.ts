@@ -23,7 +23,7 @@ export const settingsSchema = z.object({
   /** Limits a new pentest starts with; each pentest can change its own. Unset fields use the engine's defaults. */
   pentestDefaults: z.object({
     minutes: z.number().min(10).max(480).optional(),
-    usd: z.number().min(0.1).max(1000).optional(),
+    usd: z.number().min(0.1).max(2000).optional(),
     maxRequestsPerSecond: z.number().min(0.1).max(100).optional(),
     /** No longer set from Settings; kept so earlier saved settings still load. */
     reconMinutes: z.number().min(0).max(60).optional(),

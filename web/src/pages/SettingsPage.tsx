@@ -232,7 +232,7 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
  */
 type PentestDefaults = NonNullable<SettingsView["pentestDefaults"]>;
 /** What a new pentest and a scan get when Settings leaves a limit unset. */
-const PENTEST_FALLBACK = { minutes: 120, usd: 200, maxRequestsPerSecond: 20 };
+const PENTEST_FALLBACK = { minutes: 480, usd: 2000, maxRequestsPerSecond: 100 };
 const SCAN_SPEND_FALLBACK = 50;
 
 /** One limit: a whole or decimal number, saved a moment after it stops changing and only when it is in range. */
@@ -315,7 +315,7 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
         </div>
         <div className="settings-rows">
           <LimitRow title="Max time" desc="The whole run: mapping, testing, and checking and proving findings. From 10 minutes to 8 hours." value={pentest.minutes} min={10} max={480} step={10} suffix="min" onSave={(minutes) => setPentest({ minutes })} />
-          <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $1,000." value={pentest.usd} min={0.1} max={1000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
+          <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $2,000." value={pentest.usd} min={0.1} max={2000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
           <LimitRow title="Max requests per second" desc="The most traffic sent to the target. From 0.1 to 100." value={pentest.maxRequestsPerSecond} min={0.1} max={100} step={1} digits={1} suffix="per second" onSave={(maxRequestsPerSecond) => setPentest({ maxRequestsPerSecond })} />
         </div>
       </section>
