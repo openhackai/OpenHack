@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Optional
 
 from .base import BaseAgent
@@ -44,6 +45,21 @@ from openhack.config import settings
 logger = logging.getLogger(__name__)
 
 
+class CoordinatorBudgetExceeded(Exception):
+    """Raised when a coordinator-direct model call would cross a spend/runtime cap.
+
+    Sub-agents run through BaseAgent._agent_loop, which checks the session-wide
+    cap every turn. The coordinator also makes a few model calls of its own
+    (feature extraction, app-specific researcher authoring) that bypass that
+    loop, so they guard themselves and raise this to stop the whole scan once
+    the shared session budget is reached.
+    """
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
     # _RESEARCHER_TASKS removed — now using HARDCODED_RESEARCHERS + manager-written tasks
 
 
@@ -56,6 +72,25 @@ class CoordinatorAgent(BaseAgent):
         self.context: dict = {}
         self.checkpoint_mgr = CheckpointManager(session.id) if settings.checkpoint_enabled else None
         self.resume_from = resume_from
+
+    # ── Session-wide budget guard for coordinator-direct model calls ──────
+    def _budget_reason(self) -> Optional[str]:
+        """Reason string if the coordinator scan has crossed a spend/runtime cap.
+
+        Mirrors BaseAgent._budget_exceeded but keyed off the scan start (set in
+        run_full_scan) so the coordinator's own direct LLM calls — which never
+        pass through _agent_loop — are still bounded by the same session cap.
+        """
+        started = getattr(self, "_loop_started", None)
+        if started is None:
+            return None
+        return self._budget_exceeded(started)
+
+    def _raise_if_over_budget(self) -> None:
+        """Stop the scan before a coordinator-direct model call if over budget."""
+        reason = self._budget_reason()
+        if reason:
+            raise CoordinatorBudgetExceeded(reason)
 
     def get_system_prompt(self, context: dict) -> str:
         detected = context.get("detected_frameworks", [])
@@ -254,6 +289,8 @@ class CoordinatorAgent(BaseAgent):
             "entry_files should list 2-3 likely file paths.\n\n"
             + prompt
         )
+        # Coordinator-direct call bypasses _agent_loop, so guard the cap here.
+        self._raise_if_over_budget()
         response = await llm.chat(
             messages=[Message(role="user", content=full_prompt)],
             tools=[],
@@ -303,6 +340,8 @@ class CoordinatorAgent(BaseAgent):
             "You are a security research manager. Write 2-3 app-specific researcher tasks. "
             "Return ONLY a valid JSON array. No markdown, no code fences.\n\n" + prompt
         )
+        # Coordinator-direct call bypasses _agent_loop, so guard the cap here.
+        self._raise_if_over_budget()
         response = await llm.chat(
             messages=[Message(role="user", content=full_prompt)],
             tools=[],
@@ -410,6 +449,8 @@ class CoordinatorAgent(BaseAgent):
                                 researcher_tasks[idx] = task_def["task"]
                                 logger.info(f"Manager-written researcher {idx}: {task_def.get('name', '?')}")
                                 idx += 1
+                    except CoordinatorBudgetExceeded:
+                        raise
                     except Exception as e:
                         logger.warning(f"Manager agent failed: {e}")
             else:
@@ -454,6 +495,8 @@ class CoordinatorAgent(BaseAgent):
                                 researcher_tasks[idx] = task_def["task"]
                                 logger.info(f"Manager-written researcher {idx}: {task_def.get('name', '?')}")
                                 idx += 1
+                    except CoordinatorBudgetExceeded:
+                        raise
                     except Exception as e:
                         logger.warning(f"Manager agent failed: {e}")
 
@@ -507,6 +550,9 @@ class CoordinatorAgent(BaseAgent):
 
     async def run_full_scan(self) -> dict:
         self.session.status = SessionStatus.RUNNING
+        # Anchor the coordinator's own budget checks to the scan start so its
+        # direct model calls share the same session-wide cap as the agent loops.
+        self._loop_started = time.monotonic()
 
         total_cost = 0.0
         total_tokens = 0
@@ -1096,6 +1142,24 @@ class CoordinatorAgent(BaseAgent):
                 "coverage_data": coverage_data,
             }
 
+        except CoordinatorBudgetExceeded as e:
+            # A coordinator-direct model call crossed the session-wide cap. Stop
+            # the scan cleanly (same stop result/event as the agent loops) rather
+            # than continuing to spend past the budget.
+            reason = e.reason
+            logger.warning(f"[{self.name}] Stopping: {reason}")
+            result = {
+                "error": "Budget exceeded",
+                "detail": reason,
+                "partial_result": "",
+            }
+            self.session.record_event(
+                "agent_loop_stopped",
+                {"reason": "budget_exceeded", **result},
+                agent=self.name,
+            )
+            self.session.status = SessionStatus.FAILED
+            return result
         except Exception as e:
             self.session.status = SessionStatus.FAILED
             logger.debug(f"Scan failed: {e}", exc_info=True)
