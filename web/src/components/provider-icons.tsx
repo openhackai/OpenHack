@@ -112,10 +112,20 @@ export function ProviderIcon({
 
 /** A brand mark for an OpenAI-compatible provider preset (see provider-brand-marks.ts). */
 export function BrandMark({ brand, size = 16, ...props }: Props & { brand: string }) {
+  if (brand === "opencode") return (
+    <svg viewBox="0 0 512 512" width={size} height={size} role="img" aria-label="OpenCode" {...props} style={{ flexShrink: 0, ...props.style }}>
+      <image href="/opencode.svg" width="512" height="512" />
+    </svg>
+  );
+  if (brand === "gemini") return (
+    <svg viewBox="0 0 24 24" width={size} height={size} role="img" aria-label="Google Gemini" {...props} style={{ flexShrink: 0, ...props.style }}>
+      <image href="/gemini.svg" width="24" height="24" />
+    </svg>
+  );
   const mark = brandMarks[brand];
   if (!mark) return <Plug size={size} aria-hidden="true" />;
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" role="img" aria-label={mark.title} {...props} style={{ flexShrink: 0, ...props.style }}>
+    <svg viewBox={mark.viewBox ?? "0 0 24 24"} width={size} height={size} fill="currentColor" fillRule="evenodd" role="img" aria-label={mark.title} {...props} style={{ flexShrink: 0, ...props.style }}>
       {mark.paths.map((path, index) => (
         <path key={index} d={path.d} fill={path.fill} clipRule="evenodd" />
       ))}

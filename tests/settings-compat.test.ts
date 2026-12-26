@@ -40,6 +40,19 @@ test("settings from the early build with one custom provider still load, with it
   } finally { warn.mockRestore(); }
 });
 
+test("an existing OpenCode Go preset displays as OpenCode without changing its endpoint or model", async () => {
+  const id = "9a10b045-7b46-4a47-9a5f-a2bf0f3dce28";
+  const ref = `custom:${id}`;
+  const directory = await home({
+    provider: ref, model: "glm-5.3-fast", models: { [ref]: "glm-5.3-fast" },
+    customEndpoints: [{ id, name: "OpenCode Go", baseUrl: "https://opencode.ai/inference/go/openai/v1", api: "chat_completions", auth: "bearer", header: "" }],
+  });
+  const settings = await new LocalWorkspace({ home: directory }).getConfiguration();
+  expect(settings.customEndpoints?.[0]).toMatchObject({ id, name: "OpenCode", baseUrl: "https://opencode.ai/inference/go/openai/v1" });
+  expect(settings.provider).toBe(ref);
+  expect(settings.model).toBe("glm-5.3-fast");
+});
+
 test("a setting this version does not know, or a value outside its limits, is left out and said once", async () => {
   const directory = await home({ provider: "anthropic", model: "claude-fixture", workers: 5000, steps: 12, port: 7000, futureSetting: { anything: true }, context: 42 });
   const warn = spyOn(console, "error").mockImplementation(() => {});

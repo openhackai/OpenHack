@@ -3,10 +3,10 @@ import { test, expect } from "bun:test";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
+import { newReport, scan, ScanControl } from "../../../src/harnesses/code-scanning/scanner";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import type { AgentClient, AgentOptions } from "../../../src/harnesses/code-scanning/openai";
-import { ProviderStopError } from "../../../src/providers/cli-protocol";
+import { ProviderStopError, RateLimitError } from "../../../src/providers/cli-protocol";
 import { shouldAutoResume } from "../../../src/harnesses/code-scanning/outcome";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
 
@@ -54,6 +54,94 @@ test("a rate-limited agent is retried later instead of failing the scan", async 
     expect(report.execution!.events.some(e => e.text.includes("rate-limiting"))).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
+
+test("a provider recheck stays waiting until a model request succeeds", async () => {
+  const root = await project(4);
+  try {
+    const report = newReport(root, "test");
+    const observed: { waiting: boolean; phase: string }[] = [];
+    let reconAttempts = 0;
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      if (o.name === "Recon") {
+        reconAttempts++;
+        observed.push({ waiting: !!report.providerWait, phase: report.phase });
+        if (reconAttempts < 3) throw new RateLimitError(10);
+        o.onUsage(1, 1);
+        observed.push({ waiting: !!report.providerWait, phase: report.phase });
+      }
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    await scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 1,
+      limits: { retryDelayMs: 10, maxRetryDelayMs: 20 }, signal: AbortSignal.timeout(15_000), onChange() {} });
+    expect(report.state).toBe("complete");
+    expect(observed).toEqual([
+      { waiting: false, phase: "Mapping trust boundaries" },
+      { waiting: true, phase: "Waiting for provider" },
+      { waiting: true, phase: "Waiting for provider" },
+      { waiting: false, phase: "Mapping trust boundaries" },
+    ]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 20_000);
+
+test("an in-flight success does not hide another worker's provider cooldown", async () => {
+  const root = await project(40);
+  try {
+    const report = newReport(root, "test");
+    const control = new ScanControl();
+    let releaseOther!: () => void;
+    const otherHeld = new Promise<void>(resolve => { releaseOther = resolve; });
+    let otherFinished!: () => void;
+    const otherDone = new Promise<void>(resolve => { otherFinished = resolve; });
+    let sawWait!: () => void;
+    const waiting = new Promise<void>(resolve => { sawWait = resolve; });
+    let reviews = 0;
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      if (o.name === "Recon") return o.schema.parse(recon);
+      if (o.name.startsWith("Source review")) {
+        reviews++;
+        if (reviews === 1) throw new RateLimitError(2000);
+        if (reviews === 2) { await otherHeld; otherFinished(); }
+      }
+      return o.schema.parse(withReviews({ findings: [] }, o.prompt));
+    } };
+    const running = scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 2,
+      control, limits: { maxConcurrent: 2 }, signal: AbortSignal.timeout(15_000), onChange() { if (report.providerWait) sawWait(); } });
+    await waiting;
+    releaseOther();
+    await otherDone;
+    await Bun.sleep(10);
+    expect(report.providerWait).toBeDefined();
+    expect(report.phase).toBe("Waiting for provider");
+    control.recheck();
+    await running;
+    expect(report.state).toBe("complete");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 20_000);
+
+test("a long provider reset is checked within a minute and Recheck wakes the waiting task", async () => {
+  const root = await project(4);
+  try {
+    let ready = false;
+    let signalWaiting!: () => void;
+    const waiting = new Promise<void>(resolve => { signalWaiting = resolve; });
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      if (!ready) throw new RateLimitError(12 * 60 * 60 * 1000);
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    const report = newReport(root, "test");
+    const control = new ScanControl();
+    const running = scan({report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 1,
+      control, signal: AbortSignal.timeout(15_000), onChange() { if (report.providerWait) signalWaiting(); }});
+    await waiting;
+    expect(new Date(report.providerWait!.retryAt).getTime() - Date.now()).toBeLessThanOrEqual(60_000);
+    ready = true;
+    control.recheck();
+    await running;
+    expect(report.state).toBe("complete");
+    expect(report.providerWait).toBeUndefined();
+    expect(report.execution!.events.some(event => event.text.includes("Checking the provider again now"))).toBe(true);
+  } finally { await rm(root, {recursive: true, force: true}); }
+}, 20_000);
 
 test("a permanent provider refusal stops with an actionable reason and keeps the checkpoint", async () => {
   const root = await project(4);
