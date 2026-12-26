@@ -27,6 +27,8 @@ export function ModelPicker({ groups, provider, model, onChange }: {
   const searchRef = useRef<HTMLInputElement>(null);
   /** The provider whose models are open; its own search has the focus then, and this one otherwise. */
   const [openModels, setOpenModels] = useState<ProviderRef>();
+  /** The provider whose models were open last: the search's arrow keys continue from it. */
+  const lastProvider = useRef<ProviderRef>(undefined);
   useEffect(() => {
     if (!open || openModels) return;
     const focus = window.setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 0);
@@ -49,7 +51,7 @@ export function ModelPicker({ groups, provider, model, onChange }: {
         setPopupSide(below < expectedHeight && above > below ? "top" : "bottom");
       }
       setOpen(next);
-      if (!next) { setQuery(""); setOpenModels(undefined); }
+      if (!next) { setQuery(""); setOpenModels(undefined); lastProvider.current = undefined; }
     }}>
       <Menu.Trigger ref={triggerRef} className="control-field select-trigger composer-pill" aria-label={`Model: ${active?.label ?? provider}, ${label}`}>
         <ProviderMark provider={provider} size={14} />
@@ -63,7 +65,7 @@ export function ModelPicker({ groups, provider, model, onChange }: {
             <label className="select-search">
               <Search size={14} aria-hidden="true" />
               <input ref={searchRef} className="select-search-input" type="search" aria-label="Search providers and models" placeholder="Search models..." value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => { setQuery(event.target.value); lastProvider.current = undefined; }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") return;
                   event.stopPropagation();
@@ -71,7 +73,10 @@ export function ModelPicker({ groups, provider, model, onChange }: {
                   // From the search into the providers, where the menu's own keys take over; Enter also opens the first one.
                   event.preventDefault();
                   const providers = event.currentTarget.closest(".model-picker")!.querySelectorAll<HTMLElement>(".model-picker-provider");
-                  const provider = providers[event.key === "ArrowUp" ? providers.length - 1 : 0];
+                  const last = visibleGroups.findIndex((group) => group.ref === lastProvider.current);
+                  const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+                  const index = last >= 0 ? last + step : event.key === "ArrowUp" ? -1 : 0;
+                  const provider = providers[(index + providers.length) % providers.length];
                   provider?.focus();
                   if (event.key === "Enter") provider?.click();
                 }} />
@@ -83,7 +88,10 @@ export function ModelPicker({ groups, provider, model, onChange }: {
                 ? items.filter((item) => `${item.label} ${item.id}`.toLowerCase().includes(needle)) : items;
               return (
                 <ProviderModels key={group.ref} group={group} items={visibleItems} active={group.ref === provider} model={model} onChange={onChange}
-                  onOpenChange={(next) => setOpenModels((current) => next ? group.ref : current === group.ref ? undefined : current)} />
+                  onOpenChange={(next) => {
+                    if (next) lastProvider.current = group.ref;
+                    setOpenModels((current) => next ? group.ref : current === group.ref ? undefined : current);
+                  }} />
               );
             })}
             {!visibleGroups.length && <div className="select-search-empty">No matching providers or models</div>}
