@@ -78,6 +78,25 @@ test("each scan role uses its selected model, while omitted roles use the scan m
   expect(calls.every(call => call.provider === "openai" && call.model === "primary-model")).toBe(true);
 });
 
+test("Codex source tasks use the supplied snapshot without source-tool rounds", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; allowTools: boolean; steps: number}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, allowTools: options.allowTools !== false, steps: options.steps});
+    await options.beforeRequest?.(); options.onUsage(10, 5); options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: ["TypeScript"], entryPoints: ["app.ts"], trustBoundaries: ["Tenant"], risks: []});
+    return options.schema.parse(withReviews({findings: []}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "api-model", roleModels: {planner: {provider: "codex", model: "gpt-6-luna"}}});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  const codex = calls.filter(call => call.provider === "codex");
+  expect(codex).toHaveLength(1);
+  expect(codex[0]).toMatchObject({allowTools: false, steps: 0});
+  expect(calls.some(call => call.provider === "openai" && call.allowTools && call.steps > 0)).toBe(true);
+});
+
 for (const mode of ["single model", "model council"] as const) {
   test(`${mode} recovers incomplete broad reviews with focused retries`, async () => {
     const {home, project} = await fixture();

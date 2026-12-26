@@ -391,19 +391,19 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       const candidate = report.findings.find(f => f.id === task.candidate);
       const assignedSegments = task.segments?.length ? task.segments : candidate ? candidateSegment(candidate) : [];
       let readCandidate = !!candidate && assignedSegments.some(segment => segment.path === candidate.file && segment.start <= candidate.line && segment.end >= candidate.endLine);
-      // Research receives all owned source plus bounded static dependency
-      // context inline. One source round remains available for a decisive
-      // caller or guard that the static excerpts did not capture; this keeps
-      // discovery bounded without forcing cross-file claims from partial data.
-      const taskSteps = Math.min(execution.steps,
-        task.role === "planner" ? 8 :
-        task.role === "research" ? 1 : 4);
-      const allowTools = true;
       const taskModel = roleModels[task.role] ?? {provider: report.provider ?? "openai", model: report.model};
+      // Codex CLI does not expose a reliable tool-free mode. Keep its review
+      // bounded to the supplied snapshot and static context; other providers
+      // retain the scanner's structured, read-only source-tool rounds.
+      const allowTools = taskModel.provider !== "codex";
+      // Research receives all owned source plus bounded static dependency context inline.
+      const taskSteps = allowTools ? Math.min(execution.steps,
+        task.role === "planner" ? 8 :
+        task.role === "research" ? 1 : 4) : 0;
       task.provider = taskModel.provider; task.model = taskModel.model;
       const roleClient = options.roleClients?.[task.role] ?? client;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>, segments = assignedSegments) => roleClient.run({
-        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, segments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(segments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(segments)}\n\nAssigned review keys: ${JSON.stringify(segments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
+        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, segments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(segments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(segments)}\n\nAssigned review keys: ${JSON.stringify(segments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. ${allowTools ? "You have one bounded source-tool round for decisive missing callers or guards; " : "No additional source reads are available; "}withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
         schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of segments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),

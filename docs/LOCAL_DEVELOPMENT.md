@@ -13,6 +13,10 @@ while its actual target testing takes place in Docker containers.
 - A supported model provider configured in the dashboard before scans. API
   credentials can be entered in Settings or supplied as provider environment
   variables. Do not put real credentials in this repository.
+- Codex subscription scans review the source snapshot and bounded static context
+  supplied to each task. OpenHack does not give those Codex CLI turns source-tool
+  rounds because the CLI can still surface a native `exec` request despite its
+  feature restrictions; the scanner rejects native execution.
 - Docker is needed for pentests. Source scans and the dashboard do not require
   Docker.
 
