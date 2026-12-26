@@ -8,6 +8,7 @@ export interface ProviderPreset { key: string; brand: string; label: string; bas
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { key: "openrouter", brand: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
   { key: "orcarouter", brand: "orcarouter", label: "OrcaRouter", baseUrl: "https://api.orcarouter.ai/v1" },
+  { key: "trustedrouter", brand: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com/v1" },
   { key: "together", brand: "together", label: "Together AI", baseUrl: "https://api.together.xyz/v1" },
   { key: "fireworks", brand: "fireworks", label: "Fireworks AI", baseUrl: "https://api.fireworks.ai/inference/v1" },
   { key: "groq", brand: "groq", label: "Groq", baseUrl: "https://api.groq.com/openai/v1" },

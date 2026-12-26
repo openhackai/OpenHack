@@ -188,6 +188,7 @@ export async function silkComputePrices(key: string | undefined, model: string):
 }
 
 const AIMLAPI_HOST = "api.aimlapi.com";
+const TRUSTEDROUTER_HOST = "api.trustedrouter.com";
 
 function endpointHost(endpoint: CustomEndpoint): string {
   try { return new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return ""; }
@@ -196,14 +197,14 @@ function endpointHost(endpoint: CustomEndpoint): string {
 /** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */
 /**
  * Some providers list their models to anyone, so a working model list does not prove the key.
- * Those that have a key-check endpoint are asked directly (OpenRouter: GET /key,
+ * Those that have a key-check endpoint are asked directly (OpenRouter and TrustedRouter: GET /key,
  * AI/ML API: GET /v1/billing/balance; both return 401 for a bad key).
  */
 export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, request: NonNullable<ModelListOptions["request"]> = fetch): Promise<void> {
   const host = endpointHost(endpoint);
   const url = host === AIMLAPI_HOST ? `https://${AIMLAPI_HOST}/v1/billing/balance`
     : isOpenCodeGoEndpoint(endpoint.baseUrl) ? "https://opencode.ai/inference/go/v1/usage"
-    : host === "openrouter.ai" || host.endsWith(".openrouter.ai") ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
+    : host === "openrouter.ai" || host.endsWith(".openrouter.ai") || host === TRUSTEDROUTER_HOST ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
     : undefined;
   if (!url) return;
   const response = await request(url, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(20_000) })
@@ -219,9 +220,10 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
   const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
+  const trustedRouter = endpointHost(endpoint) === TRUSTEDROUTER_HOST;
   const openCodeGo = isOpenCodeGoEndpoint(endpoint.baseUrl);
   const gemini = endpointHost(endpoint) === "generativelanguage.googleapis.com" && new URL(endpoint.baseUrl).pathname.replace(/\/$/, "") === "/v1beta/openai";
-  const modelsUrl = openCodeGo ? "https://opencode.ai/inference/go/v1/models" : `${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`;
+  const modelsUrl = openCodeGo ? "https://opencode.ai/inference/go/v1/models" : `${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : trustedRouter ? "?output_modalities=text" : ""}`;
   const response = await send(modelsUrl, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
@@ -259,6 +261,16 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
       if (!parsed.success || !parsed.data.capabilities.includes("tools")) return [];
       return [{ id: item.id, label: parsed.data.info?.name || item.id }];
     }).sort((a, b) => a.id.localeCompare(b.id));
+  }
+  if (trustedRouter) {
+    // Scans and pentests need tool calls. Put a low-cost model that takes them first,
+    // so an untouched picker does not start on whichever ID sorts first.
+    const first = "deepseek/deepseek-v4-flash";
+    const chat = z.object({ supported_parameters: z.array(z.string()) }).passthrough();
+    return listed.flatMap(item => {
+      const parsed = chat.safeParse(item);
+      return parsed.success && parsed.data.supported_parameters.includes("tools") ? [{ id: item.id, label: item.id }] : [];
+    }).sort((a, b) => Number(b.id === first) - Number(a.id === first) || a.id.localeCompare(b.id));
   }
   const host = endpointHost(endpoint);
   const together = ["together.xyz", "together.ai"].some(domain => host === domain || host.endsWith(`.${domain}`));
