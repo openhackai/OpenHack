@@ -10,7 +10,7 @@ import { coverageSummary, segmentKey } from "../../../src/harnesses/code-scannin
 import type { AgentClient } from "../../../src/harnesses/code-scanning/openai";
 import { CodexClient } from "../../../src/providers/subscription";
 import { ProviderBillingSetupError, ProviderCreditError, ProviderStopError, RateLimitError } from "../../../src/providers/cli-protocol";
-import { withReviews } from "./review-fixture";
+import { reviewed, withReviews } from "./review-fixture";
 
 const dirs: string[] = [];
 const workspaces: LocalWorkspace[] = [];
@@ -37,6 +37,190 @@ function workspace(home: string, override: AgentClient = client) {
   // Retries run with no delay in tests, so a scan that keeps failing reaches its terminal state at once.
   const result = new LocalWorkspace({home, clientFactory: () => override, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0}}); workspaces.push(result); return result;
 }
+
+test("each scan role uses its selected model, while omitted roles use the scan model", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.(); options.onUsage(100, 20); options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({verdict: "validated", severity: "high", reason: "Read fixture source"});
+    if (options.name === "Proof of concept") return options.schema.parse({possible: false, reason: "No safe local demonstration", language: "bash", prerequisites: "", script: "", expected: ""});
+    return options.schema.parse(withReviews({findings: [candidate]}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const roleModels = {
+    planner: {provider: "morph" as const, model: "morph-recon"},
+    research: {provider: "morph" as const, model: "morph-hunter"},
+    advocate: {provider: "morph" as const, model: "morph-advocate"},
+    validator: {provider: "morph" as const, model: "morph-validator"},
+    judge: {provider: "morph" as const, model: "morph-judge"},
+    proof: {provider: "morph" as const, model: "morph-proof"},
+  };
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.roleModels).toEqual(roleModels);
+  for (const role of ["planner", "research", "advocate", "validator", "judge", "proof"] as const) {
+    const tasks = finished.execution?.tasks.filter(task => task.role === role) ?? [];
+    expect(tasks.length).toBeGreaterThan(0);
+    expect(tasks.every(task => task.provider === "morph" && task.model === roleModels[role].model)).toBe(true);
+    expect(calls.some(call => call.model === roleModels[role].model)).toBe(true);
+  }
+  expect((await new Store(project, home).latest(started.id)).roleModels).toEqual(roleModels);
+
+  calls.length = 0;
+  const defaultScan = await app.startScan({path: project, provider: "openai", model: "primary-model"});
+  const defaultResult = await app.waitForScan(defaultScan.id);
+  expect(defaultResult.state).toBe("complete");
+  expect(defaultResult.roleModels).toBeUndefined();
+  expect(calls.every(call => call.provider === "openai" && call.model === "primary-model")).toBe(true);
+});
+
+for (const mode of ["single model", "model council"] as const) {
+  test(`${mode} recovers incomplete broad reviews with focused retries`, async () => {
+    const {home, project} = await fixture();
+    const calls: Array<{provider: string; model: string; name: string; keys: string[]}> = [];
+    const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+      await options.beforeRequest?.(); options.onUsage(10, 5); options.onFinish?.("completed");
+      if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+      calls.push({provider: settings.provider, model: settings.model, name: options.name, keys: reviewed(options.prompt).map(review => review.key)});
+      return options.schema.parse({findings: [], reviews: options.name.endsWith("completion") ? reviewed(options.prompt) : []});
+    }})});
+    workspaces.push(app);
+    const roleModels = mode === "model council" ? {research: {provider: "morph" as const, model: "hunter-model"}} : undefined;
+    const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels});
+    const finished = await app.waitForScan(started.id);
+    expect(finished.state).toBe("complete");
+    expect(coverageSummary(finished).limited).toBe(0);
+    const broad = calls.filter(call => !call.name.startsWith("Recover"));
+    const recoveries = calls.filter(call => call.name.startsWith("Recover") && !call.name.endsWith("completion"));
+    const completions = calls.filter(call => call.name.startsWith("Recover") && call.name.endsWith("completion"));
+    expect(broad.length).toBeGreaterThan(0);
+    expect(finished.execution?.tasks.some(task => task.role === "research" && task.recoveryOf)).toBe(true);
+    expect(recoveries.length).toBeGreaterThan(0);
+    expect(completions).toHaveLength(recoveries.length);
+    expect(recoveries.every(call => call.keys.length === 1)).toBe(true);
+    expect(completions.map(call => call.keys).sort()).toEqual(recoveries.map(call => call.keys).sort());
+    expect(calls.every(call => call.provider === (roleModels ? "morph" : "openai") && call.model === (roleModels ? "hunter-model" : "primary-model"))).toBe(true);
+  });
+}
+
+test("resume keeps the scan's role models after workspace defaults change", async () => {
+  const {home, project} = await fixture();
+  let blocked = true;
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.();
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (blocked) throw new ProviderStopError("Provider stopped this review.");
+    options.onFinish?.("completed");
+    return options.schema.parse(withReviews({findings: []}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "main-model", roleModels: {research: {provider: "morph", model: "hunter-model"}}});
+  const stopped = await app.waitForScan(started.id);
+  expect(stopped.state).toBe("failed");
+  await app.updateSettings({provider: "codex", model: "new-default"});
+  blocked = false;
+  calls.length = 0;
+  await app.resumeScan(started.id);
+  const resumed = await app.waitForScan(started.id);
+  expect(resumed.state).toBe("complete");
+  expect(resumed.roleModels?.research).toEqual({provider: "morph", model: "hunter-model"});
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.every(call => call.provider === "morph" && call.model === "hunter-model")).toBe(true);
+});
+
+test("a saved per-scan fallback finishes refused source reviews without repeating completed work", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.();
+    options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (settings.provider === "openai") return options.schema.parse({findings: [], reviews: reviewed(options.prompt).map(review => ({
+      ...review, status: "unreviewed", defect: "none", reason: "I cannot perform targeted vulnerability discovery against this application.",
+    }))});
+    return options.schema.parse(withReviews({findings: []}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels: {research: {provider: "openai", model: "hunter-model"}}, fallback: {provider: "anthropic", model: "fallback-model"}});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.fallbackUsed).toBe(true);
+  expect(finished.provider).toBe("openai");
+  expect(finished.model).toBe("primary-model");
+  expect(finished.fallback).toEqual({provider: "anthropic", model: "fallback-model"});
+  expect(calls.filter(call => call.name === "Recon")).toHaveLength(1);
+  expect(calls.some(call => call.model === "hunter-model")).toBe(true);
+  expect(calls.some(call => call.provider === "anthropic" && call.model === "fallback-model" && call.name !== "Recon")).toBe(true);
+  expect((await new Store(project, home).latest(started.id)).fallbackUsed).toBe(true);
+});
+
+const refusal = (prompt: string) => ({findings: [], reviews: reviewed(prompt).map(review => ({
+  ...review, status: "unreviewed", defect: "none", reason: "I cannot perform targeted vulnerability discovery against this application.",
+}))});
+
+test("the fallback reviews source only: roles without their own model stay on the primary provider", async () => {
+  const {home, project} = await fixture();
+  const calls: Array<{provider: string; model: string; name: string}> = [];
+  const app = new LocalWorkspace({home, clientFactory: settings => ({async run(options) {
+    calls.push({provider: settings.provider, model: settings.model, name: options.name});
+    await options.beforeRequest?.(); options.onFinish?.("completed");
+    if (options.name === "Recon") return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []});
+    if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({verdict: "validated", severity: "high", reason: "Read fixture source"});
+    if (options.name === "Proof of concept") return options.schema.parse({possible: false, reason: "No safe local demonstration", language: "bash", prerequisites: "", script: "", expected: ""});
+    if (settings.provider === "openai") return options.schema.parse(refusal(options.prompt));
+    return options.schema.parse(withReviews({findings: [candidate]}, options.prompt));
+  }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", roleModels: {judge: {provider: "morph", model: "judge-model"}}, fallback: {provider: "anthropic", model: "fallback-model"}});
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.fallbackUsed).toBe(true);
+  expect(finished.findings).toHaveLength(1);
+  const usedBy = (role: string) => [...new Set(finished.execution!.tasks.filter(task => task.role === role && task.state === "complete").map(task => `${task.provider}/${task.model}`))];
+  expect(usedBy("research")).toContain("anthropic/fallback-model");
+  for (const role of ["advocate", "validator", "proof"]) expect(usedBy(role)).toEqual(["openai/primary-model"]);
+  expect(usedBy("judge")).toEqual(["morph/judge-model"]);
+  for (const name of ["Advocacy", "Validation", "Proof of concept"]) {
+    expect(calls.filter(call => call.name === name).map(call => call.provider)).toEqual(["openai"]);
+  }
+});
+
+test("the fallback spends what is left of the scan's limit, and a manual resume starts a new allowance", async () => {
+  const {home, project} = await fixture();
+  // One dollar per input token, so each call's cost is its token count.
+  const prices = {input: 1_000_000, cachedInput: 1_000_000, output: 0};
+  let fallbackCalls = 0;
+  const app = new LocalWorkspace({home, limitsOverride: {retryDelayMs: 0, transientRetryDelayMs: 0, spendUsd: 50, prices, rolePrices: {research: prices}},
+    clientFactory: settings => ({async run(options) {
+      await options.beforeRequest?.(); options.onFinish?.("completed");
+      if (options.name === "Recon") { options.onUsage(49, 0); return options.schema.parse({overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: []}); }
+      if (["Advocacy", "Validation", "Judgment"].includes(options.name)) return options.schema.parse({verdict: "validated", severity: "high", reason: "Read fixture source"});
+      if (options.name === "Proof of concept") return options.schema.parse({possible: false, reason: "No safe local demonstration", language: "bash", prerequisites: "", script: "", expected: ""});
+      if (settings.provider === "openai") return options.schema.parse(refusal(options.prompt));
+      fallbackCalls++; options.onUsage(1, 0);
+      return options.schema.parse(withReviews({findings: [candidate]}, options.prompt));
+    }})});
+  workspaces.push(app);
+  const started = await app.startScan({path: project, provider: "openai", model: "primary-model", workers: 1, fallback: {provider: "anthropic", model: "fallback-model"}});
+  const paused = await app.waitForScan(started.id);
+  expect(fallbackCalls).toBe(1);
+  expect(paused.autoResumeSpentUsd).toBe(50);
+  expect(paused.state).toBe("partial");
+  expect(paused.paused).toEqual({reason: "spend", limitUsd: 50});
+
+  await app.resumeScan(started.id);
+  const finished = await app.waitForScan(started.id);
+  expect(finished.state).toBe("complete");
+  expect(finished.autoResumeSpentUsd).toBe(finished.usage.costUsd! - 50);
+  expect(finished.autoResumeSpentUsd).toBeLessThan(50);
+});
 
 test("only confirmed insufficient credits pause a scan and manual resume continues its checkpoint", async () => {
   const {home, project} = await fixture();

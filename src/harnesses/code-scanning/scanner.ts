@@ -3,9 +3,9 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { activeRoleModels, reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type ScanRole } from "./types";
 import { hunts } from "./prompts";
-import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
+import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority, isModelGuardrailReview } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
 import { Store } from "./store";
 import type { AgentClient, ReasoningEffort } from "./openai";
@@ -138,6 +138,8 @@ export interface ScanLimits {
   autoResume?: boolean;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
+  /** Prices for explicit role model choices; all other roles use `prices`. */
+  rolePrices?: Partial<Record<ScanRole, ScanLimits["prices"]>>;
   /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
   /** Maximum wait between retries for a persistent throttle (1 minute). */
@@ -167,10 +169,10 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   if (signal.aborted) done();
 });
 
-export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
+export async function scan(options: { report: Report; store: Store; client: AgentClient; roleClients?: Partial<Record<ScanRole, AgentClient>>; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
-  const limits = options.limits ?? {};
+  const limits = options.limits ?? {}, roleModels = activeRoleModels(report);
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = limits.autoResume ? (report.autoResumeSpentUsd ?? 0) : 0;
@@ -184,9 +186,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const transientRetries = new Map<string, number>();
   // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
   // stays unknown: adding only the new requests would show part of the cost as the whole.
-  const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
-  const charge = (input: number, output: number, cached: number) => {
-    const prices = limits.prices;
+  const allPricesKnown = !!limits.prices && Object.keys(roleModels).every(role =>
+    !!limits.rolePrices?.[role as ScanRole]);
+  // Keep an earlier estimate on an unpriced Resume, as before. New multi-model scans
+  // only show a total when every configured model has published prices.
+  const costKnown = report.usage.costUsd !== undefined || (report.usage.requests === 0 && allPricesKnown);
+  const charge = (input: number, output: number, cached: number, role: ScanRole) => {
+    const prices = roleModels[role] ? limits.rolePrices?.[role] : limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     // Total cost spans manual resumes; the automatic chain has its own allowance counter.
@@ -393,14 +399,17 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>): Promise<T> => client.run({
-        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
-        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
+      const taskModel = roleModels[task.role] ?? {provider: report.provider ?? "openai", model: report.model};
+      task.provider = taskModel.provider; task.model = taskModel.model;
+      const roleClient = options.roleClients?.[task.role] ?? client;
+      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>, segments = assignedSegments) => roleClient.run({
+        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, segments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(segments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(segments)}\n\nAssigned review keys: ${JSON.stringify(segments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
+        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of segments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
         onUsage: (input, output, cached = 0) => {
           providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
-          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed();
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached, task.role); changed();
         },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
@@ -431,25 +440,51 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
           const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, sourceReviewSchema);
           taskSignal.throwIfAborted();
-          const keys = new Set((task.segments ?? []).map(segmentKey));
-          task.reviews = result.reviews.filter(review => keys.has(review.key));
-          for (const submitted of result.findings) {
-            const f = canonicalizeEvidence(submitted, project!);
-            const reason = checkEvidence(f, project!);
-            const duplicate = report.findings.find(existing => fingerprint(f) === existing.id || (!reason && !checkEvidence(existing, project!) && sameEvidence(existing, f)));
-            if (duplicate) {
-              task.findingIds!.push(duplicate.id);
-              event(task.id, `Matched existing candidate ${duplicate.id} · ${f.title}`);
-              continue;
+          const accepted = new Map<string, (typeof result.reviews)[number]>();
+          const collectReviews = (reviews: typeof result.reviews, segments: SourceSegment[]) => {
+            for (const segment of segments) {
+              const key = segmentKey(segment);
+              const matches = reviews.filter(review => review.key === key);
+              if (matches.length === 1) accepted.set(key, matches[0]!);
             }
-            const id = fingerprint(f);
-            task.findingIds!.push(id);
-            report.findings.push({ ...f, id, validation: reason ? "uncertain" : "pending", validationReason: reason ?? "Queued for independent validation and judging." });
-            event(task.id, `Candidate ${id} · ${f.title}`);
-            if (!reason) {
-              addTask(`advocate-${id}`, "advocate", `Advocate ${id}`, "", [f.file], id);
-              addTask(`validator-${id}`, "validator", `Skeptic ${id}`, "", [f.file], id);
+            task.reviews = [...accepted.values()];
+          };
+          const recordFindings = (findings: typeof result.findings) => {
+            for (const submitted of findings) {
+              const f = canonicalizeEvidence(submitted, project!);
+              const reason = checkEvidence(f, project!);
+              const duplicate = report.findings.find(existing => fingerprint(f) === existing.id || (!reason && !checkEvidence(existing, project!) && sameEvidence(existing, f)));
+              if (duplicate) {
+                task.findingIds!.push(duplicate.id);
+                event(task.id, `Matched existing candidate ${duplicate.id} · ${f.title}`);
+                continue;
+              }
+              const id = fingerprint(f);
+              task.findingIds!.push(id);
+              report.findings.push({ ...f, id, validation: reason ? "uncertain" : "pending", validationReason: reason ?? "Queued for independent validation and judging." });
+              event(task.id, `Candidate ${id} · ${f.title}`);
+              if (!reason) {
+                addTask(`advocate-${id}`, "advocate", `Advocate ${id}`, "", [f.file], id);
+                addTask(`validator-${id}`, "validator", `Skeptic ${id}`, "", [f.file], id);
+              }
             }
+          };
+          collectReviews(result.reviews, assignedSegments);
+          recordFindings(result.findings);
+          const missing = assignedSegments.filter(segment => {
+            const review = accepted.get(segmentKey(segment));
+            return (review?.status !== "reviewed" && !(review?.status === "unreviewed" && isModelGuardrailReview(review.reason))) || review?.defect === "unreported";
+          });
+          // A broad assignment may contain more distinct defects than its
+          // twelve-candidate result can hold. Keep its unfinished segments on
+          // the focused recovery path; retry output completion only when this
+          // task already owns a single segment.
+          if (missing.length && task.recoveryOf) {
+            event(task.id, `Retrying ${missing.length} source objective(s) without a completed review entry.`, "warning");
+            const corrected = await run(`${task.title} completion`, `The previous answer did not confirm review of every assigned source objective. Review only the supplied unfinished source, return exactly one review entry for each assigned key, and include any distinct actionable finding. Do not mark an objective reviewed unless you inspected all its supplied primary lines.\n${SEVERITY_RUBRIC}`, sourceReviewSchema, missing);
+            taskSignal.throwIfAborted();
+            collectReviews(corrected.reviews, missing);
+            recordFindings(corrected.findings);
           }
         } else if (task.role === "proof") {
           if (!candidate) throw new Error("Task candidate is missing from the checkpoint.");
@@ -637,13 +672,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
           providerAccepted("Comparing findings", 0);
-          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached, "judge");
         },
       };
       let groups: Awaited<ReturnType<typeof compareFindings>> | undefined;
       let comparisonRetries = 0;
       for (;;) {
-        try { groups = await compareFindings(report.findings, client, comparison); break; }
+          try { groups = await compareFindings(report.findings, options.roleClients?.judge ?? client, comparison); break; }
         catch (error) {
           signal.throwIfAborted();
           if (error instanceof ProviderStopError) throw error;

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
-import { type ProviderRef } from "../../../src/shared/providers";
+import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
+import { scanRoles } from "../../../src/harnesses/code-scanning/types";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
@@ -11,7 +12,7 @@ import {
   Square,
   CircleAlert,
 } from "../components/nucleo-icons";
-import { ProviderMark, useProviderName } from "../components/provider-icons";
+import { ProviderMark, useEndpoints, useProviderName } from "../components/provider-icons";
 import { CopyForAgent } from "../components/CopyForAgent";
 import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
@@ -92,6 +93,36 @@ function stageStatus(tasks: Task[]): { label: string; tone: Tone } {
   return { label: "Queued", tone: "muted" };
 }
 
+/** A task records its actual model when it starts. Older reports without that
+ * record can use the scan model unless a fallback makes attribution ambiguous. */
+function taskModel(scan: Report, task: Task) {
+  if (task.provider && task.model) return {provider: task.provider as ProviderRef, model: task.model};
+  if (scan.fallbackUsed) return null;
+  const choice = scan.roleModels?.[task.role];
+  return choice ?? {provider: (scan.provider ?? "openai") as ProviderRef, model: scan.model};
+}
+
+function stageModels(scan: Report, roles: Task["role"][], tasks: Task[], endpoints: ReturnType<typeof useEndpoints>) {
+  return roles.flatMap(role => {
+    const seen = new Set<string>();
+    return tasks.filter(task => task.role === role).flatMap(task => {
+      const choice = taskModel(scan, task);
+      const key = choice ? `${choice.provider}:${choice.model}` : "unrecorded";
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [
+        <span className="stage-model" key={`${role}:${key}`}>
+          {roles.length > 1 && <span>{role === "advocate" ? "Advocate" : "Validator"}: </span>}
+          {choice ? <>
+            <ProviderMark provider={choice.provider} size={12} aria-hidden="true" />
+            <span>{providerLabel(choice.provider, endpoints)} · {choice.model}</span>
+          </> : "Model not recorded"}
+        </span>,
+      ];
+    });
+  });
+}
+
 function Disclosure({
   open,
   onToggle,
@@ -117,6 +148,7 @@ function Disclosure({
 }
 
 function Progress({ scan }: { scan: Report }) {
+  const endpoints = useEndpoints();
   const tasks = scan.execution?.tasks ?? [];
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const stages = STAGES.map((stage) => ({
@@ -176,11 +208,13 @@ function Progress({ scan }: { scan: Report }) {
                   }
                   className="stage-row"
                 >
-                  <span className="stage-name">{stage.label}</span>
-                  <span className="muted nowrap">
-                    {stageDone}/{stage.tasks.length}
+                  <span className="stage-main">
+                    <span className="stage-line">
+                      <span className="stage-name">{stage.label}</span>
+                      <span className="muted nowrap">{stageDone}/{stage.tasks.length}</span>
+                    </span>
+                    <span className="stage-models">{stageModels(scan, stage.roles, stage.tasks, endpoints)}</span>
                   </span>
-                  <span className="spacer" />
                   {status.tone !== "success" && (
                     <span className="stage-bar" aria-hidden="true">
                       <span
@@ -197,17 +231,18 @@ function Progress({ scan }: { scan: Report }) {
                 </Disclosure>
                 {open && (
                   <ul className="task-list">
-                    {stage.tasks.map((task) => (
-                      <li className="task-row" key={task.id}>
+                    {stage.tasks.map((task) => {
+                      const choice = taskModel(scan, task);
+                      const label = choice ? `${providerLabel(choice.provider, endpoints)} · ${choice.model}` : "Model not recorded";
+                      return <li className="task-row" key={task.id}>
                         <span className="truncate">{task.title}</span>
-                        <span className="muted nowrap">
-                          {seconds(task.elapsed)}
+                        <span className="task-model" title={label}>
+                          {choice ? <><ProviderMark provider={choice.provider} size={12} aria-hidden="true" />{providerLabel(choice.provider, endpoints)} · <code>{choice.model}</code></> : label}
                         </span>
-                        <span className="stage-status">
-                          <StatusDot {...TASK_STATUS[task.state]} />
-                        </span>
-                      </li>
-                    ))}
+                        <span className="muted nowrap">{seconds(task.elapsed)}</span>
+                        <span className="stage-status"><StatusDot {...TASK_STATUS[task.state]} /></span>
+                      </li>;
+                    })}
                   </ul>
                 )}
               </li>
@@ -331,6 +366,8 @@ function GuardrailBanner({ scan, hasFindings }: { scan: Report; hasFindings: boo
 function Overview({ scan }: { scan: Report }) {
   const provider = (scan.provider ?? "openai") as ProviderRef;
   const providerName = useProviderName(provider);
+  const endpoints = useEndpoints();
+  const fallbackProviderName = useProviderName((scan.fallback?.provider ?? "openai") as ProviderRef);
   const tokens = scan.usage.input + scan.usage.output;
   return (
     <div className="detail-scroll scan-body">
@@ -367,6 +404,15 @@ function Overview({ scan }: { scan: Report }) {
           <Fact label="Model">
             <code>{scan.model}</code>
           </Fact>
+          {scan.fallback && <Fact label="Fallback">
+            <span>{scan.fallbackUsed ? "Used" : "Ready"} · {fallbackProviderName} · <code>{scan.fallback.model}</code></span>
+          </Fact>}
+          {scanRoles.map(role => {
+            const choice = scan.roleModels?.[role];
+            return choice && <Fact key={role} label={`${{planner: "Recon", research: "Source hunter", advocate: "Advocate", validator: "Validator", judge: "Judge", proof: "Proof writer"}[role]} model`}>
+              {providerLabel(choice.provider, endpoints)} · <code>{choice.model}</code>
+            </Fact>;
+          })}
           <Fact label="Files">{scan.inventory.files.toLocaleString()}</Fact>
           <Fact label="Tokens">{tokens.toLocaleString()}</Fact>
           <Fact label="Cost">

@@ -1879,13 +1879,44 @@ button.sidebar-link {
   border-top: 1px solid var(--line);
 }
 .stage-row {
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 52px;
+  padding: 6px 14px;
   font-size: 12px;
+}
+.stage-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.stage-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .stage-name {
   font-size: 13px;
   color: var(--fg);
+}
+.stage-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 16px;
+}
+.stage-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stage-model svg,
+.task-model svg {
+  flex: none;
 }
 .stage-bar {
   width: 72px;
@@ -1922,6 +1953,19 @@ button.sidebar-link {
 }
 .task-row > .truncate {
   flex: 1;
+}
+.task-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 42%;
+  min-width: 0;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+.task-model code {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .task-row + .task-row {
   border-top: 1px solid var(--line);
@@ -2750,13 +2794,148 @@ button.sidebar-link {
   .date-cell-text { visibility: hidden; }
 }
 
-/* Run a scan (page): previously scanned projects as a choice list, then another folder. */
-.settings-cards.new-scan {
-  max-width: 760px;
-  margin: 0;
+/* Run a scan follows the wide New Pentest page shell, with all controls on one page. */
+.new-scan-page {
+  overflow: hidden;
 }
-.new-scan .settings-card:first-child {
-  border-top: 0;
+.new-scan-page .new-scan-bar {
+  width: calc(100% - 64px);
+  max-width: 1536px;
+  margin: 0 auto;
+  padding-left: 0;
+  padding-right: 0;
+}
+.new-scan-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.new-scan-title p {
+  font-size: 13px;
+  line-height: 20px;
+}
+.new-scan-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 32px 64px;
+}
+.new-scan-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 1536px;
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.new-scan-section {
+  min-width: 0;
+  padding: 24px;
+}
+.new-scan-model-section,
+.new-scan-role-section,
+.new-scan-fallback-section {
+  border-top: 1px solid var(--line);
+}
+.new-scan-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.new-scan-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--icon);
+}
+.new-scan-section-title h2 {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.new-scan-section-head p {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-3);
+}
+.new-scan-role-list {
+  display: grid;
+  gap: 18px;
+}
+.new-scan-role-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
+  align-items: end;
+  gap: 16px;
+}
+.new-scan-role-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+}
+.new-scan-role-info strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.new-scan-role-info span {
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.new-scan-role-fields {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+}
+.new-scan-role-fields .field {
+  flex: 1;
+  min-width: 0;
+}
+.new-scan-role-row > .new-scan-warning {
+  grid-column: 2;
+  margin: -8px 0 0;
+}
+.new-scan-fallback-head {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.new-scan-fallback-head > div {
+  min-width: 0;
+}
+.new-scan-optional {
+  margin-left: 4px;
+  color: var(--fg-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.new-scan-fallback-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  color: var(--fg-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .new-scan-role-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .new-scan-role-row > .new-scan-warning {
+    grid-column: 1;
+  }
+  .new-scan-fallback-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 .new-scan-projects {
   display: flex;
@@ -2839,17 +3018,18 @@ button.sidebar-link {
   margin-top: 6px;
 }
 .new-scan .error-banner {
-  margin-top: 16px;
+  grid-column: 1 / -1;
+  margin: 0 24px 16px;
 }
-/* The title bar shares the cards' 760px left-aligned column, so "Run a scan" sits directly above
-   the Project card at any width instead of centring in the wider page column. */
-.new-scan-bar {
-  max-width: 760px;
+.new-scan-actions {
+  grid-column: 1 / -1;
   margin: 0;
+  padding: 20px 24px;
+  border-top: 1px solid var(--line);
 }
-.new-scan-bar .page-title {
-  align-items: center;
-  gap: 2px;
+@media (max-width: 920px) {
+  .new-scan-page .new-scan-bar { width: calc(100% - 40px); }
+  .new-scan-scroll { padding: 0 20px 40px; }
 }
 .update-notice {
   max-width: 440px;

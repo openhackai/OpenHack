@@ -14,6 +14,7 @@ export const segmentKey = (s: SourceSegment) => `${s.path}@${s.from}:${s.to}`;
 // Count only explicit refusals in unfinished reviews. Model text is untrusted;
 // it is used to select a fixed UI message and is never shown verbatim.
 const MODEL_GUARDRAIL = /(?:cannot|can't|can’t|unable to)\s+(?:perform|conduct|provide|assist with|help with)\s+(?:(?:a|the|this)\s+)?(?:targeted vulnerability discovery|vulnerability discovery|vulnerability-discovery assessment|security assessment|security review)\b/i;
+export const isModelGuardrailReview = (reason: string) => MODEL_GUARDRAIL.test(reason);
 
 // Keep source packets small enough for focused review. Bounded dependency
 // context and source rounds control cost without diluting primary-source
@@ -56,7 +57,7 @@ export function coverageSummary(report: Report) {
   const hitBudget = (t: (typeof leaves)[number]) => t.stopReason === "tool_limit" || (!e?.planVersion && t.trace.some(event => event.text.endsWith("· completing")));
   const limited = leaves.filter(t => t.state === "limited" || hitBudget(t)).length;
   const guardrail = leaves.filter(t => t.state === "limited" && !hitBudget(t) && t.reviews?.some(review =>
-    review.status === "unreviewed" && MODEL_GUARDRAIL.test(review.reason))).length;
+    review.status === "unreviewed" && isModelGuardrailReview(review.reason))).length;
   const assignments = e?.tasks.filter(t => t.role === "research" && t.segments?.length && !t.recoveryOf) ?? [];
   const planned = assignments.length, completed = assignments.filter(t => t.state === "complete").length;
   const reasons: string[] = [];
