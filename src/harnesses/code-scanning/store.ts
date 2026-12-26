@@ -1,6 +1,6 @@
 import { normalizeSavedOutcome } from "./outcome";
 import { readdir } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reportSchema, triageSchema, type Report, type TriageMap, type Triage } from "./types";
@@ -33,6 +33,19 @@ export class Store {
     idSchema.parse(id);
     try { await this.checkDirectories(); return processAlive(Number((await readRegular(join(this.dir, "scans", `${id}.lock`))).split(":")[0])); }
     catch (error) { if (isMissing(error)) return false; throw error; }
+  }
+  /** A dashboard in another process can wake a provider wait without owning the scan. */
+  async requestRecheck(id: string): Promise<void> {
+    await this.ensure();
+    await atomicJson(join(this.dir, "scans", `${idSchema.parse(id)}.recheck`), { version: randomUUID() });
+  }
+  async recheckVersion(id: string): Promise<string | undefined> {
+    idSchema.parse(id);
+    try {
+      await this.checkDirectories();
+      const raw = await readRegular(join(this.dir, "scans", `${id}.recheck`), 256);
+      return z.object({ version: z.string().uuid() }).parse(JSON.parse(raw)).version;
+    } catch (error) { if (isMissing(error)) return undefined; throw error; }
   }
   async save(report: Report) {
     await this.ensure(); idSchema.parse(report.id);

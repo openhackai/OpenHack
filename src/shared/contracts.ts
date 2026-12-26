@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { customEndpointsSchema, providerIds, isCustomRef, type ProviderRef, type ProviderStatus } from "./providers";
 import { reasoningEfforts } from "../harnesses/code-scanning/openai";
-import type { Finding, Report, Status } from "../harnesses/code-scanning/types";
+import { scanRoleModelsSchema, type Finding, type Report, type Status } from "../harnesses/code-scanning/types";
 export type { Finding, Report, Severity, Status } from "../harnesses/code-scanning/types";
 
 const modelSchema = z.string().trim().min(1).max(200);
@@ -23,7 +23,7 @@ export const settingsSchema = z.object({
   /** Limits a new pentest starts with; each pentest can change its own. Unset fields use the engine's defaults. */
   pentestDefaults: z.object({
     minutes: z.number().min(10).max(480).optional(),
-    usd: z.number().min(0.1).max(1000).optional(),
+    usd: z.number().min(0.1).max(2000).optional(),
     maxRequestsPerSecond: z.number().min(0.1).max(100).optional(),
     /** No longer set from Settings; kept so earlier saved settings still load. */
     reconMinutes: z.number().min(0).max(60).optional(),
@@ -49,7 +49,8 @@ export const settingsSchema = z.object({
 export type Settings = z.infer<typeof settingsSchema>;
 export interface SettingsView extends Settings { home: string; apiKeyConfigured: boolean; providers: ProviderStatus[] }
 export const settingsPatchSchema = settingsSchema.partial().extend({reasoning: z.enum(reasoningEfforts).nullable().optional()}).strict();
-export const startScanSchema = settingsSchema.omit({port: true, models: true, customEndpoints: true, onboarding: true, pentestDefaults: true, updateCheck: true, telemetry: true}).partial().extend({path: z.string().trim().min(1).max(4096)}).strict();
+export const scanFallbackSchema = z.object({provider: providerRefSchema, model: modelSchema}).strict();
+export const startScanSchema = settingsSchema.omit({port: true, models: true, customEndpoints: true, onboarding: true, pentestDefaults: true, updateCheck: true, telemetry: true}).partial().extend({path: z.string().trim().min(1).max(4096), fallback: scanFallbackSchema.optional(), roleModels: scanRoleModelsSchema.optional()}).strict();
 export type StartScanInput = z.infer<typeof startScanSchema>;
 export const triagePatchSchema = z.object({status: z.enum(["open", "resolved", "dismissed"]).optional(), note: z.string().max(10000).optional()}).strict().refine(value => value.status !== undefined || value.note !== undefined, "Provide status or note.");
 export type TriagePatch = z.infer<typeof triagePatchSchema>;

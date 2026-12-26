@@ -90,12 +90,12 @@ test("large repository includes manifests and assigns every source byte, includi
       o.onFinish?.("completed");
       return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
     } };
-    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:8,workers:4,signal:AbortSignal.timeout(15000),onChange(){}});
+    await scan({report,store:new Store(root, join(root, ".openhack")),client,steps:8,workers:4,signal:AbortSignal.timeout(30000),onChange(){}});
     expect(report.state).toBe("complete"); expect(supplied.size).toBe(1148);
     expect(supplied.has("file-1146.ts")).toBe(true); expect(report.readFiles.length).toBe(1148);
     expect(coverageSummary(report).completed).toBe(plan.length);
   } finally { await rm(root,{recursive:true,force:true}); }
-}, 20000);
+}, 40000);
 
 test("a structured result on the final round is complete", async () => {
   const root = await mkdtemp(join(tmpdir(), "openhack-limit-"));

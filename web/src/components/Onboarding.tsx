@@ -122,7 +122,7 @@ function Welcome({ onStart }: { onStart: () => void }) {
  */
 type SetupOption =
   | { key: string; kind: "subscription"; provider: "codex" | "claude-code"; label: string; hint: string }
-  | { key: string; kind: "api"; provider: "openai" | "anthropic" | "morph"; label: string; hint: string }
+  | { key: string; kind: "api"; provider: "openai" | "anthropic" | "morph" | "silkcompute"; label: string; hint: string }
   | { key: string; kind: "preset"; brand: string; label: string; hint: string; baseUrl: string }
   | { key: "custom"; kind: "custom"; label: string; hint: string };
 
@@ -132,6 +132,7 @@ const setupOptions: SetupOption[] = [
   { key: "openai", kind: "api", provider: "openai", label: "OpenAI API key", hint: "Billed to your OpenAI API account" },
   { key: "anthropic", kind: "api", provider: "anthropic", label: "Anthropic API key", hint: "Billed to your Anthropic API account" },
   { key: "morph", kind: "api", provider: "morph", label: "Morph", hint: "API key" },
+  { key: "silkcompute", kind: "api", provider: "silkcompute", label: "Silk Compute", hint: "API key" },
   // Hosted OpenAI-compatible presets, shared with Settings · Provider.
   ...PROVIDER_PRESETS.map((preset): SetupOption => ({ key: preset.key, kind: "preset", brand: preset.brand, label: preset.label, hint: "API key", baseUrl: preset.baseUrl })),
   { key: "custom", kind: "custom", label: "Other OpenAI-compatible endpoint", hint: "A gateway, or a model server on this machine" },
