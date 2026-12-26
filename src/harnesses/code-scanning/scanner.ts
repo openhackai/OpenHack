@@ -3,7 +3,7 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type DegradationRecord, type DegradationStage } from "./types";
 import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
@@ -208,6 +208,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     trace?.push(e); if (trace && trace.length > 300) trace.shift();
     report.events.push({ at: e.at, message: `${actor}: ${text}` }); if (report.events.length > 300) report.events.shift();
     changed();
+  };
+  const recordDegradation = (stage: DegradationStage, taskId: string, summary: string, meta?: Pick<DegradationRecord, "count" | "slots" | "retry">) => {
+    const list = (execution.degradations ??= []);
+    list.push({ at: new Date().toISOString(), stage, taskId: taskId.slice(0, 120), summary: summary.slice(0, 300), ...meta });
+    if (list.length > 500) list.shift();
   };
   const addTask = (id: string, role: AgentTask["role"], title: string, instruction: string, scope: string[] = [], candidate?: string) => {
     if (execution.tasks.some(t => t.id === id)) return;
@@ -423,6 +428,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
               if (taskSignal.aborted || isRateLimit(error)) throw error;
               // The finding stands without it; the provider's error may quote source, so it is not kept.
               candidate.poc = { status: "unavailable", reason: "The model did not return a usable proof of concept." };
+              recordDegradation("poc_unavailable", task.id, "Proof of concept generation fell back to unavailable.");
             }
             event(task.id, candidate.poc.status === "written" ? `${candidate.id} · proof of concept written (not run)` : `${candidate.id} · no proof of concept`, candidate.poc.status === "written" ? undefined : "warning");
           }
@@ -436,7 +442,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const reviewStyle = SEVERITY_RUBRIC + "\nUse concise Markdown in reason. State the decisive evidence and any material uncertainty in two to four sentences. Use inline code for identifiers. Keep remediation in the finding’s remediation field.";
           const verdict = await run(task.role === "advocate" ? "Advocacy" : task.role === "validator" ? "Validation" : "Judgment", `${prompt}\n${reviewStyle}`, verdictSchema);
           taskSignal.throwIfAborted();
-          if (verdict.verdict === "validated" && (!readCandidate || task.stopReason === "tool_limit")) { verdict.verdict = "uncertain"; verdict.reason = (task.stopReason === "tool_limit" ? "Agent reached the tool-round limit before finishing review. " : "Agent did not independently read the full cited evidence. ") + verdict.reason; }
+          if (verdict.verdict === "validated" && (!readCandidate || task.stopReason === "tool_limit")) {
+            const why = task.stopReason === "tool_limit" ? "Agent reached the tool-round limit before finishing review." : "Agent did not independently read the full cited evidence.";
+            verdict.verdict = "uncertain"; verdict.reason = `${why} ${verdict.reason}`;
+            recordDegradation("verdict_downgraded", task.id, why);
+          }
           task.verdict = verdict;
           if (task.role !== "judge") {
             const council = execution.tasks.filter(t => ["advocate","validator"].includes(t.role) && t.candidate === candidate.id);
@@ -476,6 +486,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             addTask(id, "research", `Recover ${segment.path}:${segment.start}`, instruction, [segment.path]);
             const recovery = execution.tasks.find(t => t.id === id)!; recovery.segments = [segment]; recovery.recoveryOf = task.id;
           });
+          recordDegradation("research_recovery", task.id, `Assigned ${remaining.length} focused recovery agent(s) for unresolved objectives.`, { count: remaining.length });
           event("coordinator", `${task.id} left ${remaining.length} objective(s) unresolved; assigned focused recovery agents.`, "warning");
         }
         if (task.recoveryOf && task.state === "complete") {
@@ -510,6 +521,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           const reason = error instanceof RateLimitError ? error.reason : "rate_limit";
           report.providerWait = { reason, retryAt: new Date(resumeAt).toISOString(), agents: slots };
           report.phase = "Waiting for provider";
+          recordDegradation("rate_limit_backoff", task.id, "Provider rate-limited; backing off and reducing concurrency.", { retry: retries + 1, slots });
           event(task.id, `${reason === "payment_check" ? "Provider returned HTTP 402; checking a possible temporary budget limit." : reason === "in_flight" ? "The provider's in-flight budget is full." : "The provider is rate-limiting."} Waiting ${Math.round(wait / 1000)}s, then retrying with ${slots === 1 ? "1 agent" : `${slots} agents`} at once.`, "warning");
         } else if (!taskSignal.aborted && retryableFailure(error) && transient < 2) {
           // A one-off provider error (not a rate limit, not a deterministic refusal): re-queue and retry within this
@@ -599,6 +611,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           if (error instanceof ProviderStopError) throw error;
           if (error instanceof RateLimitError && error.reason === "payment_check" && comparisonRetries >= 3) throw new ProviderPaymentError();
           if (!isRateLimit(error) || spendStop) {
+            recordDegradation("consolidation_unavailable", "coordinator", "Finding comparison was unavailable; individual reports were retained.");
             event("coordinator", "Finding comparison was unavailable. Individual reports were retained.", "warning");
             break;
           }

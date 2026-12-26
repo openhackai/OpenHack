@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { Project } from "./project";
-import type { Report, SourceSegment } from "./types";
+import { degradationStages, type DegradationStage, type Report, type SourceSegment } from "./types";
 
 export function sourcePriority(path: string) {
   if (/(^|\/)(test[s]?|__tests__|docs|fixtures)(\/|\.)/.test(path) || /\.(md|test\.[jt]sx?|spec\.[jt]sx?)$/.test(path)) return 3;
@@ -68,5 +68,7 @@ export function coverageSummary(report: Report) {
   if (e?.planVersion === 2 && planned && completed < planned) reasons.push(`${completed}/${planned} source assignments completed.`);
   if (e?.planVersion !== 2 && report.state === "complete" && report.readFiles.length < report.inventory.files) reasons.push(`Legacy scan opened only ${report.readFiles.length}/${report.inventory.files} files and had no repository-wide coverage plan.`);
   const partial = report.state === "partial" || (report.state === "complete" && reasons.length > 0);
-  return { planned, completed, limited, guardrail, partial, reasons };
+  const degradations = Object.fromEntries(degradationStages.map(stage => [stage, 0])) as Record<DegradationStage, number>;
+  for (const record of e?.degradations ?? []) degradations[record.stage] += 1;
+  return { planned, completed, limited, guardrail, partial, reasons, degradations };
 }
