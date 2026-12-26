@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reportSchema, triageSchema, type Report, type TriageMap, type Triage } from "./types";
+import { projectSettingsSchema, type ProjectSettings } from "../../shared/contracts";
 import { atomicJson, dataHome, isMissing, privateDirectory, processAlive, processLock, readRegular, regularDirectory } from "../../core/files";
 
 const idSchema = z.string().regex(/^[a-zA-Z0-9-]+$/, "Invalid scan ID.");
@@ -69,6 +70,20 @@ export class Store {
     const report = id ? reports.find(r => r.id === idSchema.parse(id)) : reports[0];
     if (!report) throw new Error(id ? `Scan ${id} not found.` : "No saved scans. Run openhack scan first.");
     return report;
+  }
+  async settings(): Promise<ProjectSettings> {
+    const path = join(this.dir, "settings.json");
+    let text: string;
+    try { await this.checkDirectories(); text = await readRegular(path, 256 * 1024); }
+    catch (error) { if (isMissing(error)) return projectSettingsSchema.parse({}); throw error; }
+    try { return projectSettingsSchema.parse(JSON.parse(text)); }
+    catch { throw new Error(`Saved project settings are invalid. Fix ${path}, or delete it to start again without project context.`); }
+  }
+  async saveSettings(settings: ProjectSettings): Promise<ProjectSettings> {
+    await this.ensure();
+    const valid = projectSettingsSchema.parse(settings);
+    await atomicJson(join(this.dir, "settings.json"), valid, { durable: true });
+    return valid;
   }
   async triage(): Promise<TriageMap> {
     try { await this.checkDirectories(); return z.record(z.string(), triageSchema).parse(JSON.parse(await readRegular(join(this.dir, "triage.json")))); }

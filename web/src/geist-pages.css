@@ -1711,7 +1711,7 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 }
 .pentest-page .pentest-list li + li { border: 0; }
 .pentest-page .pentest-run {
-  grid-template-columns: 190px 170px minmax(0, 1fr) 90px 90px 210px 12px;
+  grid-template-columns: 190px 170px minmax(0, 1fr) 90px 90px 210px;
   min-height: 62px;
   padding: 8px 12px;
   border-radius: 10px;
@@ -2006,6 +2006,66 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 .pentest-page .run-context-text .muted { font-size: 13px; line-height: 18px; }
 .pentest-page .run-context-text code.muted { font-size: 12px; }
 
+/* A pentest's Runs, Targets and notes: the same bordered table as Scans, Projects and Pentests. */
+.pentest-page .pentest-box.pentest-box {
+  margin-inline: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.pentest-page .pentest-box.pentest-box .pentest-list { margin: 0; }
+.pentest-page .pentest-box.pentest-box :is(.pentest-run, .run-row) {
+  padding: 8px 13px;
+  border-radius: 0;
+}
+.pentest-page .pentest-box.pentest-box .run-row:not(.run-context-row) { min-height: 48px; }
+.pentest-page .pentest-box.pentest-box :is(.pentest-run-head, .run-head) {
+  min-height: 36px;
+  padding-block: 0;
+}
+.pentest-page .pentest-box.pentest-box :is(.pentest-list li, .run-row, .run-empty) + :is(li, .run-row, .run-empty),
+.pentest-page .pentest-box.pentest-box .pentest-run-head + .pentest-list { border-top: 1px solid var(--line); }
+.pentest-page .pentest-box.pentest-box .run-empty { padding: 13px; }
+.pentest-page .pentest-box.pentest-box a.pentest-run:focus-visible { outline-offset: -2px; }
+
+/* Context: the source code first, since it decides between a gray and a black box test, then the notes. */
+.context-section { display: flex; flex-direction: column; gap: 16px; }
+.context-section + .context-section { margin-top: 24px; }
+.context-section:first-of-type { margin-top: 8px; }
+.context-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.context-head h2 { font-size: 18px; line-height: 24px; font-weight: 500; letter-spacing: -0.03em; }
+.context-head p { margin-top: 4px; font-size: 14px; line-height: 20px; color: var(--fg-3); }
+.context-head strong { font-weight: 500; color: var(--fg); }
+.context-source { display: flex; gap: 8px; }
+.context-source-path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 13px;
+  border: 1px solid var(--scan-line);
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--fg);
+}
+.context-source-path > svg { flex: none; color: var(--fg-3); }
+.context-source-path > .truncate { flex: 1; min-width: 0; }
+.context-source-path code { font-family: var(--mono); font-size: 12px; }
+.context-source-path[data-empty] { color: var(--fg-3); }
+.context-source-path .icon-button { flex: none; width: 28px; height: 28px; margin-right: -8px; border-color: transparent; color: var(--fg-3); }
+.geist-page .context-browse {
+  flex: none;
+  height: 40px;
+  min-width: 124px;
+  padding: 0 13px;
+  border-color: transparent;
+  background: var(--scan-fill);
+  color: var(--fg);
+  font-weight: 500;
+}
+
 /* Findings and Trace: the list starts on the page's left edge, the detail ends on its right one. */
 @media (min-width: 761px) {
   .pentest-page .inbox-list { width: 364px; padding-left: 32px; }
@@ -2112,7 +2172,7 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 .run-setup-dialog .np-scheme { border-color: var(--scan-line); border-radius: 10px; }
 
 @media (max-width: 1150px) {
-  .pentest-page .pentest-run { grid-template-columns: 150px 150px minmax(0, 1fr) 200px 12px; }
+  .pentest-page .pentest-run { grid-template-columns: 150px 150px minmax(0, 1fr) 200px; }
 }
 @media (max-width: 900px) {
   .pentest-page :is(.run-col-code, .run-col-target) { display: none; }
@@ -2125,10 +2185,9 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
   .pentest-page .pentest-body .pentest-notice { margin-inline: 16px; }
   .pentest-page .pentest-form :is(.settings-card, .settings-row) { --form-gutter: 16px; }
   .pentest-page .pentest-run-head { display: none; }
-  .pentest-page .pentest-run { grid-template-columns: minmax(0, 1fr) auto 12px; row-gap: 6px; }
-  .pentest-page .pentest-run > .provider-cell { grid-area: 2 / 1 / 3 / 4; }
-  .pentest-page .pentest-run > :nth-child(6) { grid-area: 3 / 1 / 4 / 4; }
-  .pentest-page .pentest-run > .project-chevron { grid-area: 1 / 3; }
+  .pentest-page .pentest-run { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .pentest-page .pentest-run > .provider-cell { grid-area: 2 / 1 / 3 / 3; }
+  .pentest-page .pentest-run > :nth-child(6) { grid-area: 3 / 1 / 4 / 3; }
   .pentest-page .run-context-list > div { flex-direction: column; gap: 4px; }
   .pentest-page .run-context-list dt { flex-basis: auto; }
   .pentest-page .run-col-severity { width: 130px; }
@@ -2168,4 +2227,58 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 /* The trace's search lines up with the agent search beside it. */
 @media (min-width: 901px) {
   .pentest-page .run-trace-main.pentest-scroll { padding-top: 16px; }
+}
+
+/* One project: Overview, Scans and Settings share the list pages' edges. */
+.project-page .scan-bar {
+  padding: 20px 32px 16px;
+}
+.project-page .scan-bar-meta {
+  min-width: 0;
+}
+.project-page .scan-bar-meta code {
+  min-width: 0;
+}
+.project-page .scan-bar-meta .mono-value {
+  flex-shrink: 0;
+}
+.project-page .toolbar {
+  padding-top: 24px;
+}
+.geist-page.project-page .search input.control-field {
+  padding: 0;
+}
+.project-page .project-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-top: 24px;
+}
+.project-page .dash-content {
+  max-width: none;
+}
+.project-page .view-tabs {
+  padding-inline: 32px;
+  flex-shrink: 0;
+}
+.project-page .settings-cards {
+  max-width: none;
+}
+.project-page .posture-sub .status {
+  font-size: 14px;
+}
+@media (max-width: 760px) {
+  .project-page .scan-bar {
+    padding: 16px;
+  }
+  .project-page .view-tabs {
+    padding-inline: 16px;
+  }
+}
+/* A project's own New scan names its folder under the title. */
+.new-scan-page .new-scan-title code {
+  font-family: var(--scan-mono);
+  font-size: 12px;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
 }

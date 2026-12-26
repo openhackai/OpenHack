@@ -1112,6 +1112,16 @@ button.sidebar-link {
   margin-bottom: 5px;
   color: var(--fg-4);
 }
+/* The one-line version, in menus and short lists: the mark stays centred on the first line. */
+.no-results {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.no-results > svg {
+  flex-shrink: 0;
+  height: 1lh;
+}
 .empty-state h2 {
   font-size: 14px;
   color: var(--fg);
@@ -2639,7 +2649,7 @@ body {
   --scan-muted: #a1a1a1;
 }
 .new-scan-page,
-body:has(.new-scan-page) :is(.select-popup, .new-scan-project-popup, .new-scan-set-popup) {
+body:has(.new-scan-page) :is(.select-popup, .new-scan-project-popup, .dialog) {
   font-family: var(--scan-font);
 }
 .new-scan-page {
@@ -2803,17 +2813,6 @@ body:has(.new-scan-page) :is(.select-popup, .new-scan-project-popup, .new-scan-s
   transform: translateY(-50%);
 }
 .new-scan-set-actions .select-trigger { width: 220px; }
-.new-scan-set-popup {
-  display: grid;
-  gap: 10px;
-  width: min(340px, calc(100vw - 32px));
-  padding: 14px;
-  border: 1px solid var(--line-3);
-  border-radius: 12px;
-  background: var(--menu);
-  box-shadow: var(--shadow-menu);
-}
-.new-scan-set-popup .button { justify-self: end; }
 /* Both tables start their second column at the same place. */
 .new-scan-role-head,
 .new-scan-role-row {

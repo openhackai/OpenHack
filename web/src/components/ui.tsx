@@ -1,5 +1,5 @@
 import { Input } from "./controls/Input";
-import { Search, ShieldCheck } from "./nucleo-icons";
+import { Search, ShieldCheck, TriangleWarning } from "./nucleo-icons";
 import { useId, type ReactNode } from "react";
 
 /** Official OpenHack mark (company/app components/v2/icons.tsx#IconOpenHackMark). */
@@ -115,14 +115,17 @@ export function EmptyState({
   title,
   children,
   action,
+  noResults = false,
 }: {
   title: string;
+  /** A search or filter found nothing, as opposed to there being nothing yet. */
+  noResults?: boolean;
   children: ReactNode;
   action?: ReactNode;
 }) {
   return (
     <div className="empty-state">
-      <ShieldCheck size={25} strokeWidth={1.3} />
+      {noResults ? <TriangleWarning size={25} strokeWidth={1.3} /> : <ShieldCheck size={25} strokeWidth={1.3} />}
       <h2>{title}</h2>
       <div className="empty-copy">{children}</div>
       {action}

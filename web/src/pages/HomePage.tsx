@@ -11,7 +11,8 @@ import { ChatMarkdown, type ChatLinks } from "../components/ChatMarkdown";
 import { ModelPicker, type ModelGroup } from "../components/ModelPicker";
 import { EntitySheet, type SheetEntry } from "../components/EntitySheet";
 import type { InboxFinding } from "../components/FindingsInbox";
-import { ArrowUp, ArrowUpRight, ChevronRight, Clock, Compose, File, GitHub, Plug, Square, Trash, X } from "../components/nucleo-icons";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { ArrowUp, ArrowUpRight, ChevronRight, Clock, Compose, File, Plug, Square, Trash, X } from "../components/nucleo-icons";
 import { GroundMark, relative, Spinner } from "../components/ui";
 import { ProviderIcon } from "../components/provider-icons";
 import { projectOptions } from "../project-options";
@@ -495,7 +496,7 @@ function Composer({
           searchable
           value={project}
           onValueChange={onProjectChange}
-          options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
+          options={[{ value: "all", label: "All projects", icon: <ProjectIcon /> }, ...projects.map((option) => ({ ...option, icon: <ProjectIcon root={option.value} /> }))]}
         />
         <span className="composer-spacer" data-composer-pad="" />
         {picker ?? (

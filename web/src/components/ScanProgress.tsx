@@ -1,3 +1,4 @@
+import { NoResults } from "./NoResults";
 import { useMemo, useState } from "react";
 import type { Report } from "../../../src/shared/contracts";
 import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
@@ -161,7 +162,7 @@ export function ScanProgress({ scan }: { scan: Report }) {
           })}
         </div>
       )}
-      {filtering && !stages.length && <p className="progress-note">No tasks match these filters.</p>}
+      {filtering && !stages.length && <p className="progress-note"><NoResults>No tasks match these filters.</NoResults></p>}
     </section>
   );
 }

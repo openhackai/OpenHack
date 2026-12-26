@@ -1,3 +1,4 @@
+import { NoResults } from "../NoResults";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Search } from "../nucleo-icons";
@@ -49,7 +50,7 @@ export function Select({
   const popupRef = useRef<HTMLDivElement>(null);
   /** The list's width before searching, kept so it does not resize as it is filtered. */
   const [width, setWidth] = useState<number>();
-  const searchNoun = /provider/i.test(aria["aria-label"] ?? "") ? "providers" : /project/i.test(aria["aria-label"] ?? "") ? "projects" : "models";
+  const searchNoun = /provider/i.test(aria["aria-label"] ?? "") ? "providers" : /project/i.test(aria["aria-label"] ?? "") ? "projects" : /status/i.test(aria["aria-label"] ?? "") ? "statuses" : "models";
   useEffect(() => {
     if (!open) return;
     const focus = window.setTimeout(() => searchRef.current?.focus(), 0);
@@ -175,7 +176,7 @@ export function Select({
                   </BaseSelect.ItemIndicator>
                 </BaseSelect.Item>
               ))}
-              {searchable && !visibleOptions.length && <div className="select-search-empty">No matching options</div>}
+              {searchable && !visibleOptions.length && <div className="select-search-empty"><NoResults>No matching options</NoResults></div>}
             </BaseSelect.List>
           </BaseSelect.Popup>
         </BaseSelect.Positioner>

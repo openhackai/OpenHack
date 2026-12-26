@@ -1,19 +1,19 @@
 import { useRef } from "react";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
-import { navigate, routeHash } from "../App";
 import { Button } from "../components/controls/Button";
 import { Tooltip } from "../components/controls/Tooltip";
 import { openNewScan } from "./NewScanPage";
 import { SeverityCounts, TableFooter } from "../components/ListTable";
-import { GitHub, PlayFill, Plus } from "../components/nucleo-icons";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { PlayFill, Plus } from "../components/nucleo-icons";
 import { dateTime, duration, EmptyState, Loading, relative, SearchField, Status } from "../components/ui";
-import { projectOptions } from "../project-options";
+import { projectHash, projectOptions, projectSlugs } from "../project-options";
 import { scanPage } from "../scan-pagination";
 import { setUrlParams, useUrlState } from "../url-state";
 
 /**
  * Projects (company/app Repositories list): every folder scanned on this
- * machine, with its open findings and latest scan. A project opens its latest scan.
+ * machine, with its open findings and latest scan. A project opens its own page.
  */
 export function ProjectsPage({
   scans,
@@ -31,6 +31,7 @@ export function ProjectsPage({
   const tableRef = useRef<HTMLDivElement>(null);
   const setScanPath = (path: string) => openNewScan({ path });
   const labels = new Map(projectOptions(scans).map((option) => [option.value, option.label]));
+  const slugs = projectSlugs(scans);
   const projects = [...labels.keys()].map((root) => {
     const projectScans = scans.filter((scan) => scan.root === root);
     const open = findings.filter((finding) => finding.root === root && finding.status === "open" && finding.validation !== "rejected");
@@ -56,7 +57,7 @@ export function ProjectsPage({
         </div>
         <div className="actions">
           <Button className="button primary" onClick={() => setScanPath("")}>
-            <Plus size={12} />
+            <Plus size={14} strokeWidth={2.25} />
             Scan new project
           </Button>
         </div>
@@ -93,7 +94,7 @@ export function ProjectsPage({
               </thead>
               <tbody>
                 {paged.rows.map((project) => {
-                  const href = routeHash("scans", project.latest.id);
+                  const href = projectHash(slugs.get(project.root)!);
                   const { latest } = project;
                   return (
                     <tr
@@ -105,7 +106,7 @@ export function ProjectsPage({
                     >
                       <td>
                         <a href={href} className="project-cell">
-                          <GitHub size={16} />
+                          <ProjectIcon root={project.root} size={16} />
                           <span className="project-name">
                             <span className="truncate" title={project.name}>{project.name}</span>
                             <small className="truncate" title={project.root}>{project.root}</small>
@@ -133,7 +134,7 @@ export function ProjectsPage({
               </tbody>
             </table>
             {filtered.length === 0 && (
-              <EmptyState title="No matching projects">Try another search.</EmptyState>
+              <EmptyState title="No matching projects" noResults>Try another search.</EmptyState>
             )}
           </div>
           <TableFooter noun="project" total={filtered.length} paged={paged} onPage={(next) => { setPage(String(next)); toTop(); }} />

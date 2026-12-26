@@ -1,6 +1,6 @@
 import { Button } from "../components/controls/Button";
 import { NumberInput } from "../components/controls/NumberInput";
-import { Textarea } from "../components/controls/Textarea";
+import { InstructionsCard } from "../components/InstructionsCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
 import { RefreshCw } from "../components/nucleo-icons";
@@ -171,7 +171,16 @@ export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: stri
                 </section>
               )}
 
-              {tab === "instructions" && <InstructionsTab settings={settings} onChange={(context) => setSettings({ ...settings, context })} onSave={(context) => void save({ context })} />}
+              {tab === "instructions" && (
+                <InstructionsCard
+                  title="System instructions"
+                  description="Added to every scan. Use it to explain what your code does and where to look."
+                  placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
+                  value={settings.context}
+                  onChange={(context) => setSettings({ ...settings, context })}
+                  onSave={(context) => void save({ context })}
+                />
+              )}
 
               {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
@@ -185,52 +194,6 @@ export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: stri
   );
 }
 
-/** System instructions: one textarea, saved shortly after typing stops. */
-function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (value: string) => void; onSave: (value: string) => void }) {
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pending = useRef<string | undefined>(undefined);
-  const save = useRef(onSave);
-  save.current = onSave;
-  // Leaving the tab with a save still waiting sends it now instead of dropping it.
-  useEffect(() => () => {
-    clearTimeout(timer.current);
-    if (pending.current !== undefined) save.current(pending.current);
-  }, []);
-  return (
-    <section className="settings-card">
-      <div className="settings-card-header">
-        <div>
-          <h2>System instructions</h2>
-          <p>Added to every scan. Use it to explain what your code does and where to look.</p>
-        </div>
-      </div>
-      <div className="settings-block">
-        <Textarea
-          rows={8}
-          aria-label="System instructions"
-          value={settings.context}
-          onChange={(event) => {
-            const value = event.target.value;
-            onChange(value);
-            clearTimeout(timer.current);
-            pending.current = value;
-            timer.current = setTimeout(() => {
-              pending.current = undefined;
-              onSave(value);
-            }, 700);
-          }}
-          maxLength={12000}
-          placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
-        />
-        <div className="settings-block-foot">
-          <span>Saves as you type.</span>
-          <span className="settings-counter">{settings.context.length.toLocaleString()} / 12,000</span>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 /**
  * Workspace: the dashboard port and storage directory in a card. The port
  * applies only after a restart, so it has an explicit Save, and once changed
@@ -238,7 +201,7 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
  */
 type PentestDefaults = NonNullable<SettingsView["pentestDefaults"]>;
 /** What a new pentest and a scan get when Settings leaves a limit unset. */
-const PENTEST_FALLBACK = { minutes: 480, usd: 2000, maxRequestsPerSecond: 100 };
+const PENTEST_FALLBACK = { minutes: 480, usd: 1000, maxRequestsPerSecond: 100 };
 const SCAN_SPEND_FALLBACK = 50;
 
 /** One limit: a whole or decimal number, saved a moment after it stops changing and only when it is in range. */

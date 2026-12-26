@@ -1,3 +1,4 @@
+import { NoResults } from "./NoResults";
 import { Menu } from "@base-ui/react/menu";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProviderModel, ProviderRef } from "../../../src/shared/providers";
@@ -94,7 +95,7 @@ export function ModelPicker({ groups, provider, model, onChange }: {
                   }} />
               );
             })}
-            {!visibleGroups.length && <div className="select-search-empty">No matching providers or models</div>}
+            {!visibleGroups.length && <div className="select-search-empty"><NoResults>No matching providers or models</NoResults></div>}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -176,7 +177,7 @@ function ProviderModels({ group, items, active, model, onChange, onOpenChange }:
             )}
             {!group.models && <div className="model-picker-note">Loading models</div>}
             {group.models && !items.length && <div className="model-picker-note">No models listed</div>}
-            {items.length > 0 && !matches.length && <div className="select-search-empty">No matching models</div>}
+            {items.length > 0 && !matches.length && <div className="select-search-empty"><NoResults>No matching models</NoResults></div>}
             <Menu.RadioGroup className="model-picker-list" value={active ? model ?? "" : ""} onValueChange={(value) => onChange(group.ref, String(value))}>
               {matches.map((item) => (
                 <Menu.RadioItem key={item.id} value={item.id} closeOnClick className="select-item">

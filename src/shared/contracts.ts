@@ -58,11 +58,19 @@ export interface SettingsView extends Settings { home: string; apiKeyConfigured:
 export const settingsPatchSchema = settingsSchema.partial().extend({reasoning: z.enum(reasoningEfforts).nullable().optional()}).strict();
 export const scanFallbackSchema = z.object({provider: providerRefSchema, model: modelSchema}).strict();
 export const startScanSchema = settingsSchema.omit({port: true, models: true, customEndpoints: true, councilSets: true, onboarding: true, pentestDefaults: true, updateCheck: true, telemetry: true}).partial().extend({path: z.string().trim().min(1).max(4096), fallback: scanFallbackSchema.optional(), roleModels: scanRoleModelsSchema.optional()}).strict();
+/** What one project keeps between scans, beside its reports. `context` is added to the system instructions of every scan of it. */
+export const projectSettingsSchema = z.object({context: z.string().max(12000).default("")});
+export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
+export const projectSettingsPatchSchema = z.object({root: z.string().min(1).max(4096), context: z.string().max(12000)}).strict();
+export interface ProjectSettingsResponse { project: ProjectSettings }
 export type StartScanInput = z.infer<typeof startScanSchema>;
 export const triagePatchSchema = z.object({status: z.enum(["open", "resolved", "dismissed"]).optional(), note: z.string().max(10000).optional()}).strict().refine(value => value.status !== undefined || value.note !== undefined, "Provide status or note.");
 export type TriagePatch = z.infer<typeof triagePatchSchema>;
 export interface FindingRecord extends Finding { key: string; scanId: string; project: string; root: string; status: Status; note: string; updatedAt: string }
-export interface ScansResponse { scans: Report[] }
+/** Services whose logo stands for a project, from its Git origin. */
+export type RepositoryHost = "github" | "gitlab" | "bitbucket" | "azure" | "gitea" | "codeberg";
+/** `hosts` is by project folder; one without a known origin is left out. */
+export interface ScansResponse { scans: Report[]; hosts?: Record<string, RepositoryHost> }
 export interface ScanResponse { scan: Report }
 export interface FindingsResponse { findings: FindingRecord[] }
 export interface SettingsResponse { settings: SettingsView }
