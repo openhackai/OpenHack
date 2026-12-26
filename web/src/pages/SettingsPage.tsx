@@ -317,6 +317,13 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
           <LimitRow title="Max time" desc="The whole run: mapping, testing, and checking and proving findings. From 10 minutes to 8 hours." value={pentest.minutes} min={10} max={480} step={10} suffix="min" onSave={(minutes) => setPentest({ minutes })} />
           <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $1,000." value={pentest.usd} min={0.1} max={1000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
           <LimitRow title="Max requests per second" desc="The most traffic sent to the target. From 0.1 to 100." value={pentest.maxRequestsPerSecond} min={0.1} max={100} step={1} digits={1} suffix="per second" onSave={(maxRequestsPerSecond) => setPentest({ maxRequestsPerSecond })} />
+          <div className="settings-row">
+            <div className="settings-row-text">
+              <label className="settings-row-title" htmlFor="settings-allow-local-targets">Allow local and private targets by default</label>
+              <span className="settings-row-desc">Lets new pentests reach localhost and private network addresses. Off by default: a pentest against a public site never touches your local network.</span>
+            </div>
+            <Checkbox id="settings-allow-local-targets" checked={settings.allowLocalTargets === true} onCheckedChange={checked => void onSave({ allowLocalTargets: checked })} />
+          </div>
         </div>
       </section>
     </>

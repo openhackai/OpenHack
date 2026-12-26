@@ -80,6 +80,7 @@ export class LocalWorkspace {
       model: choice => this.pentestModel(choice),
       ...(account ? { mailbox: (count: number, label: string) => account.requestMailbox(count, label) } : {}),
       defaults: async () => (await this.getConfiguration()).pentestDefaults,
+      allowLocalTargets: async () => (await this.getConfiguration()).allowLocalTargets === true || process.env.OPENHACK_ALLOW_LOCAL_TARGETS === "1",
       ...options.pentests,
     });
     this.chats = new LocalChats({

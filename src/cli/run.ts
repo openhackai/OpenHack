@@ -25,6 +25,8 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   if (values.help) return console.log(helpFor(positionals[0]));
   if (values.version) return console.log(version);
   validateCli(positionals, values);
+  // A dashboard started with --allow-local-targets lets pentests reach local/private targets for its lifetime.
+  if (values["allow-local-targets"]) process.env.OPENHACK_ALLOW_LOCAL_TARGETS = "1";
   const command = commandName(positionals[0]);
   if (command === "version") return console.log(version);
   const workspace = injectedWorkspace ?? new LocalWorkspace({home: values.home});
@@ -136,7 +138,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     if (positionals[1] === "set") {
       const key = requireArg(2,"setting name"), raw = requireArg(3,"setting value");
       const flag = /^(on|true|yes)$/i.test(raw) ? true : /^(off|false|no)$/i.test(raw) ? false : raw;
-      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck"].includes(key) ? flag : raw;
+      const value = key === "reasoning" && raw === "default" ? null : ["workers","steps","port"].includes(key) ? Number(raw) : ["telemetry","updateCheck","allowLocalTargets"].includes(key) ? flag : raw;
       const patch = settingsPatchSchema.parse({[key]:value});
       await workspace.updateSettings(patch);
     } else if (positionals[1]) throw new Error("Use openhack config or openhack config set <key> <value>.");
