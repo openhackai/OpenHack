@@ -258,7 +258,7 @@ export class LocalWorkspace {
     const ignored: string[] = [];
     const fields = settingsPatchSchema.shape as Record<string, z.ZodType>;
     for (const [key, value] of Object.entries(raw)) {
-      const parsed = fields[key]?.safeParse(value);
+      const parsed = Object.hasOwn(fields, key) ? fields[key]?.safeParse(value) : undefined;
       if (parsed?.success) (saved as Record<string, unknown>)[key] = parsed.data;
       else ignored.push(key);
     }
@@ -297,7 +297,7 @@ export class LocalWorkspace {
     if (!fresh.length) return;
     for (const key of fresh) this.warnedSettings.add(key);
     // Only OpenHack's own setting names are printed. A name it does not know is the file's content, so it is counted, not shown.
-    const known = fresh.filter(key => key in settingsPatchSchema.shape);
+    const known = fresh.filter(key => Object.hasOwn(settingsPatchSchema.shape, key));
     const unknown = fresh.length - known.length;
     const parts = [...(known.length ? [`could not use the saved ${known.join(", ")} and used the default`] : []), ...(unknown ? [`left out ${unknown} saved setting${unknown === 1 ? "" : "s"} this version does not have`] : [])];
     console.error(`OpenHack ${parts.join(", and ")}. Check Settings.`);
