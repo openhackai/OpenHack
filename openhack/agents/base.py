@@ -260,6 +260,27 @@ class BaseAgent(ABC):
                 )
         return None
 
+    def _budget_stop(self, budget_reason: str) -> dict:
+        """Build, record, and return the standard budget-exceeded stop result.
+
+        Shared by the top-of-loop check and the context-overflow retries so a
+        cap that is crossed mid-iteration stops the loop the same way whether it
+        tripped before the first call or before a retry.
+        """
+        logger.warning(f"[{self.name}] Stopping: {budget_reason}")
+        result = {
+            "error": "Budget exceeded",
+            "detail": budget_reason,
+            "partial_result": self._last_assistant_content(),
+        }
+        self.session.record_event(
+            "agent_loop_stopped",
+            {"reason": "budget_exceeded", **result},
+            agent=self.name,
+        )
+        self.session.finish_turn("budget_exceeded", result, agent=self.name)
+        return result
+
     def _estimate_tokens(self, messages: list[Message], system: str) -> int:
         """Rough token estimate: ~4 chars per token for English text."""
         total_chars = len(system)
@@ -445,19 +466,7 @@ class BaseAgent(ABC):
                 break
             budget_reason = self._budget_exceeded(loop_started)
             if budget_reason:
-                logger.warning(f"[{self.name}] Stopping: {budget_reason}")
-                result = {
-                    "error": "Budget exceeded",
-                    "detail": budget_reason,
-                    "partial_result": self._last_assistant_content(),
-                }
-                self.session.record_event(
-                    "agent_loop_stopped",
-                    {"reason": "budget_exceeded", **result},
-                    agent=self.name,
-                )
-                self.session.finish_turn("budget_exceeded", result, agent=self.name)
-                return result
+                return self._budget_stop(budget_reason)
             iteration += 1
             self.session.record_event(
                 "agent_iteration_started",
@@ -510,6 +519,14 @@ class BaseAgent(ABC):
                     if estimated > self.context_manager.context_window_limit * 0.85:
                         self.messages = self.context_manager.emergency_compact(self.messages)
 
+                    # A context-overflow retry is still a billable model call.
+                    # The failed first call can itself exceed agent_max_runtime_s
+                    # before it errors, so re-check the cap here rather than
+                    # firing another request past the deadline (Greptile P1).
+                    budget_reason = self._budget_exceeded(loop_started)
+                    if budget_reason:
+                        return self._budget_stop(budget_reason)
+
                     try:
                         response = await self.llm.chat(
                             messages=self.messages,
@@ -520,6 +537,10 @@ class BaseAgent(ABC):
                         err_msg2 = str(e2)
                         if "too long" in err_msg2 or "context length" in err_msg2:
                             logger.warning(f"[{self.name}] Still overflowing after emergency compaction — final attempt")
+                            # Same guard before the final emergency-compact retry.
+                            budget_reason = self._budget_exceeded(loop_started)
+                            if budget_reason:
+                                return self._budget_stop(budget_reason)
                             self.messages = self.context_manager.emergency_compact(self.messages)
                             response = await self.llm.chat(
                                 messages=self.messages,

@@ -18,6 +18,9 @@ htmlcov/
 .dmypy.json
 dmypy.json
 
+# Node
+node_modules/
+
 # Env files
 .env*
 !.env.example
