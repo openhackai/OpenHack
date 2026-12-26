@@ -83,6 +83,41 @@ test("a provider recheck stays waiting until a model request succeeds", async ()
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20_000);
 
+test("an in-flight success does not hide another worker's provider cooldown", async () => {
+  const root = await project(40);
+  try {
+    const report = newReport(root, "test");
+    const control = new ScanControl();
+    let releaseOther!: () => void;
+    const otherHeld = new Promise<void>(resolve => { releaseOther = resolve; });
+    let otherFinished!: () => void;
+    const otherDone = new Promise<void>(resolve => { otherFinished = resolve; });
+    let sawWait!: () => void;
+    const waiting = new Promise<void>(resolve => { sawWait = resolve; });
+    let reviews = 0;
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      if (o.name === "Recon") return o.schema.parse(recon);
+      if (o.name.startsWith("Source review")) {
+        reviews++;
+        if (reviews === 1) throw new RateLimitError(2000);
+        if (reviews === 2) { await otherHeld; otherFinished(); }
+      }
+      return o.schema.parse(withReviews({ findings: [] }, o.prompt));
+    } };
+    const running = scan({ report, store: new Store(root, join(root, ".openhack")), client, steps: 8, workers: 2,
+      control, limits: { maxConcurrent: 2 }, signal: AbortSignal.timeout(15_000), onChange() { if (report.providerWait) sawWait(); } });
+    await waiting;
+    releaseOther();
+    await otherDone;
+    await Bun.sleep(10);
+    expect(report.providerWait).toBeDefined();
+    expect(report.phase).toBe("Waiting for provider");
+    control.recheck();
+    await running;
+    expect(report.state).toBe("complete");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 20_000);
+
 test("a long provider reset is checked within a minute and Recheck wakes the waiting task", async () => {
   const root = await project(4);
   try {

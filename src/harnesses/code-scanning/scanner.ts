@@ -225,8 +225,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     report.events.push({ at: e.at, message: `${actor}: ${text}` }); if (report.events.length > 300) report.events.shift();
     changed();
   };
-  const providerAccepted = (phase: string) => {
-    if (!report.providerWait) return;
+  const providerAccepted = (phase: string, cooldownUntil = resumeAt) => {
+    if (!report.providerWait || Date.now() < cooldownUntil) return;
     report.providerWait = undefined;
     report.phase = phase;
     event("coordinator", "The provider accepted a request; continuing the scan.");
@@ -577,7 +577,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     try {
       while (!signal.aborted && !fatal) {
         await control.wait(signal);
-        if (report.providerWait && control.takeRecheck()) {
+        if (control.takeRecheck() && report.providerWait) {
           resumeAt = 0;
           event("coordinator", "Checking the provider again now.");
         }
@@ -636,7 +636,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
-          providerAccepted("Comparing findings");
+          providerAccepted("Comparing findings", 0);
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
         },
       };
