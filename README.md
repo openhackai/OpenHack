@@ -135,6 +135,7 @@ A pentest maps and attacks a running web app from the outside, validates each fi
 
 - **Model:** any provider marked for pentests in [Providers](#providers). Your default is used when it can run them, otherwise the first connected one that can.
 - **Docker:** Docker Desktop, OrbStack or Colima. OpenHack starts an installed one if it is stopped, but does not install [Docker](https://docs.docker.com/get-started/get-docker/) for you. The three images it needs are downloaded before the first pentest, or built locally for an unpublished build.
+- **Reachable targets:** a target that does not accept a connection is marked Unreachable where you add it and when you launch. The pentest can still start. Localhost is not checked.
 - **Scope:** the sandbox's only exit is a proxy that allows the hosts in scope.
 - **Traffic marker:** every request carries `X-OpenHack-Engagement: <pentest ID>`, so a target's owner can recognise and block it. In the browser, this header makes cross-origin requests trigger a preflight.
 - **Limits:** a run stops at its time or spend limit, whichever comes first. Models without a known price use only the time limit. Morph and Silk Compute publish prices; OpenAI's are in `src/harnesses/pentest/engine/prices.json`.

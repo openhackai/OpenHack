@@ -2224,6 +2224,7 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
   .pentest-page .scan-bar .actions { flex-shrink: 1; flex-wrap: wrap; }
   .pentest-page .pagebar:not(.scan-bar) .actions { flex-wrap: nowrap; }
   .pentest-page .view-tabs { padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
+  .pentest-page .pentest-body > .pentest-chrome > .error-banner { margin-inline: 16px; }
   .pentest-page .pentest-body .pentest-notice { margin-inline: 16px; }
   .pentest-page .pentest-form :is(.settings-card, .settings-row) { --form-gutter: 16px; }
   .pentest-page .pentest-run-head { display: none; }
