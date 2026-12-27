@@ -171,7 +171,7 @@ export function ValidationReason({ reason, file, scanId, findingId }: { reason: 
     return task ? taskModel(scan, task) : null;
   };
   const body = parsed
-    ? <>
+    ? <div className="fd-reviews">
         {parsed.reviews.map(({ role, verdict, lead, rest }) => {
           const choice = modelFor(role);
           return <div key={role} className="fd-review">
@@ -190,7 +190,7 @@ export function ValidationReason({ reason, file, scanId, findingId }: { reason: 
             </div>
           </div>;
         })}
-      </>
+      </div>
     : <FindingMarkdown file={file}>{text || "This finding has not yet been reviewed."}</FindingMarkdown>;
   return <details className="fd-validation fd-plain-code">
     <summary>How this was validated</summary>

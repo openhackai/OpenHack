@@ -1,3 +1,4 @@
+import { NoResults } from "../components/NoResults";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { Radio } from "@base-ui/react/radio";
@@ -8,11 +9,12 @@ import { scanRoleModelsSchema, scanRoles, type ScanRole, type ScanRoleModels } f
 import { providerLabel, type ProviderModel, type ProviderModelsResponse, type ProviderRef } from "../../../src/shared/providers";
 import { ApiError, errorMessage, request } from "../api";
 import { Button, Input, Select } from "../components/controls";
+import { Dialog, DialogTitle } from "../components/controls/Dialog";
 import { FolderPicker } from "../components/FolderPicker";
-import { Check, ChevronRight, PlayFill, Search } from "../components/nucleo-icons";
+import { Check, ChevronRight, PlayFill, Search, X } from "../components/nucleo-icons";
 import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
-import { projectOptions } from "../project-options";
+import { projectHash, projectOptions } from "../project-options";
 import { hashParts } from "../url-state";
 import { useRequestGate } from "../use-request-gate";
 import "./settings.css";
@@ -30,11 +32,12 @@ const roleInfo: Record<ScanRole, {name: string; detail: string}> = {
 
 /**
  * The Run a scan page's address. `path`, `provider` and `model` prefill it:
- * a project's folder, or a whole earlier scan to run again.
+ * a project's folder, or a whole earlier scan to run again. With `slug` it is that project's own
+ * page, "#/projects/<name>/scans/new", whose folder is already known.
  */
-export function newScanHash(prefill: { path?: string; provider?: string; model?: string; fallback?: {provider: string; model: string}; roleModels?: ScanRoleModels; again?: boolean; unavailableModel?: boolean } = {}) {
+export function newScanHash(prefill: { path?: string; provider?: string; model?: string; fallback?: {provider: string; model: string}; roleModels?: ScanRoleModels; again?: boolean; unavailableModel?: boolean } = {}, slug?: string) {
   const params = new URLSearchParams();
-  if (prefill.path) params.set("path", prefill.path);
+  if (prefill.path && !slug) params.set("path", prefill.path);
   if (prefill.provider) params.set("provider", prefill.provider);
   if (prefill.model) params.set("model", prefill.model);
   if (prefill.fallback) { params.set("fallbackProvider", prefill.fallback.provider); params.set("fallbackModel", prefill.fallback.model); }
@@ -45,26 +48,28 @@ export function newScanHash(prefill: { path?: string; provider?: string; model?:
   if (prefill.again) params.set("again", "1");
   if (prefill.unavailableModel) params.set("unavailableModel", "1");
   const query = params.toString();
-  return `#/scans/new${query ? `?${query}` : ""}`;
+  return `${slug ? projectHash(slug, "scans", "new") : "#/scans/new"}${query ? `?${query}` : ""}`;
 }
-export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0]) => { window.location.hash = newScanHash(prefill).slice(1); };
+export const openNewScan = (prefill?: Parameters<typeof newScanHash>[0], slug?: string) => { window.location.hash = newScanHash(prefill, slug).slice(1); };
 export const unavailableTogetherModel = (scan: Report) => !!scan.error?.startsWith("Together AI HTTP 404.");
-export const openScanAgain = (scan: Report) => {
+export const openScanAgain = (scan: Report, slug?: string) => {
   const unavailableModel = unavailableTogetherModel(scan);
-  openNewScan({ path: scan.root, provider: scan.provider, model: unavailableModel ? undefined : scan.model, fallback: scan.fallback, roleModels: scan.roleModels, again: true, unavailableModel });
+  openNewScan({ path: scan.root, provider: scan.provider, model: unavailableModel ? undefined : scan.model, fallback: scan.fallback, roleModels: scan.roleModels, again: true, unavailableModel }, slug);
 };
 
 /**
  * Run a scan, as a page: choose a project scanned before or another folder,
- * and the provider and model to scan it with.
+ * and the provider and model to scan it with. Opened from a project, it scans that project, so there is no folder to choose.
  */
-export function NewScanPage({ scans, onStarted, onCancel }: {
+export function NewScanPage({ scans, project, onStarted, onCancel }: {
   scans: Report[];
+  project?: { slug: string; name: string; root: string };
   onStarted: (scan: ScanResponse["scan"]) => void;
   onCancel: () => void;
 }) {
   const action = useRequestGate();
   const input = useRef<HTMLInputElement>(null);
+  const setNameRef = useRef<HTMLInputElement>(null);
   // Read once: what the link that opened this page asked to prefill.
   const [prefill] = useState(() => {
     const { params } = hashParts();
@@ -103,7 +108,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   // A prefilled folder that is a known project selects it; before the scans load it shows as another folder.
   const selected = choice === undefined ? (projects.length ? undefined : OTHER) : choice !== OTHER && known(choice) ? choice : OTHER;
   const selectedProject = projects.find((project) => project.root === selected);
-  const target = (selected === OTHER ? path : selected ?? "").trim();
+  const target = project ? project.root : (selected === OTHER ? path : selected ?? "").trim();
   const matchingProjects = moreProjects.filter((project) =>
     `${project.name} ${project.root}`.toLowerCase().includes(projectQuery.trim().toLowerCase()));
 
@@ -123,6 +128,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
   const [savingSet, setSavingSet] = useState(false);
   const [setName, setSetName] = useState("");
   const [setEditorOpen, setSetEditorOpen] = useState(false);
+  const [setSaveError, setSetError] = useState<string | null>(null);
   // Run again keeps the earlier scan's choice, including no fallback; only a new scan starts from the last one used.
   const [fallbackEnabled, setFallbackEnabled] = useState<boolean | undefined>(prefill.fallbackProvider ? true : prefill.again ? false : undefined);
   const [fallbackProvider, setFallbackProvider] = useState<ProviderRef | undefined>(prefill.fallbackProvider);
@@ -251,16 +257,16 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
     const name = setName.trim();
     if (!name || savingSet || !settings) return;
     if (councilSets.some((set) => set.name.toLowerCase() === name.toLowerCase())) {
-      setError("A Model Council set with that name already exists.");
+      setSetError("A Model Council set with that name already exists.");
       return;
     }
     if (councilSets.length >= 20) {
-      setError("You can save up to 20 Model Council sets.");
+      setSetError("You can save up to 20 Model Council sets.");
       return;
     }
     const set = {id: crypto.randomUUID(), name, roleModels: resolvedRoleModels};
     setSavingSet(true);
-    setError(null);
+    setSetError(null);
     try {
       const result = await request<SettingsResponse>("/settings", {method: "PATCH", body: JSON.stringify({councilSets: [...councilSets, set]})});
       setSettings(result.settings);
@@ -268,7 +274,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       setSetEditorOpen(false);
       setSetName("");
     } catch (failure) {
-      setError(errorMessage(failure));
+      setSetError(errorMessage(failure));
     } finally {
       setSavingSet(false);
     }
@@ -344,18 +350,28 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
       <header className="pagebar scan-bar new-scan-bar">
         <div className="scan-bar-main">
           <nav className="breadcrumb" aria-label="Breadcrumb">
-            <a href="#/scans">Scans</a>
+            {project ? (
+              <>
+                <a href="#/projects">Projects</a>
+                <ChevronRight size={10} aria-hidden="true" />
+                <a href={projectHash(project.slug)} className="truncate" title={project.name}>{project.name}</a>
+              </>
+            ) : (
+              <a href="#/scans">Scans</a>
+            )}
             <ChevronRight size={10} aria-hidden="true" />
             <span aria-current="page">{prefill.again ? "Run again" : "New scan"}</span>
           </nav>
           <div className="new-scan-title">
             <h1 className="page-heading">{prefill.again ? "Run this scan again" : "Run a scan"}</h1>
-            <p className="muted">Choose a source folder and models. Nothing runs until you start the scan.</p>
+            {project
+              ? <p className="muted"><code>{project.root}</code></p>
+              : <p className="muted">Choose a source folder and models. Nothing runs until you start the scan.</p>}
           </div>
         </div>
       </header>
         <div className="new-scan-card new-scan">
-          <section className="new-scan-section">
+          {!project && <section className="new-scan-section">
             <div className="new-scan-section-head">
               <h2>Project</h2>
               <p>The folder to scan. Your code is read on this machine and never run.</p>
@@ -424,7 +440,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                                 {selected === project.root && <Check size={14} aria-label="Selected" />}
                               </button>
                             ))}
-                            {!matchingProjects.length && <p className="new-scan-project-empty">No matching projects</p>}
+                            {!matchingProjects.length && <p className="new-scan-project-empty"><NoResults>No matching projects</NoResults></p>}
                           </div>
                         </Popover.Popup>
                       </Popover.Positioner>
@@ -433,7 +449,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                 )}
               </RadioGroup>
             </>}
-          </section>
+          </section>}
           <section className="new-scan-section new-scan-model-section">
             <div className="new-scan-section-head">
               <h2>Model</h2>
@@ -527,19 +543,7 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
                       if (set) { setRoleSelections(set.roleModels); setSelectedSetId(id); setError(null); }
                     }}
                     options={[{value: "", label: "Choose a saved set"}, ...councilSets.map((set) => ({value: set.id, label: set.name}))]} />
-                  <Popover.Root open={setEditorOpen} onOpenChange={setSetEditorOpen}>
-                    <Popover.Trigger type="button" className="button new-scan-save-set" disabled={busy || savingSet || !Object.keys(resolvedRoleModels).length}>Save as new set</Popover.Trigger>
-                    <Popover.Portal>
-                      <Popover.Positioner className="new-scan-project-positioner" sideOffset={6} align="end">
-                        <Popover.Popup className="new-scan-set-popup">
-                          <label className="field-label" htmlFor="new-scan-set-name">Set name</label>
-                          <Input id="new-scan-set-name" value={setName} maxLength={80} placeholder="e.g. Fast discovery, thorough validation" onChange={(event) => setSetName(event.target.value)}
-                            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveCouncilSet(); } }} />
-                          <Button className="button primary" disabled={!setName.trim() || savingSet} onClick={() => void saveCouncilSet()}>{savingSet ? "Saving…" : "Save set"}</Button>
-                        </Popover.Popup>
-                      </Popover.Positioner>
-                    </Popover.Portal>
-                  </Popover.Root>
+                  <Button className="button new-scan-save-set" disabled={busy || savingSet || !Object.keys(resolvedRoleModels).length} onClick={() => { setSetName(""); setSetError(null); setSetEditorOpen(true); }}>Save as new set</Button>
                 </div>}
               </div>
               {councilOpen && <><div className="new-scan-role-head" aria-hidden="true"><span>Role</span><span>What it does</span><span>Model</span></div>
@@ -587,6 +591,24 @@ export function NewScanPage({ scans, onStarted, onCancel }: {
           </div>
         </div>
       </form>
+      {/* Outside the form: its Enter must save the set, never start the scan. */}
+      <Dialog open={setEditorOpen} onOpenChange={setSetEditorOpen} dismissible={!savingSet} initialFocus={setNameRef} className="run-setup-dialog is-small">
+        <div className="run-setup-head">
+          <DialogTitle className="dialog-title">Save as new set</DialogTitle>
+          <button type="button" className="icon-button" aria-label="Close" disabled={savingSet} onClick={() => setSetEditorOpen(false)}><X size={12} /></button>
+        </div>
+        <form className="run-form" onSubmit={(event) => { event.preventDefault(); void saveCouncilSet(); }}>
+          <label className="run-form-field">
+            <span>Set name</span>
+            <Input ref={setNameRef} value={setName} maxLength={80} disabled={savingSet} placeholder="e.g. Fast discovery, thorough validation" onChange={(event) => { setSetName(event.target.value); setSetError(null); }} />
+          </label>
+          <ErrorBanner message={setSaveError} />
+          <div className="run-form-actions">
+            <Button className="button" disabled={savingSet} onClick={() => setSetEditorOpen(false)}>Cancel</Button>
+            <Button type="submit" className="button primary" disabled={!setName.trim() || savingSet}>{savingSet ? "Saving…" : "Save set"}</Button>
+          </div>
+        </form>
+      </Dialog>
       {picking && (
         <FolderPicker
           initialPath={path}

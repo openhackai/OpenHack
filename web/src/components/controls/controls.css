@@ -143,6 +143,16 @@ input[type="search"]::-webkit-search-decoration {
   user-select: none;
   outline: none;
 }
+/* One line per option; the full text is in its tooltip. */
+.select-item-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.select-item > svg {
+  flex-shrink: 0;
+}
 .select-item[data-highlighted],
 .select-item.is-marked {
   background: var(--menu-hover);

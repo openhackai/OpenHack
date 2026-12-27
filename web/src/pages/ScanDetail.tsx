@@ -20,6 +20,7 @@ import { openScanAgain, unavailableTogetherModel } from "./NewScanPage";
 import { findingsMarkdown } from "../agent-markdown";
 import { FindingsInbox } from "../components/FindingsInbox";
 import { routeHash } from "../App";
+import { projectHash } from "../project-options";
 import { currentQuery, useUrlState } from "../url-state";
 import { request, ApiError } from "../api";
 import { dateTime, duration, ErrorBanner, relative, Status } from "../components/ui";
@@ -150,6 +151,7 @@ export function ScanDetail({
   scan,
   number,
   findingId,
+  project,
   busy,
   error,
   onAction,
@@ -158,11 +160,14 @@ export function ScanDetail({
   scan: Report;
   number?: number;
   findingId?: string;
+  /** Set when the scan was opened from its project. */
+  project?: { slug: string; name: string };
   busy: boolean;
   error: string | null;
   onAction: (action: "resume" | "cancel" | "recheck") => void;
   onRefresh: () => Promise<void>;
 }) {
+  const hash = (key?: string) => project ? projectHash(project.slug, "scans", scan.id, key) : routeHash("scans", scan.id, key);
   const { records, reload, error: findingsError } = useScanFindings(scan);
   // While the scan runs, show only findings the judge has already ruled on;
   // a pending one can still be rejected. A resumed scan keeps its judged
@@ -185,7 +190,15 @@ export function ScanDetail({
       <header className="pagebar scan-bar">
         <div className="scan-bar-main">
           <nav className="breadcrumb" aria-label="Breadcrumb">
-            <a href="#/scans">Scans</a>
+            {project ? (
+              <>
+                <a href={routeHash("projects")}>Projects</a>
+                <ChevronRight size={10} aria-hidden="true" />
+                <a href={projectHash(project.slug, "scans")} className="truncate" title={project.name}>{project.name}</a>
+              </>
+            ) : (
+              <a href="#/scans">Scans</a>
+            )}
             <ChevronRight size={10} aria-hidden="true" />
             <span aria-current="page">
               Scan {number ? `#${number}` : scan.id.slice(0, 8)}
@@ -231,7 +244,7 @@ export function ScanDetail({
             )
           )}
           {scan.state !== "running" && (
-            <Button className="button" disabled={busy} onClick={() => openScanAgain(scan)}>
+            <Button className="button" disabled={busy} onClick={() => openScanAgain(scan, project?.slug)}>
               <RefreshCw size={12} />
               Run again
             </Button>
@@ -356,8 +369,8 @@ export function ScanDetail({
           key={scan.id}
           findings={listed}
           selectedId={findingId}
-          hrefFor={(key) => `${routeHash("scans", scan.id, key)}${currentQuery()}`}
-          listHref={`${routeHash("scans", scan.id)}${currentQuery()}`}
+          hrefFor={(key) => `${hash(key)}${currentQuery()}`}
+          listHref={`${hash()}${currentQuery()}`}
           groupBy="severity"
           searchPlaceholder="Find a finding in this scan…"
           showScanLink={false}

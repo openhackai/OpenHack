@@ -689,3 +689,41 @@ test("the auto-resume decision retries only recoverable partials, not spend paus
   expect(shouldAutoResume(report({ state: "complete" }))).toBe(false);
   expect(shouldAutoResume(report({ state: "failed" }))).toBe(false);
 });
+
+test("a project's context is added to its own scans, after the system instructions", async () => {
+  const {dir, home, project} = await fixture();
+  const other = join(dir, "other"); await mkdir(other); await writeFile(join(other, "app.ts"), "export const value = 1;\n");
+  const app = workspace(home);
+  const context = async (path: string, extra: {context?: string} = {}) => (await app.waitForScan((await app.startScan({path, ...extra})).id)).execution?.context;
+  await app.updateSettings({context: "Check auth first."});
+  expect(await context(project)).toBe("Check auth first.");
+  expect(await app.getProjectSettings(project)).toEqual({context: ""});
+  await app.updateProjectSettings(project, {context: "Multi-tenant API."});
+  expect(await context(project)).toBe("Check auth first.\n\nAbout this project:\nMulti-tenant API.");
+  expect(await context(other)).toBe("Check auth first.");
+  // Instructions given for one scan replace the saved ones.
+  expect(await context(project, {context: "Only this."})).toBe("Only this.");
+  expect((await stat(join(new Store(project, home).dir, "settings.json"))).mode & 0o777).toBe(0o600);
+  await expect(app.getProjectSettings(join(dir, "never-scanned"))).rejects.toThrow("Project not found.");
+  await expect(app.updateProjectSettings(join(dir, "never-scanned"), {context: "x"})).rejects.toThrow("Project not found.");
+});
+
+test("a scan whose system and project instructions are both at their limit can still be resumed", async () => {
+  const {home, project} = await fixture();
+  let failing = true;
+  const app = workspace(home, {async run(options) {
+    if (failing && options.name !== "Recon") throw new Error("Provider unavailable");
+    return client.run(options);
+  }});
+  await app.updateSettings({context: "a".repeat(12000)});
+  await new Store(project, home).save(newReport(project, "test-model"));
+  await app.updateProjectSettings(project, {context: "b".repeat(12000)});
+  const first = await app.waitForScan((await app.startScan({path: project})).id);
+  expect(first.state).not.toBe("complete");
+  expect(first.execution!.context.length).toBeGreaterThan(24000);
+  failing = false;
+  await app.resumeScan(first.id);
+  const resumed = await app.waitForScan(first.id);
+  expect(resumed.state).toBe("complete");
+  expect(resumed.execution!.context).toBe(first.execution!.context);
+}, 30000);

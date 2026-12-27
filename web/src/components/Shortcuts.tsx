@@ -11,6 +11,7 @@ export const NAV_SHORTCUT_LETTERS: Partial<Record<Page, string>> = {
   findings: "F",
   pentests: "T",
   projects: "P",
+  settings: ",",
 };
 const SEQUENCE_MS = 1500;
 const HOLD_MS = 1000;
@@ -27,8 +28,8 @@ export function isInsideOverlay(target: EventTarget | null): boolean {
 }
 
 /**
- * App-wide keys, as in company/app: G + letter opens a sidebar page, ⌘ ,
- * opens Settings, ⌘K opens Find, / focuses the page's search, ⌘B toggles the sidebar (App), ? opens
+ * App-wide keys: G + letter opens a sidebar page (G then , opens Settings; ⌘ , belongs
+ * to the browser), ⌘K opens Find, / focuses the page's search, ⌘B toggles the sidebar (App), ? opens
  * this list, and holding ⌘ shows the hints beside the sidebar items.
  */
 export function GlobalShortcuts({ onFind }: { onFind: () => void }) {
@@ -45,12 +46,6 @@ export function GlobalShortcuts({ onFind }: { onFind: () => void }) {
         if (overlay) return;
         event.preventDefault();
         onFind();
-        return;
-      }
-      if (mod && !event.altKey && !event.shiftKey && event.key === ",") {
-        if (typing || overlay) return;
-        event.preventDefault();
-        navigate("settings");
         return;
       }
       const searches = event.key === "/" && !mod && !event.altKey && !overlay
@@ -155,7 +150,7 @@ const SECTIONS: { title: string; rows: [string, string[]][] }[] = [
       ["Go to Findings", ["G", "F"]],
       ["Go to Pentests", ["G", "T"]],
       ["Go to Projects", ["G", "P"]],
-      ["Open Settings", [MOD, ","]],
+      ["Go to Settings", ["G", ","]],
     ],
   },
   {

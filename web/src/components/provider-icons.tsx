@@ -1,8 +1,8 @@
 import { createContext, useContext, useId, type SVGProps } from "react";
 import { customRefId, isCustomRef, providerLabel, type ProviderRef } from "../../../src/shared/providers";
-import { Plug } from "./nucleo-icons";
+import { Monitor, Plug } from "./nucleo-icons";
 import { brandMarks } from "./provider-brand-marks";
-import { presetForUrl } from "../provider-presets";
+import { endpointBrand, isLocalUrl } from "../provider-presets";
 
 /** The saved custom endpoints, so any provider mark or label can resolve a preset by base URL. */
 export type EndpointInfo = { id: string; name: string; baseUrl: string };
@@ -161,23 +161,32 @@ export function BrandMark({ brand, size = 16, ...props }: Props & { brand: strin
   );
 }
 
+/** A saved custom endpoint's logo, or a computer or plug when it is not a known one. */
+export function EndpointMark({ endpoint, ...props }: Props & { endpoint: { name?: string; baseUrl: string } }) {
+  const brand = endpointBrand(endpoint);
+  if (brand) return <BrandMark brand={brand} {...props} />;
+  const { size = 16, ...rest } = props;
+  return isLocalUrl(endpoint.baseUrl)
+    ? <Monitor size={size} role="img" aria-label="Local LLM" {...(rest as object)} />
+    : <Plug size={size} role="img" aria-label="Custom endpoint" {...(rest as object)} />;
+}
+
 /**
  * A provider's logo anywhere it is shown: a hosted preset (OpenRouter, OrcaRouter, …) saved as a
- * custom endpoint shows that preset's brand mark; a base provider shows its own mark; only a genuine
- * (non-preset) custom endpoint shows the plug glyph. Pass the saved endpoints so a custom ref can be
+ * custom endpoint, or a known local server (Ollama, LM Studio, …), shows its brand mark; a base provider
+ * shows its own mark; any other server on this machine shows a computer, and any other endpoint a plug. Pass the saved endpoints so a custom ref can be
  * matched to its preset by base URL — the same resolution the Settings provider list uses.
  */
 export function ProviderMark({
   provider,
   endpoints,
   ...props
-}: Props & { provider: ProviderRef; endpoints?: readonly { id: string; baseUrl: string }[] }) {
+}: Props & { provider: ProviderRef; endpoints?: readonly { id: string; name?: string; baseUrl: string }[] }) {
   const fallback = useEndpoints();
   const list = endpoints ?? fallback;
   if (isCustomRef(provider)) {
     const endpoint = list.find((item) => item.id === customRefId(provider));
-    const brand = endpoint ? presetForUrl(endpoint.baseUrl)?.brand : undefined;
-    if (brand) return <BrandMark brand={brand} {...props} />;
+    if (endpoint) return <EndpointMark endpoint={endpoint} {...props} />;
   }
   return <ProviderIcon provider={provider} {...props} />;
 }

@@ -6,7 +6,8 @@ import { providerLabel } from "../../../src/shared/providers";
 import { ScanProviders, scanProviders } from "../components/ScanProviders";
 import { openNewScan } from "./NewScanPage";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
-import { navigate, routeHash } from "../App";
+import { routeHash } from "../App";
+import { projectHash, projectSlugs } from "../project-options";
 import {
   Loading,
   Status,
@@ -15,15 +16,15 @@ import {
 } from "../components/ui";
 import "./dashboard.css";
 
-const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 type Sev = (typeof SEVERITIES)[number];
-const rank = (s: string) => {
+export const rank = (s: string) => {
   const i = SEVERITIES.indexOf(s as Sev);
   return i === -1 ? 4 : i;
 };
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function Column({
+export function Column({
   label,
   children,
 }: {
@@ -39,7 +40,7 @@ function Column({
 }
 
 /** Bordered dashboard card (company/app v2 dashboard parts): title, muted meta, "View all". */
-function Card({
+export function Card({
   title,
   meta,
   href,
@@ -102,6 +103,7 @@ export function DashboardPage({
   const running = scans.filter((s) => s.state === "running");
   const latest = scans[0];
 
+  const slugs = projectSlugs(scans);
   const projects = [...new Set(scans.map((s) => s.root))].map((root) => {
     const projectScans = scans.filter((s) => s.root === root);
     const rows = open.filter((f) => f.root === root);
@@ -321,7 +323,7 @@ export function DashboardPage({
             <Card
               title="Projects"
               meta={projects.length ? projects.length : undefined}
-              href="#/scans"
+              href="#/projects"
               className="dash-narrow"
             >
               {projects.length ? (
@@ -329,7 +331,7 @@ export function DashboardPage({
                   {projects.slice(0, 6).map((p) => (
                     <li key={p.root}>
                       <a
-                        href={routeHash("scans", p.lastScan.id)}
+                        href={projectHash(slugs.get(p.root)!)}
                         className="dash-item"
                         title={p.root}
                       >
