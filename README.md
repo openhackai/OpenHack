@@ -114,7 +114,8 @@ Changing the provider selects its default model. Resumed scans keep their origin
 ## Dashboard
 
 - **Assistant:** ask about projects and findings, start or resume scans, triage, and set up pentests. Pentest actions need your approval, and API keys never pass through the chat.
-- **Dashboard and Projects:** open findings, severity counts, recent scans, and every folder you have scanned.
+- **Dashboard:** open findings, severity counts and recent scans.
+- **Projects:** every folder you have scanned. Each has an overview, its own scans, and settings with a project context that is added to every new scan of it.
 - **Scans:** live activity, agent tasks, coverage, estimated cost, and stop/resume.
 - **Findings:** code and pentest findings with evidence, proof of concept, remediation guidance, notes and status. Filter to **Validated**, or use **Copy for agent** to hand one to a coding agent.
 - **Pentests:** engagements, live runs, and a graph of routes and findings.
@@ -134,6 +135,7 @@ A pentest maps and attacks a running web app from the outside, validates each fi
 
 - **Model:** any provider marked for pentests in [Providers](#providers). Your default is used when it can run them, otherwise the first connected one that can.
 - **Docker:** Docker Desktop, OrbStack or Colima. OpenHack starts an installed one if it is stopped, but does not install [Docker](https://docs.docker.com/get-started/get-docker/) for you. The three images it needs are downloaded before the first pentest, or built locally for an unpublished build.
+- **Reachable targets:** a target that does not accept a connection is marked Unreachable where you add it and when you launch. The pentest can still start. Localhost is not checked.
 - **Scope:** the sandbox's only exit is a proxy that allows the hosts in scope.
 - **Traffic marker:** every request carries `X-OpenHack-Engagement: <pentest ID>`, so a target's owner can recognise and block it. In the browser, this header makes cross-origin requests trigger a preflight.
 - **Limits:** a run stops at its time or spend limit, whichever comes first. Models without a known price use only the time limit. Morph and Silk Compute publish prices; OpenAI's are in `src/harnesses/pentest/engine/prices.json`.

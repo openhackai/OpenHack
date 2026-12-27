@@ -394,3 +394,19 @@ test("HTTP scan and triage survive a fresh workspace using the real harness and 
   expect((await fetch(`${restartedUrl}/api/scans`).then(response => response.json())).scans).toHaveLength(1);
   expect((await fresh.getSettings()).reasoning).toBeUndefined();
 });
+
+test("project settings are read and saved through the dashboard API, for scanned folders only", async () => {
+  const { url, workspace } = await setup();
+  const saved: { root: string; context: string }[] = [];
+  workspace.getProjectSettings = async root => { if (root !== "/fixture") throw new Error("Project not found."); return { context: "Saved" }; };
+  workspace.updateProjectSettings = async (root, next) => { saved.push({ root, ...next }); return next; };
+  const path = `${url}/api/projects/settings`;
+  expect(await (await fetch(`${path}?root=${encodeURIComponent("/fixture")}`)).json()).toEqual({ project: { context: "Saved" } });
+  expect((await fetch(`${path}?root=/elsewhere`)).status).toBe(404);
+  expect((await fetch(path)).status).toBe(400);
+  const patch = (value: unknown, headers: Record<string, string> = mutationHeaders) => fetch(path, { method: "PATCH", headers, body: JSON.stringify(value) });
+  expect(await (await patch({ root: "/fixture", context: "New" })).json()).toEqual({ project: { context: "New" } });
+  expect((await patch({ root: "/fixture", context: "x".repeat(12001) })).status).toBe(400);
+  expect((await patch({ root: "/fixture", context: "New" }, { "Content-Type": "application/json" })).status).toBe(403);
+  expect(saved).toEqual([{ root: "/fixture", context: "New" }]);
+});

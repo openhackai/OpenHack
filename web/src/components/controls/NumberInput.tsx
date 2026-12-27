@@ -14,6 +14,8 @@ export interface NumberInputProps {
   step?: number;
   /** Decimal places shown and accepted; 0 (whole numbers) by default. */
   fractionDigits?: number;
+  /** A unit shown inside the field, after the number. */
+  suffix?: string;
 }
 export function NumberInput({
   value,
@@ -21,6 +23,7 @@ export function NumberInput({
   "aria-label": label,
   step = 1,
   fractionDigits = 0,
+  suffix,
   ...props
 }: NumberInputProps) {
   return (
@@ -35,6 +38,7 @@ export function NumberInput({
     >
       <NumberField.Group className="control-field number-group">
         <NumberField.Input className="number-input" aria-label={label} />
+        {suffix && <span className="number-suffix">{suffix}</span>}
         <NumberField.Decrement
           className="number-step"
           aria-label={label ? `Decrease ${label}` : "Decrease value"}

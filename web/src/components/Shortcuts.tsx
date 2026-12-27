@@ -11,6 +11,7 @@ export const NAV_SHORTCUT_LETTERS: Partial<Record<Page, string>> = {
   findings: "F",
   pentests: "T",
   projects: "P",
+  settings: ",",
 };
 const SEQUENCE_MS = 1500;
 const HOLD_MS = 1000;
@@ -27,8 +28,8 @@ export function isInsideOverlay(target: EventTarget | null): boolean {
 }
 
 /**
- * App-wide keys, as in company/app: G + letter opens a sidebar page, ⌘ ,
- * opens Settings, ⌘K opens Find, / focuses the page's search, ⌘B toggles the sidebar (App), ? opens
+ * App-wide keys: G + letter opens a sidebar page (G then , opens Settings; ⌘ , belongs
+ * to the browser), ⌘K opens Find, / focuses the page's search, ⌘B toggles the sidebar (App), ? opens
  * this list, and holding ⌘ shows the hints beside the sidebar items.
  */
 export function GlobalShortcuts({ onFind }: { onFind: () => void }) {
@@ -47,10 +48,13 @@ export function GlobalShortcuts({ onFind }: { onFind: () => void }) {
         onFind();
         return;
       }
-      if (mod && !event.altKey && !event.shiftKey && event.key === ",") {
-        if (typing || overlay) return;
+      const searches = event.key === "/" && !mod && !event.altKey && !overlay
+        ? [...document.querySelectorAll<HTMLInputElement>("input[data-page-search]")].filter((input) => input.getClientRects().length) : [];
+      // On a page with two searches (Trace), "/" in the first while it is empty moves on to the next.
+      const current = searches.indexOf(event.target as HTMLInputElement);
+      if (current >= 0 && !searches[current]!.value && searches[current + 1]) {
         event.preventDefault();
-        navigate("settings");
+        searches[current + 1]!.focus();
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey || typing || overlay) {
@@ -59,7 +63,7 @@ export function GlobalShortcuts({ onFind }: { onFind: () => void }) {
       }
       // "/" focuses the page's own search field (Scans, Findings), as in company/app.
       if (event.key === "/") {
-        const search = document.querySelector<HTMLInputElement>("input[data-page-search]");
+        const search = searches[0];
         pendingSince = 0;
         if (!search) return;
         event.preventDefault();
@@ -146,7 +150,7 @@ const SECTIONS: { title: string; rows: [string, string[]][] }[] = [
       ["Go to Findings", ["G", "F"]],
       ["Go to Pentests", ["G", "T"]],
       ["Go to Projects", ["G", "P"]],
-      ["Open Settings", [MOD, ","]],
+      ["Go to Settings", ["G", ","]],
     ],
   },
   {

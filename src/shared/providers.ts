@@ -63,16 +63,12 @@ export const customRefId = (ref: string): string => ref.slice("custom:".length);
 export const customKeyName = (id: string): string => `custom:${id}`;
 
 /**
- * Whether a configured provider is eligible for pentests. Custom endpoints use
- * their hostname so renaming a saved provider does not change its eligibility.
+ * Whether a configured provider is eligible for pentests: every API provider and every
+ * saved custom endpoint, hosted presets included. The subscription CLIs are not.
  */
 export function canRunPentests(ref: string, endpoints: readonly Pick<CustomEndpoint, "id" | "baseUrl">[] = []): boolean {
   if (!isCustomRef(ref)) return (providerDefinitions as Record<string, { pentests?: boolean }>)[ref]?.pentests === true;
-  const endpoint = endpoints.find((item) => item.id === customRefId(ref));
-  if (!endpoint) return false;
-  const host = new URL(endpoint.baseUrl).hostname.replace(/\.$/, "");
-  if (host === "generativelanguage.googleapis.com" || isOpenCodeGoEndpoint(endpoint.baseUrl)) return false;
-  return !["together.xyz", "fireworks.ai", "perplexity.ai"].some((domain) => host === domain || host.endsWith(`.${domain}`));
+  return endpoints.some((item) => item.id === customRefId(ref));
 }
 
 export function isOpenCodeGoEndpoint(baseUrl: string): boolean {
