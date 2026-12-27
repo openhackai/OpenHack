@@ -1284,13 +1284,6 @@ body:has(.geist-page) {
   letter-spacing: -0.03em;
   color: var(--fg);
 }
-.new-pentest .np-optional {
-  height: auto;
-  padding: 0;
-  border: 0;
-  font-size: 13px;
-  line-height: 20px;
-}
 .new-pentest .np-label {
   font-size: 14px;
   line-height: 20px;
