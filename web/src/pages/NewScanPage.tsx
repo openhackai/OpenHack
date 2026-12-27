@@ -14,7 +14,7 @@ import { FolderPicker } from "../components/FolderPicker";
 import { Check, ChevronRight, PlayFill, Search, X } from "../components/nucleo-icons";
 import { ProviderMark } from "../components/provider-icons";
 import { ErrorBanner, relative } from "../components/ui";
-import { projectHash, projectOptions } from "../project-options";
+import { projectHash, projectOptions, type ScanProject } from "../project-options";
 import { hashParts } from "../url-state";
 import { useRequestGate } from "../use-request-gate";
 import "./settings.css";
@@ -63,7 +63,7 @@ export const openScanAgain = (scan: Report, slug?: string) => {
  */
 export function NewScanPage({ scans, project, onStarted, onCancel }: {
   scans: Report[];
-  project?: { slug: string; name: string; root: string };
+  project?: ScanProject;
   onStarted: (scan: ScanResponse["scan"]) => void;
   onCancel: () => void;
 }) {

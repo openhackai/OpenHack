@@ -152,6 +152,7 @@ export function App() {
     const own = scans.filter((scan) => scan.root === root);
     return root && own.length ? { slug: route.id, root, scans: own, name: pentestProjects.find((option) => option.value === root)?.label ?? own[0]!.project } : undefined;
   }, [route.page, route.id, scans, pentestProjects]);
+  const scanProject = openProject && { slug: openProject.slug, name: openProject.scans[0]!.project, root: openProject.root };
   // Show a new scan from what the server just returned: a refresh can be superseded or fail.
   const addScan = useCallback((scan: Report) => {
     setScans((current) => current.some((item) => item.id === scan.id) ? current : [scan, ...current]);
@@ -436,7 +437,7 @@ export function App() {
             <NewScanPage
               key={openProject.slug}
               scans={scans}
-              project={{ slug: openProject.slug, name: openProject.scans[0]!.project, root: openProject.root }}
+              project={scanProject}
               onCancel={() => { window.location.hash = projectHash(openProject.slug).slice(1); }}
               onStarted={(scan) => {
                 addScan(scan);
@@ -451,7 +452,7 @@ export function App() {
               loading={loading}
               selectedId={route.extra}
               findingId={route.more[0]}
-              project={{ slug: openProject.slug, name: openProject.scans[0]!.project }}
+              project={scanProject}
               refresh={refresh}
             />
           )}

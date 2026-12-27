@@ -1,4 +1,4 @@
-import { projectHash } from "../project-options";
+import { projectHash, scanForRoute, type ScanProject } from "../project-options";
 import { Button } from "../components/controls/Button";
 import { useEffect, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
@@ -28,7 +28,7 @@ export function ScansPage({
   selectedId?: string;
   findingId?: string;
   /** The project this scan was opened from; its links and breadcrumb then stay inside it. */
-  project?: { slug: string; name: string };
+  project?: ScanProject;
   refresh: () => Promise<void>;
 }) {
   const action = useRequestGate();
@@ -39,7 +39,7 @@ export function ScansPage({
     setError(null);
     return () => action.cancel();
   }, [selectedId, action]);
-  const selected = scans.find((scan) => scan.id === selectedId);
+  const selected = scanForRoute(scans, selectedId, project?.root);
   const numbers = scanNumbers(scans);
   const showDetail = !loading && Boolean(selectedId && selected);
   async function act(scanAction: "resume" | "cancel" | "recheck") {
@@ -91,7 +91,7 @@ export function ScansPage({
             >
               <RefreshCw size={14} />
             </Button>
-            <Button className="button primary" onClick={() => openNewScan()}>
+            <Button className="button primary" onClick={() => openNewScan({}, project?.slug)}>
               <PlayFill size={12} />
               Run scan
             </Button>

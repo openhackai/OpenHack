@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { projectHash, projectOptions, projectSlugs } from "../web/src/project-options";
+import { projectHash, projectOptions, projectSlugs, scanForRoute } from "../web/src/project-options";
 
 test("project filters keep distinct roots with the same folder name", () => {
   expect(projectOptions([
@@ -12,6 +12,15 @@ test("project filters keep distinct roots with the same folder name", () => {
     { value: "/server/app", label: "app (/server/app)" },
     { value: "/tools", label: "tools" },
   ]);
+});
+
+test("project scan links only open scans from that root, even for folders with the same name", () => {
+  const client = { id: "scan-1", root: "/client/app" };
+  const server = { id: "scan-2", root: "/server/app" };
+  const scans = [server, client];
+  expect(scanForRoute(scans, server.id, client.root)).toBeUndefined();
+  expect(scanForRoute(scans, server.id, server.root)).toBe(server);
+  expect(scanForRoute(scans, server.id)).toBe(server);
 });
 
 test("project links use the folder name, and a new folder with the same name leaves older links alone", () => {
