@@ -98,7 +98,7 @@ export function ProviderCredentials({
   return (
     <>
       {savedKey && (
-        <Button className="button tone-danger-text" disabled={disabled || busy} onClick={() => open("remove")}>
+        <Button className="button danger" disabled={disabled || busy} onClick={() => open("remove")}>
           Remove key
         </Button>
       )}
@@ -194,7 +194,7 @@ export function ProviderCredentials({
               </Button>
               <Button
                 type="submit"
-                className="button primary"
+                className={mode === "remove" ? "button danger" : "button primary"}
                 disabled={busy || (mode === "key" && !key.trim())}
               >
                 {mode === "key" && <Save size={13} />}{" "}

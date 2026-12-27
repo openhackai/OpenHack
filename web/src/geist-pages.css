@@ -245,6 +245,18 @@ body:has(.geist-page) {
   font-size: 14px;
   color: var(--fg);
 }
+.pentest-page .scan-bar-meta .mono-value { text-transform: uppercase; }
+.scan-bar-meta .run-kind {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--badge);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg);
+}
 .geist-page .scan-bar-meta .status-failed { color: var(--danger); }
 .geist-page .scan-bar-meta :is(.status-partial, .status-paused, .status-waiting, .status-running) { color: var(--amber); }
 /* The logo circles are 2px taller than the line; they must not grow the header. */
@@ -1887,7 +1899,7 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 .pentest-page .run-footnote { font-size: 13px; line-height: 20px; }
 
 /* Overview: totals, what to fix (or what is being found), then two columns and the progress log. */
-.pentest-page .run-overview { gap: 40px; padding-top: 32px; }
+.pentest-page .run-overview { gap: 20px; padding-top: 24px; }
 .run-overview .posture-sub a { color: inherit; }
 .run-overview .posture-sub a:hover,
 .run-block-note a:hover { color: var(--fg); }
@@ -1921,7 +1933,7 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 .run-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 40px 64px;
+  gap: 20px 16px;
 }
 .run-columns > :only-child { grid-column: 1 / -1; }
 .pentest-page .run-overview .run-row:not(.run-head) { gap: 12px; min-height: 36px; padding-block: 8px; font-size: 14px; text-decoration: none; }
@@ -1949,13 +1961,51 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
   .run-columns { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .pentest-page .run-overview { gap: 32px; padding-top: 20px; }
+  .pentest-page .run-overview { gap: 16px; padding-top: 16px; }
   .run-overview .posture-sub { white-space: normal; }
-  .run-overview .run-details .run-endpoint,
-  .run-overview a.run-row .run-endpoint { display: none; }
+  .run-overview .run-details .run-endpoint { display: none; }
   .run-overview .run-row-name { flex: 1; }
-  .run-block-header { flex-wrap: wrap; gap: 4px 16px; }
+  .pentest-page .run-card .run-block-header { flex-wrap: wrap; gap: 4px 16px; }
 }
+/* The Overview's sections are cards like the Dashboard's: a header, then rows divided edge to edge. */
+.run-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.run-card .run-block-header {
+  align-items: center;
+  min-height: 52px;
+  margin: 0;
+  padding: 8px 16px;
+}
+.pentest-page .run-card .run-table { margin: 0; overflow: visible; }
+.pentest-page .run-overview .run-card .run-row { padding-inline: 16px; border-radius: 0; }
+.pentest-page .run-overview .run-card .run-row:not(.run-head) { min-height: 48px; }
+.pentest-page .run-overview .run-card .run-head { padding-block: 10px; }
+.pentest-page .run-overview .run-card :is(.run-table > .run-row, .run-details, .run-empty) { border-top: 1px solid var(--line); }
+.pentest-page .run-overview .run-card .run-empty { padding: 14px 16px; }
+.pentest-page .run-overview .run-card .run-expanded { padding: 0 16px 14px 36px; }
+.pentest-page .run-overview .run-card.run-card .run-stages .run-row:not(.run-head) { padding-block: 14px; }
+/* A finding to fix: its title, where it is under it, and its CWE at the end. */
+.pentest-page .run-overview .run-card a.run-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  min-height: 58px;
+  padding-block: 9px;
+}
+/* It has its own line, so it shows on narrow screens too, where one-line rows drop it. */
+.pentest-page .run-overview .run-card a.run-row .run-endpoint { display: block; grid-area: 2 / 2; }
+.run-card a.run-row > code:last-child { grid-area: 1 / 3 / span 2; align-self: center; }
+.run-card a.run-row:focus-visible,
+.run-card summary:focus-visible,
+.run-card .progress-activity-toggle:focus-visible { outline-offset: -2px; }
+.run-card .progress-activity-toggle { width: 100%; min-height: 52px; margin: 0; padding: 8px 16px; border-radius: 0; }
+.pentest-page .run-card .pentest-events { padding: 8px 0; border-top: 1px solid var(--line); }
+.pentest-page .run-card .pentest-events li { padding-inline: 16px; }
+
 .run-context-list {
   display: flex;
   flex-direction: column;
@@ -2168,7 +2218,6 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
 .run-form-warning { font-size: 14px; line-height: 20px; color: var(--danger); }
 .run-dialog-text,
 .run-setup-dialog .run-context-full { font-size: 14px; line-height: 20px; color: var(--scan-muted); }
-.run-setup-dialog .button.pentest-delete-confirm { border-color: transparent; background: #c62a2f; color: #fff; }
 .run-setup-dialog .np-scheme { border-color: var(--scan-line); border-radius: 10px; }
 
 @media (max-width: 1150px) {
