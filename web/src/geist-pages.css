@@ -1996,7 +1996,8 @@ body:has(.pentest-page-graph) .run-picker-popup { font-family: Inter, Arial, san
   min-height: 58px;
   padding-block: 9px;
 }
-.run-card a.run-row .run-endpoint { grid-area: 2 / 2; }
+/* It has its own line, so it shows on narrow screens too, where one-line rows drop it. */
+.pentest-page .run-overview .run-card a.run-row .run-endpoint { display: block; grid-area: 2 / 2; }
 .run-card a.run-row > code:last-child { grid-area: 1 / 3 / span 2; align-self: center; }
 .run-card a.run-row:focus-visible,
 .run-card summary:focus-visible,
