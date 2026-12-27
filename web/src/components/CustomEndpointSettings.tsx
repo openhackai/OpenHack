@@ -263,7 +263,7 @@ export function CustomEndpointDialog({
       <ErrorBanner message={error} />
       <div className="custom-endpoint-actions">
         {existing && (
-          <Button className="button tone-danger-text" disabled={busy} onClick={() => void remove()}>
+          <Button className="button danger" disabled={busy} onClick={() => void remove()}>
             Remove
           </Button>
         )}

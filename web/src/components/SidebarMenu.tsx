@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { FileContent, GitHub, Monitor, Moon, Sun } from "./nucleo-icons";
 
 const LINKS = [
@@ -22,10 +23,13 @@ export function SidebarLinks({
   rail,
   theme,
   onThemeChange,
+  children,
 }: {
   rail: boolean;
   theme: ThemeChoice;
   onThemeChange: (theme: ThemeChoice) => void;
+  /** Shown between the outside links and the theme switch. */
+  children?: ReactNode;
 }) {
   const index = Math.max(0, THEMES.findIndex((item) => item.value === theme));
   const current = THEMES[index]!;
@@ -38,6 +42,7 @@ export function SidebarLinks({
           <span>{label}</span>
         </a>
       ))}
+      {children}
       {rail ? (
         <button
           type="button"

@@ -488,8 +488,8 @@
   height: 28px;
   margin: 2px;
   padding: 0 10px;
-  border-radius: 7px;
-  background: var(--chip);
+  border-radius: 999px;
+  background: var(--badge);
   vertical-align: middle;
   font-size: 13px;
   line-height: 18px;
