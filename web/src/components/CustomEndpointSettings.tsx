@@ -3,11 +3,117 @@ import type { SettingsResponse, SettingsView } from "../../../src/shared/contrac
 import { customEndpointSchema, customKeyName, type CustomEndpoint, type ProviderStatus } from "../../../src/shared/providers";
 import { errorMessage, request } from "../api";
 import { Button, Dialog, DialogTitle, Input, Select } from "./controls";
-import { X } from "./nucleo-icons";
+import { Monitor, X } from "./nucleo-icons";
+import { BrandMark } from "./provider-icons";
+import { LOCAL_SERVERS } from "../provider-presets";
 import { ErrorBanner } from "./ui";
 
 type Draft = Omit<CustomEndpoint, "id">;
 const EMPTY: Draft = { name: "", baseUrl: "", api: "chat_completions", auth: "bearer", header: "" };
+
+/**
+ * Add a model server running on this machine. It is saved as a custom endpoint that speaks Chat
+ * Completions, with a key only if one is entered.
+ */
+export function LocalModelForm({ settings, disabled, onMetadata, onCancel }: {
+  settings: SettingsView;
+  disabled?: boolean;
+  onMetadata: (settings: SettingsView) => void;
+  onCancel: () => void;
+}) {
+  const [server, setServer] = useState(LOCAL_SERVERS[0]!.key);
+  const [baseUrl, setBaseUrl] = useState(LOCAL_SERVERS[0]!.baseUrl);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const label = LOCAL_SERVERS.find((item) => item.key === server)?.label ?? "Local LLM";
+    const parsed = customEndpointSchema.safeParse({
+      id: crypto.randomUUID(), name: label, baseUrl, api: "chat_completions", auth: key.trim() ? "bearer" : "none", header: "",
+    });
+    if (!parsed.success) {
+      setError("Enter the server's address, such as http://localhost:8080/v1.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      let result = await saveEndpoints([...(settings.customEndpoints ?? []), parsed.data]);
+      if (key.trim()) {
+        try {
+          result = await saveKey(parsed.data.id, key.trim());
+        } catch (failure) {
+          // The key was refused: don't leave a server without one behind.
+          await saveEndpoints((result.settings.customEndpoints ?? []).filter((item) => item.id !== parsed.data.id)).catch(() => undefined);
+          throw failure;
+        }
+      }
+      onMetadata(result.settings);
+    } catch (failure) {
+      setError(errorMessage(failure));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form noValidate className="custom-endpoint-form custom-endpoint-inline" onSubmit={submit}>
+      <div className="field">
+        <span className="field-label">Server</span>
+        <Select
+          aria-label="Server"
+          value={server}
+          onValueChange={(value) => { setServer(value); setBaseUrl(LOCAL_SERVERS.find((item) => item.key === value)?.baseUrl ?? ""); }}
+          options={[
+            ...LOCAL_SERVERS.map(({ key, label, brand }) => ({ value: key, label, icon: <BrandMark brand={brand} size={14} aria-hidden="true" /> })),
+            { value: "other", label: "Other", icon: <Monitor size={14} aria-hidden="true" /> },
+          ]}
+          disabled={busy || disabled}
+        />
+      </div>
+      <label className="field">
+        <span>Base URL</span>
+        <Input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="http://localhost:8080/v1" spellCheck={false} inputMode="url" disabled={busy || disabled} />
+      </label>
+      <label className="field">
+        <span>API key</span>
+        <KeyInput value={key} onChange={setKey} placeholder="Optional" disabled={busy || disabled} />
+      </label>
+      <ErrorBanner message={error} />
+      <div className="custom-endpoint-actions">
+        <span className="dialog-footer-spacer" />
+        <Button className="button" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button type="submit" className="button primary" disabled={busy || disabled}>{busy ? "Saving…" : "Add local LLM"}</Button>
+      </div>
+    </form>
+  );
+}
+
+const saveEndpoints = (customEndpoints: CustomEndpoint[], extra: Record<string, unknown> = {}) =>
+  request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify({ customEndpoints, ...extra }) });
+const saveKey = (id: string, key: string) =>
+  request<SettingsResponse>(`/providers/${customKeyName(id)}/credentials`, { method: "POST", body: JSON.stringify({ key }) });
+
+function KeyInput({ value, onChange, placeholder, disabled }: { value: string; onChange: (value: string) => void; placeholder: string; disabled?: boolean }) {
+  return (
+    <Input
+      type="password"
+      // An API key, not a login: keep password managers from offering to fill or save it.
+      data-1p-ignore
+      data-lpignore="true"
+      data-bwignore
+      data-form-type="other"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      autoComplete="new-password"
+      spellCheck={false}
+      maxLength={8192}
+      placeholder={placeholder}
+      disabled={disabled}
+    />
+  );
+}
 
 /**
  * Add a new custom endpoint, or edit/remove an existing one. An endpoint is
@@ -21,6 +127,7 @@ export function CustomEndpointDialog({
   disabled,
   onMetadata,
   inline = false,
+  onCancel,
 }: {
   settings: SettingsView;
   endpointId?: string;
@@ -28,6 +135,8 @@ export function CustomEndpointDialog({
   disabled?: boolean;
   onMetadata: (settings: SettingsView) => void;
   inline?: boolean;
+  /** Closes the inline form without saving. */
+  onCancel?: () => void;
 }) {
   const existing = endpointId ? settings.customEndpoints?.find((e) => e.id === endpointId) : undefined;
   const [open, setOpen] = useState(false);
@@ -42,10 +151,6 @@ export function CustomEndpointDialog({
     setKey("");
     setError(null);
     setOpen(true);
-  }
-
-  async function patchSettings(customEndpoints: CustomEndpoint[], extra: Record<string, unknown> = {}) {
-    return request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify({ customEndpoints, ...extra }) });
   }
 
   async function submit(event: FormEvent) {
@@ -66,10 +171,10 @@ export function CustomEndpointDialog({
     try {
       const endpoints = settings.customEndpoints ?? [];
       const next = existing ? endpoints.map((e) => (e.id === id ? parsed.data : e)) : [...endpoints, parsed.data];
-      let result = await patchSettings(next);
+      let result = await saveEndpoints(next);
       const slot = customKeyName(id);
       if (parsed.data.auth !== "none" && key.trim()) {
-        result = await request<SettingsResponse>(`/providers/${slot}/credentials`, { method: "POST", body: JSON.stringify({ key: key.trim() }) });
+        result = await saveKey(id, key.trim());
       } else if (parsed.data.auth === "none" && hasKey) {
         result = await request<SettingsResponse>(`/providers/${slot}/credentials`, { method: "DELETE", body: "{}" });
       }
@@ -91,7 +196,7 @@ export function CustomEndpointDialog({
       const endpoints = (settings.customEndpoints ?? []).filter((e) => e.id !== existing.id);
       // A removed endpoint cannot stay the default provider.
       const wasDefault = settings.provider === `custom:${existing.id}`;
-      let result = await patchSettings(endpoints, wasDefault ? { provider: "openai" } : {});
+      let result = await saveEndpoints(endpoints, wasDefault ? { provider: "openai" } : {});
       if (hasKey) result = await request<SettingsResponse>(`/providers/${customKeyName(existing.id)}/credentials`, { method: "DELETE", body: "{}" });
       onMetadata(result.settings);
       setOpen(false);
@@ -105,7 +210,7 @@ export function CustomEndpointDialog({
   const set = <K extends keyof Draft>(name: K, value: Draft[K]) => setDraft((current) => ({ ...current, [name]: value }));
 
   const form = (
-    <form noValidate className="custom-endpoint-form" onSubmit={submit}>
+    <form noValidate className={inline ? "custom-endpoint-form custom-endpoint-inline" : "custom-endpoint-form custom-endpoint-edit"} onSubmit={submit}>
       <label className="field">
         <span>Name</span>
         <Input value={draft.name} onChange={(event) => set("name", event.target.value)} placeholder="Company gateway" maxLength={60} disabled={busy} />
@@ -113,7 +218,6 @@ export function CustomEndpointDialog({
       <label className="field">
         <span>Base URL</span>
         <Input value={draft.baseUrl} onChange={(event) => set("baseUrl", event.target.value)} placeholder="https://gateway.example.com/v1" spellCheck={false} inputMode="url" disabled={busy} />
-        <small>The URL before /chat/completions or /responses, usually ending in /v1.</small>
       </label>
       <div className="field-grid">
         <div className="field">
@@ -145,30 +249,15 @@ export function CustomEndpointDialog({
         </div>
       </div>
       {draft.auth === "header" && (
-        <label className="field">
+        <label className="field custom-endpoint-header">
           <span>Header name</span>
           <Input value={draft.header} onChange={(event) => set("header", event.target.value)} placeholder="api-key" spellCheck={false} disabled={busy} />
         </label>
       )}
       {draft.auth !== "none" && (
-        <label className="field">
+        <label className="field custom-endpoint-key">
           <span>API key</span>
-          <Input
-            type="password"
-            // An API key, not a login: keep password managers from offering to fill or save it.
-            data-1p-ignore
-            data-lpignore="true"
-            data-bwignore
-            data-form-type="other"
-            value={key}
-            onChange={(event) => setKey(event.target.value)}
-            autoComplete="new-password"
-            spellCheck={false}
-            maxLength={8192}
-            placeholder={hasKey ? "Saved. Enter a new key to replace it." : "Enter the API key"}
-            disabled={busy}
-          />
-          <small>Saved on this machine in the workspace's credentials.json file with owner-only permissions.</small>
+          <KeyInput value={key} onChange={setKey} placeholder={hasKey ? "Saved. Enter a new key to replace it." : "Enter the API key"} disabled={busy} />
         </label>
       )}
       <ErrorBanner message={error} />
@@ -179,8 +268,8 @@ export function CustomEndpointDialog({
           </Button>
         )}
         <span className="dialog-footer-spacer" />
-        {!inline && (
-          <Button className="button" disabled={busy} onClick={() => setOpen(false)}>
+        {(!inline || onCancel) && (
+          <Button className="button" disabled={busy} onClick={() => (inline ? onCancel?.() : setOpen(false))}>
             Cancel
           </Button>
         )}
@@ -192,14 +281,7 @@ export function CustomEndpointDialog({
   );
 
   if (inline) {
-    return (
-      <>
-        <p className="provider-status">
-          Any OpenAI-compatible API: a gateway such as OpenRouter or LiteLLM, a cloud deployment, or a model server on this machine (vLLM, Ollama, LM Studio).
-        </p>
-        {form}
-      </>
-    );
+    return form;
   }
 
   return (
@@ -208,7 +290,7 @@ export function CustomEndpointDialog({
         Edit
       </Button>
       {open && (
-        <Dialog open onOpenChange={(next) => { if (!next && !busy) setOpen(false); }} dismissible={!busy}>
+        <Dialog open className="custom-endpoint-dialog" onOpenChange={(next) => { if (!next && !busy) setOpen(false); }} dismissible={!busy}>
           <div className="dialog-header">
             <DialogTitle>{existing ? `Edit ${existing.name}` : "Custom endpoint"}</DialogTitle>
             <Button className="icon-button" aria-label="Close" disabled={busy} onClick={() => setOpen(false)}>

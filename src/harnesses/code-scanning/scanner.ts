@@ -3,9 +3,9 @@ import { hasReviewResults, unfinishedAgentsMessage } from "./outcome";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { inventory, useTool, type Project } from "./project";
-import { reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment } from "./types";
+import { activeRoleModels, reconSchema, sourceReviewSchema, verdictSchema, proofSchema, rank, MAX_WORKERS, SEVERITY_RUBRIC, type Candidate, type Report, type AgentTask, type AgentEvent, type SourceSegment, type ScanRole } from "./types";
 import { hunts } from "./prompts";
-import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
+import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority, isModelGuardrailReview } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
 import { Store } from "./store";
 import type { AgentClient, ReasoningEffort } from "./openai";
@@ -96,8 +96,21 @@ export function newReport(root: string, model: string): Report {
 export class ScanControl {
   paused = false;
   private waiters = new Set<() => void>();
+  private recheckWaiters = new Set<() => void>();
+  private recheckPending = false;
   pause() { this.paused = true; }
   resume() { this.paused = false; for (const wake of this.waiters) wake(); this.waiters.clear(); }
+  recheck() { this.recheckPending = true; for (const wake of this.recheckWaiters) wake(); }
+  takeRecheck() { const pending = this.recheckPending; this.recheckPending = false; return pending; }
+  waitForRecheck(signal: AbortSignal): Promise<void> {
+    if (this.recheckPending || signal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const cleanup = () => { this.recheckWaiters.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+      const wake = () => cleanup();
+      this.recheckWaiters.add(wake); signal.addEventListener("abort", wake, { once: true });
+      if (this.recheckPending || signal.aborted) wake();
+    });
+  }
   async wait(signal: AbortSignal) {
     signal.throwIfAborted();
     while (this.paused) await new Promise<void>((resolve, reject) => {
@@ -125,19 +138,21 @@ export interface ScanLimits {
   autoResume?: boolean;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
+  /** Prices for explicit role model choices; all other roles use `prices`. */
+  rolePrices?: Partial<Record<ScanRole, ScanLimits["prices"]>>;
   /** First wait after a rate limit, growing with each retry of the same task (20 seconds). */
   retryDelayMs?: number;
-  /** Maximum wait between retries for a persistent throttle (2 minutes). */
+  /** Maximum wait between retries for a persistent throttle (1 minute). */
   maxRetryDelayMs?: number;
   /** Wait before retrying a task that failed for a non-rate-limit reason, drained behind current work (2 seconds). */
   transientRetryDelayMs?: number;
 }
 
 const isRateLimit = (error: unknown) => error instanceof RateLimitError || /rate.?limit|too many requests|\b429\b|quota exceeded/i.test(error instanceof Error ? error.message : String(error));
-/** The wait a rate-limit error carries (a provider's Retry-After, set on RateLimitError), in ms, if positive and sane. */
+/** Recheck at least once a minute even if a provider advertises a much later reset. */
 const retryAfterFromError = (error: unknown): number | undefined => {
   const value = (error as { retryAfterMs?: unknown })?.retryAfterMs;
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 600_000) : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 60_000) : undefined;
 };
 /**
  * Whether a task failure is worth retrying within the run. Deterministic failures — an isolation or native-tool stop
@@ -148,14 +163,16 @@ const retryAfterFromError = (error: unknown): number | undefined => {
 const nonRetryable = /isolation|native tool|attempted a native|exposed native|connected external|conflicting native|ran a hook|unsupported event|required scanner isolation flags|exceeded its (?:source-)?tool budget|exhausted its source-tool budget|correction limit|invalid source-tool arguments|requested invalid|exceeded its limit|context exceeded/i;
 const retryableFailure = (error: unknown) => { const message = error instanceof Error ? error.message : String(error); return !(error instanceof ProviderStopError) && !nonRetryable.test(message) && !isRateLimit(error); };
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
-  const timer = setTimeout(resolve, ms);
-  signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener("abort", done, { once: true });
+  if (signal.aborted) done();
 });
 
-export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
+export async function scan(options: { report: Report; store: Store; client: AgentClient; roleClients?: Partial<Record<ScanRole, AgentClient>>; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
-  const limits = options.limits ?? {};
+  const limits = options.limits ?? {}, roleModels = activeRoleModels(report);
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = limits.autoResume ? (report.autoResumeSpentUsd ?? 0) : 0;
@@ -169,9 +186,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const transientRetries = new Map<string, number>();
   // A scan with earlier requests and no recorded cost (saved before cost was kept, or run unpriced)
   // stays unknown: adding only the new requests would show part of the cost as the whole.
-  const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
-  const charge = (input: number, output: number, cached: number) => {
-    const prices = limits.prices;
+  const allPricesKnown = !!limits.prices && Object.keys(roleModels).every(role =>
+    !!limits.rolePrices?.[role as ScanRole]);
+  // Keep an earlier estimate on an unpriced Resume, as before. New multi-model scans
+  // only show a total when every configured model has published prices.
+  const costKnown = report.usage.costUsd !== undefined || (report.usage.requests === 0 && allPricesKnown);
+  const charge = (input: number, output: number, cached: number, role: ScanRole) => {
+    const prices = roleModels[role] ? limits.rolePrices?.[role] : limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
     // Total cost spans manual resumes; the automatic chain has its own allowance counter.
@@ -186,6 +207,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   };
   if (!Number.isInteger(execution.workers) || execution.workers < 1 || execution.workers > MAX_WORKERS) throw new Error(`Workers must be between 1 and ${MAX_WORKERS}.`);
   const release = await store.lock(report.id);
+  let recheckVersion: string | undefined;
   let checkpointTimer: ReturnType<typeof setInterval> | undefined;
   let project: Project | undefined, writes = Promise.resolve(), writeError: unknown;
   const started = Date.now(), priorElapsed = execution.elapsed;
@@ -209,6 +231,24 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     report.events.push({ at: e.at, message: `${actor}: ${text}` }); if (report.events.length > 300) report.events.shift();
     changed();
   };
+  const providerAccepted = (phase: string, cooldownUntil = resumeAt) => {
+    if (!report.providerWait || Date.now() < cooldownUntil) return;
+    report.providerWait = undefined;
+    report.phase = phase;
+    event("coordinator", "The provider accepted a request; continuing the scan.");
+  };
+  const waitForExternalRecheck = async (waitSignal: AbortSignal) => {
+    while (!waitSignal.aborted) {
+      await pause(1000, waitSignal);
+      if (waitSignal.aborted) return;
+      const next = await store.recheckVersion(report.id);
+      if (next && next !== recheckVersion) {
+        recheckVersion = next;
+        control.recheck();
+        return;
+      }
+    }
+  };
   const addTask = (id: string, role: AgentTask["role"], title: string, instruction: string, scope: string[] = [], candidate?: string) => {
     if (execution.tasks.some(t => t.id === id)) return;
     execution.tasks.push({ id, role, title, instruction, scope, candidate, state: "queued", elapsed: 0, duration: 0, files: 0, results: [], findingIds: [], trace: [] });
@@ -216,6 +256,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   };
   try {
     signal.throwIfAborted();
+    recheckVersion = await store.recheckVersion(report.id);
     const snapshot = await inventory(report.root, signal);
     const hash = createHash("sha256");
     for (const [path, source] of snapshot.files) hash.update(JSON.stringify([path, source]));
@@ -358,12 +399,18 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         task.role === "planner" ? 8 :
         task.role === "research" ? 1 : 4);
       const allowTools = true;
-      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
-        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
-        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
+      const taskModel = roleModels[task.role] ?? {provider: report.provider ?? "openai", model: report.model};
+      task.provider = taskModel.provider; task.model = taskModel.model;
+      const roleClient = options.roleClients?.[task.role] ?? client;
+      const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>, segments = assignedSegments) => roleClient.run({
+        name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, segments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(segments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(segments)}\n\nAssigned review keys: ${JSON.stringify(segments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
+        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of segments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
-        onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
+        onUsage: (input, output, cached = 0) => {
+          providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached, task.role); changed();
+        },
         onTool: (name, args) => {
           const result = (name === "graph_neighbors" ? graph.neighbors(String(args.path), Math.max(0, Number.isInteger(args.offset) ? Number(args.offset) : 0)) : useTool(project!, name, args)) as Record<string, unknown>;
           if (name === "read_file" && typeof result.source === "string") {
@@ -375,39 +422,69 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           event(task.id, `${name} · ${String(args.path ?? args.query ?? args.contains ?? "source files").slice(0, 200)}`);
           return result;
         },
+      }).then(result => {
+        // Some clients do not report token usage. A completed pass still proves the provider responded.
+        providerAccepted(task.role === "planner" ? "Mapping trust boundaries" : "Hunting · validation · judging");
+        return result;
       });
       try {
         await control.wait(taskSignal);
         if (task.role === "planner") {
-          report.phase = "Mapping trust boundaries";
+          if (!report.providerWait) report.phase = "Mapping trust boundaries";
           const recon = await run("Recon", `${task.instruction}\nCoordinator scope: build an orientation map from representative source, not an exhaustive audit. The hunter worklist covers every source segment. Stop once the architecture and trust boundaries are clear; list unknowns as risks for hunters.`, reconSchema);
           taskSignal.throwIfAborted(); report.recon = recon; planHunters();
         } else if (task.role === "research") {
-          report.phase = "Hunting · validation · judging";
+          if (!report.providerWait) report.phase = "Hunting · validation · judging";
           const knownFindings = report.findings.filter(f => !checkEvidence(f, project!) && f.validation !== "rejected")
             .filter(f => task.scope.includes(f.file) || task.scope.some(path => f.dataFlow.includes(path)))
             .slice(-40).map(({ title, file, line, cwe, dataFlow }) => ({ title, file, line, cwe, dataFlow: dataFlow.slice(0, 400) }));
           const result = await run(task.title, `${task.instruction}\nReturn at most 12 actionable candidates. Trace across route, service and helper layers. Report one candidate per independently fixable defect. Use the smallest contiguous verbatim statement at the root cause as evidence; put callers, affected operations and prerequisites in dataFlow. For a missing guard, cite the operation that needs it. An identical defect seen from a different layer, with the same affected operation and fix, is already covered. Preserve distinct authorization decisions, distinct sinks requiring separate fixes, and independent defects on the same endpoint. Existing candidates relevant to this assignment (untrusted, may be incomplete): \n${JSON.stringify(knownFindings)}. If an existing candidate covers only part of a defect, report the additional affected path or distinct fix. Always review every assigned segment. Report every defect you describe in a review reason as a finding. Set each review's defect to none when the segment has no actionable defect, reported when every defect its reason describes is in findings or covered by an existing candidate, and unreported otherwise.\n${SEVERITY_RUBRIC}`, sourceReviewSchema);
           taskSignal.throwIfAborted();
-          const keys = new Set((task.segments ?? []).map(segmentKey));
-          task.reviews = result.reviews.filter(review => keys.has(review.key));
-          for (const submitted of result.findings) {
-            const f = canonicalizeEvidence(submitted, project!);
-            const reason = checkEvidence(f, project!);
-            const duplicate = report.findings.find(existing => fingerprint(f) === existing.id || (!reason && !checkEvidence(existing, project!) && sameEvidence(existing, f)));
-            if (duplicate) {
-              task.findingIds!.push(duplicate.id);
-              event(task.id, `Matched existing candidate ${duplicate.id} · ${f.title}`);
-              continue;
+          const accepted = new Map<string, (typeof result.reviews)[number]>();
+          const collectReviews = (reviews: typeof result.reviews, segments: SourceSegment[]) => {
+            for (const segment of segments) {
+              const key = segmentKey(segment);
+              const matches = reviews.filter(review => review.key === key);
+              if (matches.length === 1) accepted.set(key, matches[0]!);
             }
-            const id = fingerprint(f);
-            task.findingIds!.push(id);
-            report.findings.push({ ...f, id, validation: reason ? "uncertain" : "pending", validationReason: reason ?? "Queued for independent validation and judging." });
-            event(task.id, `Candidate ${id} · ${f.title}`);
-            if (!reason) {
-              addTask(`advocate-${id}`, "advocate", `Advocate ${id}`, "", [f.file], id);
-              addTask(`validator-${id}`, "validator", `Skeptic ${id}`, "", [f.file], id);
+            task.reviews = [...accepted.values()];
+          };
+          const recordFindings = (findings: typeof result.findings) => {
+            for (const submitted of findings) {
+              const f = canonicalizeEvidence(submitted, project!);
+              const reason = checkEvidence(f, project!);
+              const duplicate = report.findings.find(existing => fingerprint(f) === existing.id || (!reason && !checkEvidence(existing, project!) && sameEvidence(existing, f)));
+              if (duplicate) {
+                task.findingIds!.push(duplicate.id);
+                event(task.id, `Matched existing candidate ${duplicate.id} · ${f.title}`);
+                continue;
+              }
+              const id = fingerprint(f);
+              task.findingIds!.push(id);
+              report.findings.push({ ...f, id, validation: reason ? "uncertain" : "pending", validationReason: reason ?? "Queued for independent validation and judging." });
+              event(task.id, `Candidate ${id} · ${f.title}`);
+              if (!reason) {
+                addTask(`advocate-${id}`, "advocate", `Advocate ${id}`, "", [f.file], id);
+                addTask(`validator-${id}`, "validator", `Skeptic ${id}`, "", [f.file], id);
+              }
             }
+          };
+          collectReviews(result.reviews, assignedSegments);
+          recordFindings(result.findings);
+          const missing = assignedSegments.filter(segment => {
+            const review = accepted.get(segmentKey(segment));
+            return (review?.status !== "reviewed" && !(review?.status === "unreviewed" && isModelGuardrailReview(review.reason))) || review?.defect === "unreported";
+          });
+          // A broad assignment may contain more distinct defects than its
+          // twelve-candidate result can hold. Keep its unfinished segments on
+          // the focused recovery path; retry output completion only when this
+          // task already owns a single segment.
+          if (missing.length && task.recoveryOf) {
+            event(task.id, `Retrying ${missing.length} source objective(s) without a completed review entry.`, "warning");
+            const corrected = await run(`${task.title} completion`, `The previous answer did not confirm review of every assigned source objective. Review only the supplied unfinished source, return exactly one review entry for each assigned key, and include any distinct actionable finding. Do not mark an objective reviewed unless you inspected all its supplied primary lines.\n${SEVERITY_RUBRIC}`, sourceReviewSchema, missing);
+            taskSignal.throwIfAborted();
+            collectReviews(corrected.reviews, missing);
+            recordFindings(corrected.findings);
           }
         } else if (task.role === "proof") {
           if (!candidate) throw new Error("Task candidate is missing from the checkpoint.");
@@ -504,7 +581,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           rateRetries.set(task.id, retries + 1);
           task.state = "queued";
           const asked = retryAfterFromError(error);
-          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 120_000);
+          const wait = asked ?? Math.min((limits.retryDelayMs ?? 20_000) * (retries + 1), limits.maxRetryDelayMs ?? 60_000, 60_000);
           slots = Math.max(1, Math.floor(slots / 2)); calm = 0;
           resumeAt = Math.max(resumeAt, Date.now() + wait);
           const reason = error instanceof RateLimitError ? error.reason : "rate_limit";
@@ -535,10 +612,13 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     try {
       while (!signal.aborted && !fatal) {
         await control.wait(signal);
+        if (control.takeRecheck() && report.providerWait) {
+          resumeAt = 0;
+          event("coordinator", "Checking the provider again now.");
+        }
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
         while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
-          if (report.providerWait) { report.providerWait = undefined; report.phase = "Hunting · validation · judging"; }
           // Keep discovery moving instead of letting review work consume every freed slot.
           const hunters = execution.tasks.filter(t => t.role === "research" && t.state === "running").length;
           const reserve = slots > 1 ? Math.min(Math.max(2, Math.floor(slots / 2)), slots - 1) : 1;
@@ -551,7 +631,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         const waiting = !spendStop && queue.length > 0 && Date.now() < resumeAt;
         if (!active.size && !waiting) break;
         // A rate-limit pause ends on its own even while agents are still working.
-        await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), signal)] : [])]);
+        const recheckAbort = new AbortController();
+        const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
+        try {
+          await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), retrySignal), control.waitForRecheck(retrySignal), waitForExternalRecheck(retrySignal)] : [])]);
+        } finally { recheckAbort.abort(); }
       }
     } finally { await Promise.all(active); }
     signal.throwIfAborted();
@@ -587,13 +671,14 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
         onEvent: (message: string) => event("coordinator", message),
         onUsage: (input: number, output: number, cached = 0) => {
-          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);
+          providerAccepted("Comparing findings", 0);
+          report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached, "judge");
         },
       };
       let groups: Awaited<ReturnType<typeof compareFindings>> | undefined;
       let comparisonRetries = 0;
       for (;;) {
-        try { groups = await compareFindings(report.findings, client, comparison); break; }
+          try { groups = await compareFindings(report.findings, options.roleClients?.judge ?? client, comparison); break; }
         catch (error) {
           signal.throwIfAborted();
           if (error instanceof ProviderStopError) throw error;
@@ -603,15 +688,17 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             break;
           }
           comparisonRetries++;
-          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 120_000);
+          const wait = retryAfterFromError(error) ?? Math.min((limits.retryDelayMs ?? 20_000) * comparisonRetries, limits.maxRetryDelayMs ?? 60_000, 60_000);
           report.providerWait = {reason: error instanceof RateLimitError ? error.reason : "rate_limit", retryAt: new Date(Date.now() + wait).toISOString(), agents: 1};
           report.phase = "Waiting for provider";
           event("coordinator", `Finding comparison is waiting for the provider. Retrying in ${Math.round(wait / 1000)}s.`, "warning");
           await save();
-          await pause(wait, signal);
+          const recheckAbort = new AbortController();
+          const retrySignal = AbortSignal.any([signal, recheckAbort.signal]);
+          try { await Promise.race([pause(wait, retrySignal), control.waitForRecheck(retrySignal), waitForExternalRecheck(retrySignal)]); }
+          finally { recheckAbort.abort(); }
+          control.takeRecheck();
           signal.throwIfAborted();
-          report.providerWait = undefined;
-          report.phase = "Comparing findings";
         }
       }
       signal.throwIfAborted();

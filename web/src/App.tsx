@@ -15,8 +15,10 @@ import type {
 } from "../../src/shared/contracts";
 import type { PentestFindingRecord, PentestFindingsResponse } from "../../src/shared/pentest";
 import { request, errorMessage } from "./api";
+import { RepositoryHostsProvider } from "./components/ProjectIcon";
+import { ScansProvider } from "./components/ScanProviders";
 import { EndpointsProvider, type EndpointInfo } from "./components/provider-icons";
-import { GroundMark, GoldGroundMark, ErrorBanner, OpenHackLogo } from "./components/ui";
+import { GroundMark, GoldGroundMark, EmptyState, ErrorBanner, Loading, OpenHackLogo } from "./components/ui";
 import {
   IconNavOverview,
   IconNavPentests,
@@ -33,8 +35,10 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ProPage } from "./pages/ProPage";
 import { HomePage } from "./pages/HomePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
+import { ProjectPage } from "./pages/ProjectPage";
+import { scanNumbers } from "./components/ScansList";
 import { PentestsPage } from "./pages/pentests/PentestsPage";
-import { projectOptions } from "./project-options";
+import { projectHash, projectOptions, projectSlugs } from "./project-options";
 import { Onboarding } from "./components/Onboarding";
 import { useRequestGate } from "./use-request-gate";
 import { hashParts, replaceRoute } from "./url-state";
@@ -124,6 +128,7 @@ export function App() {
   const refreshGate = useRequestGate();
   const [route, setRoute] = useState(readRoute);
   const [scans, setScans] = useState<Report[]>([]);
+  const [hosts, setHosts] = useState<NonNullable<ScansResponse["hosts"]>>({});
   const [findings, setFindings] = useState<FindingRecord[]>([]);
   const [pentestFindings, setPentestFindings] = useState<PentestFindingRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -140,6 +145,17 @@ export function App() {
   );
   // Folders scanned before: offered as a new pentest's source code.
   const pentestProjects = useMemo(() => projectOptions(scans), [scans]);
+  // "#/projects/<name>[/scans[/new | /<scan>[/<finding>]] | /settings]"
+  const openProject = useMemo(() => {
+    if (route.page !== "projects" || !route.id) return undefined;
+    const root = [...projectSlugs(scans)].find(([, slug]) => slug === route.id)?.[0];
+    const own = scans.filter((scan) => scan.root === root);
+    return root && own.length ? { slug: route.id, root, scans: own, name: pentestProjects.find((option) => option.value === root)?.label ?? own[0]!.project } : undefined;
+  }, [route.page, route.id, scans, pentestProjects]);
+  // Show a new scan from what the server just returned: a refresh can be superseded or fail.
+  const addScan = useCallback((scan: Report) => {
+    setScans((current) => current.some((item) => item.id === scan.id) ? current : [scan, ...current]);
+  }, []);
   const settledFindings = useMemo(
     () => findings.filter((finding) => !runningIds.has(finding.scanId)),
     [findings, runningIds],
@@ -198,10 +214,10 @@ export function App() {
       ]);
       if (!refreshGate.owns(signal)) return;
       // The whole record: progress, phases, usage and notes change without the state changing.
-      const scanSig = JSON.stringify(scanResult.scans);
+      const scanSig = JSON.stringify(scanResult);
       const findingSig = JSON.stringify(findingResult.findings);
       const pentestSig = JSON.stringify(pentestResult.findings);
-      if (scanSig !== sigs.current.scans) { sigs.current.scans = scanSig; setScans(scanResult.scans); }
+      if (scanSig !== sigs.current.scans) { sigs.current.scans = scanSig; setScans(scanResult.scans); setHosts(scanResult.hosts ?? {}); }
       if (findingSig !== sigs.current.findings) { sigs.current.findings = findingSig; setFindings(findingResult.findings); }
       if (pentestSig !== sigs.current.pentest) { sigs.current.pentest = pentestSig; setPentestFindings(pentestResult.findings); }
       setError(null);
@@ -284,6 +300,8 @@ export function App() {
   }
   return (
     <EndpointsProvider value={endpoints}>
+    <RepositoryHostsProvider value={hosts}>
+    <ScansProvider value={scans}>
     <div className={`app-shell ${rail ? "sidebar-collapsed" : ""}`}>
       <GlobalShortcuts onFind={openFind} />
       <FindPalette open={findOpen} onOpenChange={setFindOpen} scans={scans} findings={settledFindings} theme={theme} onTheme={setTheme} />
@@ -387,8 +405,7 @@ export function App() {
               onCancel={() => navigate("scans")}
               // The list is refreshed first, so the new scan's page has it to show.
               onStarted={(scan) => {
-                // Show the scan from what the server just returned: a refresh can be superseded or fail.
-                setScans(current => current.some(item => item.id === scan.id) ? current : [scan, ...current]);
+                addScan(scan);
                 replaceRoute(routeHash("scans", scan.id));
                 void refresh();
               }}
@@ -414,7 +431,47 @@ export function App() {
           {route.page === "pentests" && (
             <PentestsPage id={route.id} sub={route.sub} extra={route.extra} more={route.more} refreshFindings={refresh} projects={pentestProjects} />
           )}
-          {route.page === "projects" && (
+          {route.page === "projects" && openProject && route.sub === "scans" && route.extra === "new" && (
+            <NewScanPage
+              key={openProject.slug}
+              scans={scans}
+              project={{ slug: openProject.slug, name: openProject.scans[0]!.project, root: openProject.root }}
+              onCancel={() => { window.location.hash = projectHash(openProject.slug).slice(1); }}
+              onStarted={(scan) => {
+                addScan(scan);
+                replaceRoute(projectHash(openProject.slug, "scans", scan.id));
+                void refresh();
+              }}
+            />
+          )}
+          {route.page === "projects" && openProject && route.sub === "scans" && route.extra && route.extra !== "new" && (
+            <ScansPage
+              scans={scans}
+              loading={loading}
+              selectedId={route.extra}
+              findingId={route.more[0]}
+              project={{ slug: openProject.slug, name: openProject.scans[0]!.project }}
+              refresh={refresh}
+            />
+          )}
+          {route.page === "projects" && openProject && !(route.sub === "scans" && route.extra) && (
+            <ProjectPage
+              {...openProject}
+              tab={route.sub}
+              findings={settledFindings.filter((finding) => finding.root === openProject.root)}
+              numbers={scanNumbers(scans)}
+            />
+          )}
+          {route.page === "projects" && route.id && !openProject && (
+            <section className="page geist-page">
+              {loading ? <Loading /> : (
+                <EmptyState title="Project not found">
+                  No scanned folder has this name. <a href={routeHash("projects")}>Back to projects.</a>
+                </EmptyState>
+              )}
+            </section>
+          )}
+          {route.page === "projects" && !route.id && (
             <ProjectsPage scans={scans} findings={settledFindings} loading={loading} refresh={refresh} />
           )}
           {route.page === "settings" && <SettingsPage tab={route.id} onEndpointsChange={setEndpoints} />}
@@ -423,6 +480,8 @@ export function App() {
       </main>
       </div>
     </div>
+    </ScansProvider>
+    </RepositoryHostsProvider>
     </EndpointsProvider>
   );
 }

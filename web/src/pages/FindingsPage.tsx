@@ -1,8 +1,8 @@
 import { projectOptions } from "../project-options";
 import { Button } from "../components/controls/Button";
-import { Switch } from "../components/controls/Switch";
 import { Select } from "../components/controls/Select";
-import { GitHub, Globe, RefreshCw } from "../components/nucleo-icons";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { Globe, RefreshCw } from "../components/nucleo-icons";
 import { routeHash } from "../App";
 import { currentQuery, useUrlState } from "../url-state";
 import { EmptyState, Loading } from "../components/ui";
@@ -24,9 +24,6 @@ export function FindingsPage({
 }) {
   // Filters live in the URL, so a refresh or a shared link shows the same list.
   const [project, setProject] = useUrlState("project", "all");
-  const [rejected, setRejected] = useUrlState("rejected", "");
-  const includeRejected = rejected === "1";
-  const setIncludeRejected = (value: boolean) => setRejected(value ? "1" : "");
   // One filter for where findings come from: all, every code scan, every pentest, or one project or pentest.
   const code = findings.filter((finding) => !isPentestFinding(finding));
   const pentests = [...new Map(findings.filter(isPentestFinding).map((finding) => [finding.engagementId, finding.engagementName])).entries()]
@@ -38,7 +35,7 @@ export function FindingsPage({
     return project === "code" || finding.root === project;
   };
   const scoped = findings.filter(
-    (finding) => (includeRejected || finding.validation !== "rejected") && inScope(finding),
+    (finding) => finding.validation !== "rejected" && inScope(finding),
   );
   const open = scoped.filter((finding) => finding.status === "open").length;
   const header = (
@@ -48,14 +45,6 @@ export function FindingsPage({
         <span className="muted">{open} open</span>
       </div>
       <div className="actions">
-        <label className="checkbox-label">
-          <Switch
-            checked={includeRejected}
-            onCheckedChange={setIncludeRejected}
-            aria-label="Include rejected findings"
-          />
-          Include rejected
-        </label>
         <CopyForAgent
           disabled={!open}
           label={open > 1 ? `Copy ${open} open for Agent` : "Copy for Agent"}
@@ -75,23 +64,24 @@ export function FindingsPage({
     <Select
       className="inbox-project"
       aria-label="Filter by project"
+      searchable
       value={project}
       onValueChange={setProject}
       options={[
-        { value: "all", label: pentests.length ? "All findings" : "All projects", icon: <GitHub size={14} /> },
+        { value: "all", label: pentests.length ? "All findings" : "All projects", icon: <ProjectIcon /> },
         ...(pentests.length && projects.length
           ? [
-              { value: "code", label: "All code scans", icon: <GitHub size={14} /> },
+              { value: "code", label: "All code scans", icon: <ProjectIcon /> },
               { value: "pentests", label: "All pentests", icon: <Globe size={14} /> },
             ]
           : []),
-        ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> })),
+        ...projects.map((option) => ({ ...option, icon: <ProjectIcon root={option.value} /> })),
         ...pentests.map(([id, name]) => ({ value: `pentest:${id}`, label: name, icon: <Globe size={14} /> })),
       ]}
     />
   );
   return (
-    <section className="page">
+    <section className="page geist-page">
       {loading ? (
         <>
           {header}

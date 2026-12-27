@@ -549,7 +549,10 @@
   color: var(--fg-3);
 }
 .model-picker-chevron { flex-shrink: 0; color: var(--fg-4); }
-.select-popup.model-picker-models { min-width: 240px; max-height: min(360px, var(--available-height)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+/* The search stays put while the models under it scroll. */
+.select-popup.model-picker-models { display: flex; flex-direction: column; box-sizing: border-box; min-width: 240px; max-height: min(360px, var(--available-height)); overflow: hidden; }
+.model-picker-models .select-search { flex-shrink: 0; }
+.model-picker-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .model-picker-note { padding: 8px 10px; font-size: 12px; line-height: 16px; color: var(--fg-4); }
 
 /* Entity sheet: anything cited in chat opens here; wider than History so evidence stays readable. */

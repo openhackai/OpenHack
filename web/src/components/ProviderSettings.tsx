@@ -13,9 +13,9 @@ import {
 import { Button } from "./controls/Button";
 import { Select } from "./controls/Select";
 import { ProviderCredentials } from "./ProviderCredentials";
-import { CustomEndpointDialog } from "./CustomEndpointSettings";
-import { BrandMark, ProviderIcon } from "./provider-icons";
-import { ChevronDown, Plus } from "./nucleo-icons";
+import { CustomEndpointDialog, LocalModelForm } from "./CustomEndpointSettings";
+import { BrandMark, ProviderMark } from "./provider-icons";
+import { ChevronRight, Monitor, Plug } from "./nucleo-icons";
 import { Input } from "./controls/Input";
 import { ErrorBanner } from "./ui";
 import { errorMessage, request } from "../api";
@@ -42,15 +42,11 @@ function setupHint(ref: ProviderRef, detail?: string): string {
   return detail ?? "Add the endpoint's API key to use it.";
 }
 
-function describe(ref: ProviderRef): string {
-  return (providerDefinitions as Record<string, { description: string }>)[ref]?.description ?? "An OpenAI-compatible endpoint.";
-}
-
 /**
  * Settings · Provider: every provider as a collapsed row showing its status and
- * a chevron. Expanding a row reveals its controls (model, make default, connect
+ * a chevron. Expanding a row reveals its controls (default model, connect
  * / edit / remove). Custom OpenAI-compatible endpoints get a row each, plus an
- * "Add custom endpoint" row.
+ * "Add custom endpoint" and an "Add local LLM" row.
  */
 /** Reasoning levels for the default model; models that do not take one ignore it. */
 const REASONING_OPTIONS = [
@@ -62,7 +58,6 @@ export function ProviderSettings({
   settings,
   lists,
   disabled,
-  onDefault,
   onModel,
   onReasoning,
   onMetadata,
@@ -70,7 +65,7 @@ export function ProviderSettings({
   settings: SettingsView;
   lists: ModelLists;
   disabled: boolean;
-  onDefault: (ref: ProviderRef) => void;
+  /** Choosing a provider's model, even the one it already has, also makes that provider the default. */
   onModel: (ref: ProviderRef, model: string) => void;
   /** Reasoning effort for the default model; "" is the model's own default. */
   onReasoning?: (effort: string) => void;
@@ -80,16 +75,21 @@ export function ProviderSettings({
   const endpoints = settings.customEndpoints ?? [];
   // Built-in providers, then the hosted presets (a preset with a saved endpoint
   // shows as that endpoint, with its brand mark), then other custom endpoints.
-  const entries: ({ kind: "ref"; ref: ProviderRef; brand?: string } | { kind: "preset"; preset: ProviderPreset })[] = [
+  const entries: ({ kind: "ref"; ref: ProviderRef } | { kind: "preset"; preset: ProviderPreset })[] = [
     ...BASE_ORDER.map((ref) => ({ kind: "ref" as const, ref })),
     ...PROVIDER_PRESETS.map((preset) => {
       const saved = endpoints.find((endpoint) => normalizeUrl(endpoint.baseUrl) === normalizeUrl(preset.baseUrl));
-      return saved ? { kind: "ref" as const, ref: customRef(saved.id), brand: preset.brand } : { kind: "preset" as const, preset };
+      return saved ? { kind: "ref" as const, ref: customRef(saved.id) } : { kind: "preset" as const, preset };
     }),
     ...endpoints.filter((endpoint) => !presetForUrl(endpoint.baseUrl)).map((endpoint) => ({ kind: "ref" as const, ref: customRef(endpoint.id) })),
   ];
 
   return (
+    <>
+    <div className="provider-labels" aria-hidden="true">
+      <span>Provider</span>
+      <span>Status</span>
+    </div>
     <ul className="provider-list" aria-label="Providers">
       {entries.map((entry) => {
         if (entry.kind === "preset") {
@@ -106,13 +106,20 @@ export function ProviderSettings({
             />
           );
         }
-        const { ref, brand } = entry;
+        const { ref } = entry;
         const status = settings.providers.find((item) => item.id === ref);
         const ready = !!status?.ready;
         const isDefault = settings.provider === ref && ready;
         const model = providerModel(settings, lists, ref);
         const open = expanded === ref;
         const endpoint = isCustomRef(ref) ? settings.customEndpoints?.find((e) => e.id === customRefId(ref)) : undefined;
+        const listError = lists[ref]?.error;
+        // A connected provider needs no explanation: only a problem, a key from the environment (it cannot be
+        // removed here) or billing that is not what the name suggests.
+        const note = !ready ? setupHint(ref, status?.detail)
+          : listError ? (endpoint ? `${endpoint.baseUrl} · ${listError}` : listError)
+          : status?.credentialSource === "environment" || (ref === "codex" && /API billing/.test(status?.detail ?? "")) ? status?.detail
+          : undefined;
         return (
           <li key={ref} className="provider-row" data-ready={ready ? "true" : "false"} data-open={open ? "true" : "false"}>
             <button
@@ -122,32 +129,26 @@ export function ProviderSettings({
               onClick={() => setExpanded(open ? null : ref)}
             >
               <span className="provider-tile">
-                {brand ? <BrandMark brand={brand} size={16} aria-hidden="true" /> : <ProviderIcon provider={ref} size={16} aria-hidden="true" />}
+                <ProviderMark provider={ref} endpoints={endpoints} size={16} aria-hidden="true" />
               </span>
               <span className="provider-text">
                 <span className="provider-name">
                   {displayName(ref, settings)}
                   {isDefault && <span className="provider-default">Default</span>}
+                  {endpoint && !presetForUrl(endpoint.baseUrl) && <span className="provider-url" title={endpoint.baseUrl}>{endpoint.baseUrl.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}</span>}
                 </span>
               </span>
-              <span className="provider-row-status">
-                {ready ? (model ? <ModelLabel model={model} lists={lists} refId={ref} /> : "Configured") : "Not configured"}
-              </span>
-              <ChevronDown size={15} className="provider-row-chevron" />
+              <ConnectionStatus ready={ready} />
+              <ChevronRight size={14} className="provider-row-chevron" />
             </button>
             {open && (
               <div className="provider-row-body">
-                <p className="provider-status">
-                  {ready
-                    ? (endpoint && lists[ref]?.error ? `${endpoint.baseUrl} · ${lists[ref]!.error}` : lists[ref]?.error ?? status?.detail ?? describe(ref))
-                    : setupHint(ref, status?.detail)}
-                </p>
                 {ready && (
+                  <div className="provider-fields">
                   <label className="provider-field">
-                    <span className="provider-field-label">Model</span>
+                    <span className="provider-field-label">Default model</span>
                     <ProviderModelControl refId={ref} ready={ready} model={model} lists={lists} disabled={disabled} onModel={onModel} settings={settings} />
                   </label>
-                )}
                 {isDefault && onReasoning && (
                   <label className="provider-field">
                     <span className="provider-field-label">Reasoning effort</span>
@@ -160,41 +161,64 @@ export function ProviderSettings({
                     />
                   </label>
                 )}
+                  </div>
+                )}
+                <div className="provider-row-foot">
+                {note && <p className="provider-status">{note}</p>}
                 <div className="provider-row-actions">
-                  {ready && !isDefault && model && (
-                    <Button className="button" disabled={disabled} onClick={() => onDefault(ref)}>
-                      Make default
-                    </Button>
-                  )}
                   {isCustomRef(ref) ? (
                     <CustomEndpointDialog settings={settings} endpointId={customRefId(ref)} status={status} disabled={disabled} onMetadata={onMetadata} />
                   ) : (
                     <ProviderCredentials provider={ref} status={status} disabled={disabled} onMetadata={onMetadata} />
                   )}
                 </div>
+                </div>
               </div>
             )}
           </li>
         );
       })}
-      <li className="provider-row provider-row-add">
+      <li className="provider-row provider-row-add" data-open={expanded === "new" ? "true" : "false"}>
         <button type="button" className="provider-row-head" aria-expanded={expanded === "new"} onClick={() => setExpanded(expanded === "new" ? null : "new")}>
-          <span className="provider-tile provider-tile-add">
-            <Plus size={14} aria-hidden="true" />
-          </span>
+          <span className="provider-tile"><Plug size={16} aria-hidden="true" /></span>
           <span className="provider-text">
             <span className="provider-name">Add custom endpoint</span>
+            <span className="provider-add-hint">Any OpenAI-compatible API</span>
           </span>
-          <span className="provider-row-status">Any OpenAI-compatible API</span>
-          <ChevronDown size={15} className="provider-row-chevron" />
+          <ChevronRight size={14} className="provider-row-chevron" />
         </button>
         {expanded === "new" && (
           <div className="provider-row-body">
-            <CustomEndpointDialog settings={settings} disabled={disabled} onMetadata={(next) => { onMetadata(next); setExpanded(null); }} inline />
+            <CustomEndpointDialog settings={settings} disabled={disabled} onMetadata={(next) => { onMetadata(next); setExpanded(null); }} onCancel={() => setExpanded(null)} inline />
+          </div>
+        )}
+      </li>
+      <li className="provider-row provider-row-add" data-open={expanded === "local" ? "true" : "false"}>
+        <button type="button" className="provider-row-head" aria-expanded={expanded === "local"} onClick={() => setExpanded(expanded === "local" ? null : "local")}>
+          <span className="provider-tile"><Monitor size={16} aria-hidden="true" /></span>
+          <span className="provider-text">
+            <span className="provider-name">Add local LLM</span>
+            <span className="provider-add-hint">Ollama, LM Studio, LocalAI or another server on this machine</span>
+          </span>
+          <ChevronRight size={14} className="provider-row-chevron" />
+        </button>
+        {expanded === "local" && (
+          <div className="provider-row-body">
+            <LocalModelForm settings={settings} disabled={disabled} onMetadata={(next) => { onMetadata(next); setExpanded(null); }} onCancel={() => setExpanded(null)} />
           </div>
         )}
       </li>
     </ul>
+    </>
+  );
+}
+
+function ConnectionStatus({ ready }: { ready: boolean }) {
+  return (
+    <span className="provider-row-status">
+      <i className={`status-mark ${ready ? "tone-success" : "tone-off"}`} aria-hidden="true" />
+      {ready ? "Connected" : "Not configured"}
+    </span>
   );
 }
 
@@ -248,31 +272,28 @@ function PresetRow({ preset, settings, open, disabled, onToggle, onConnected }: 
         <span className="provider-text">
           <span className="provider-name">{preset.label}</span>
         </span>
-        <span className="provider-row-status">Not configured</span>
-        <ChevronDown size={15} className="provider-row-chevron" />
+        <ConnectionStatus ready={false} />
+        <ChevronRight size={14} className="provider-row-chevron" />
       </button>
       {open && (
         <form className="provider-row-body" onSubmit={(event) => void connect(event)}>
-          <p className="provider-status">Add your {preset.label} API key to use its models. It is checked with {preset.label} before it is saved.</p>
           <label className="provider-field">
             <span className="provider-field-label">API key</span>
             <Input type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} maxLength={8192} placeholder={`${preset.label} API key`} disabled={busy || disabled} />
           </label>
           <ErrorBanner message={error} />
+          <div className="provider-row-foot">
+            <p className="provider-status">Add your {preset.label} API key to use its models. It is checked with {preset.label} before it is saved.</p>
           <div className="provider-row-actions">
             <Button type="submit" className="button primary" disabled={busy || disabled || !key.trim()}>
               {busy ? "Connecting…" : "Connect"}
             </Button>
           </div>
+          </div>
         </form>
       )}
     </li>
   );
-}
-
-function ModelLabel({ model, lists, refId }: { model: string; lists: ModelLists; refId: ProviderRef }) {
-  const label = lists[refId]?.models?.find((item) => item.id === model)?.label;
-  return <span className="provider-row-model">{label && label !== model ? label : model}</span>;
 }
 
 function ProviderModelControl({
@@ -308,7 +329,11 @@ function ProviderModelControl({
         spellCheck={false}
         disabled={disabled}
         onBlur={(event) => { const value = event.target.value.trim(); if (value && value !== model) onModel(refId, value); }}
-        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
+        onKeyDown={(event) => { if (event.key !== "Enter") return;
+          event.preventDefault();
+          if (model && event.currentTarget.value.trim() === model) onModel(refId, model);
+          event.currentTarget.blur();
+        }}
       />
     );
   }
@@ -317,6 +342,7 @@ function ProviderModelControl({
     <Select
       className="provider-model"
       aria-label={`${displayName(refId, settings)} model`}
+      searchable
       value={model ?? ""}
       onValueChange={(value) => onModel(refId, value)}
       options={options.map((option) => ({ value: option.id, label: option.label, detail: option.label === option.id ? undefined : option.id }))}
