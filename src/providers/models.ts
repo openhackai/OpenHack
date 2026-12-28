@@ -188,6 +188,7 @@ export async function silkComputePrices(key: string | undefined, model: string):
 }
 
 const AIMLAPI_HOST = "api.aimlapi.com";
+const ANUBIS_ROUTER_HOST = "api.anubisrouter.com";
 
 function endpointHost(endpoint: CustomEndpoint): string {
   try { return new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return ""; }
@@ -269,6 +270,10 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (together) choices.sort((a, b) =>
     Number(b.id === "deepseek-ai/DeepSeek-V4.1-Flash-1214") - Number(a.id === "deepseek-ai/DeepSeek-V4.1-Flash-1214") ||
     (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id));
+  // Anubis Router lists IDs only, from many vendors. Put a small model first, so an untouched
+  // picker does not start on whichever ID sorts first.
+  else if (host === ANUBIS_ROUTER_HOST) choices.sort((a, b) =>
+    Number(b.id === "deepseek/deepseek-v4.1-flash") - Number(a.id === "deepseek/deepseek-v4.1-flash") || a.id.localeCompare(b.id));
   else choices.sort((a, b) => a.id.localeCompare(b.id));
   return choices.map(item => ({ id: item.id, label: together ? item.display_name || item.id : item.id }));
 }
