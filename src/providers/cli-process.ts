@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { delimiter, join } from "node:path";
+import { existsSync } from "node:fs";
 
 export interface CliRequest {
   command: "codex" | "claude";
@@ -39,9 +40,32 @@ export function withInstallDirectories(path: string | undefined, source: NodeJS.
 }
 
 /** No shell; bounded output and deadline; cancellation terminates and reaps the entire child group. */
+function resolveCommand(command: string, env: NodeJS.ProcessEnv): string {
+  if (process.platform !== "win32") return command;
+  const pathDirs = (env.PATH ?? "").split(delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const exe = join(dir, `${command}.exe`);
+    if (existsSync(exe)) return exe;
+    const cmdShim = join(dir, `${command}.cmd`);
+    if (existsSync(cmdShim)) {
+      try {
+        const content = require("node:fs").readFileSync(cmdShim, "utf8");
+        const matches = [...content.matchAll(/"([^"]*\.exe)"/g)];
+        for (const match of matches) {
+          const raw = match[1].replace(/%dp0%/g, dir + "\\");
+          if (/[\\/]node(\.exe)?$/i.test(raw)) continue;
+          if (existsSync(raw)) return raw;
+        }
+      } catch {}
+    }
+  }
+  return command;
+}
+
 export const runCli: CliRunner = request => new Promise((resolve, reject) => {
   request.signal.throwIfAborted();
-  const child = spawn(request.command, request.args, {
+  const command = resolveCommand(request.command, request.env);
+  const child = spawn(command, request.args, {
     cwd: request.cwd, env: request.env, shell: false, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
   });
   let stdout = "", stderr = "", lineBuffer = "", bytes = 0, failure: Error | undefined;

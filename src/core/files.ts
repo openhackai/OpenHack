@@ -45,6 +45,15 @@ async function syncDirectory(path: string): Promise<void> {
   catch (error) { if (!hasCode(error, "EINVAL") && !hasCode(error, "ENOTSUP")) throw error; }
   finally { await directory.close(); }
 }
+async function renameWithRetry(source: string, target: string, retries = 5, delayMs = 100): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { await rename(source, target); return; }
+    catch (error) {
+      if (attempt >= retries || !hasCode(error, "EPERM")) throw error;
+      await new Promise(resolve => setTimeout(resolve, delayMs * (attempt + 1)));
+    }
+  }
+}
 export async function atomicJson(path: string, value: unknown, options: { durable?: boolean } = {}): Promise<void> {
   const content = `${JSON.stringify(value, null, 2)}\n`;
   const existing = await lstat(path).catch(error => { if (isMissing(error)) return null; throw error; });
@@ -54,7 +63,7 @@ export async function atomicJson(path: string, value: unknown, options: { durabl
   try {
     try { await handle.writeFile(content); if (options.durable) await handle.sync(); }
     finally { await handle.close(); }
-    await rename(temp, path);
+    await renameWithRetry(temp, path);
     if (options.durable) await syncDirectory(dirname(path));
   } finally { await unlink(temp).catch(() => {}); }
 }
