@@ -354,13 +354,22 @@
       "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app"
     },
     "IconNavProjects": {
-      "source": "components/v2/icons.tsx",
-      "appSource": "components/v2/icons.tsx",
-      "appExport": "IconRepositories",
-      "appExportSha256": "038701bc8a6383c903126a21a10166e0fe03195c48879743d477a3f7c2ec9818",
-      "renderedFrom": "app",
-      "sourceRoot": "/Users/kartikkhorwal/Desktop/code/openhack/company/app",
-      "note": "v2 sidebar Repositories glyph, used for Projects."
+      "source": "outline/18px/UI & Layout/layers-3.svg",
+      "sha256": "89cbbd8175f9aaaf1a022cd3cb99f49a89bffb4dfd20a2f0dcdec468d01674c9",
+      "renderedFrom": "desktop-nucleo",
+      "note": "Every project: the sidebar, Find and All projects."
+    },
+    "TriangleWarning": {
+      "source": "outline/18px/UI & Layout/triangle-warning.svg",
+      "sha256": "620cb3bd854e898a1256a47437bedabed54935aaf8fb291eadeb2c5d620e984c",
+      "renderedFrom": "desktop-nucleo",
+      "note": "A search or filter that found nothing."
+    },
+    "IconProject": {
+      "source": "outline/18px/Files/folder-2.svg",
+      "sha256": "ee5c6ab327c4bc1fa808999610423d0c24eba700b721772916a976cabf2caf73",
+      "renderedFrom": "desktop-nucleo",
+      "note": "One project without a known repository host."
     },
     "IconNavPentests": {
       "source": "components/v2/icons.tsx",

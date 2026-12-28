@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { MORPH_BASE_URL, isCustomRef, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, isCustomRef, isOpenCodeGoEndpoint, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
@@ -31,6 +31,7 @@ export async function listProviderModels(provider: ProviderRef, options: ModelLi
     case "openai": return openAIModels(options.key, request, signal);
     case "anthropic": return anthropicModels(options.key, request, signal);
     case "morph": return morphModels(options.key, request, signal);
+    case "silkcompute": return (await silkComputeCatalog(options.key, request, signal)).map(({ id, label }) => ({ id, label }));
     case "codex": return codexModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   }
@@ -152,6 +153,40 @@ async function morphModels(key: string | undefined, request: NonNullable<ModelLi
   });
 }
 
+const silkComputeListSchema = z.object({ data: z.array(z.object({
+  id: z.string(),
+  pricing: z.object({ prompt: z.string(), completion: z.string(), input_cache_read: z.string().optional() }).passthrough().optional(),
+}).passthrough()) });
+export interface SilkComputeModelInfo extends ProviderModel { prices?: { input: number; cachedInput: number; output: number } }
+
+/**
+ * Silk Compute's models from the key's own GET /v1/models: the default model first,
+ * then Silk Compute's order. Each one carries the price that key pays (USD per token
+ * in the response, per million here), so cost estimates and spend limits apply.
+ */
+export async function silkComputeCatalog(key: string | undefined, request: NonNullable<ModelListOptions["request"]> = fetch, signal: AbortSignal = AbortSignal.timeout(20_000)): Promise<SilkComputeModelInfo[]> {
+  if (!key) throw new Error("Connect a Silk Compute API key to list its models.");
+  const response = await request(`${SILKCOMPUTE_BASE_URL}/models`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw (response.status === 401 ? new KeyRejectedError("Silk Compute rejected the API key. Check it and try again.") : new Error(`Silk Compute could not list models (HTTP ${response.status}).`)); }
+  const body = silkComputeListSchema.parse(await readJsonLimited(response, MAX_LIST_BYTES));
+  // Anything but a plain number leaves the model unpriced, so a cost never reads as NaN. Cached input may be free.
+  const perMillion = (value: string | undefined) => {
+    const rate = value?.trim() ? Number(value) : NaN;
+    return Number.isFinite(rate) && rate >= 0 ? rate * 1_000_000 : undefined;
+  };
+  const first = (id: string) => id === providerDefinitions.silkcompute.defaultModel ? 0 : 1;
+  return body.data.map(({ id, pricing }) => {
+    const input = perMillion(pricing?.prompt), output = perMillion(pricing?.completion);
+    const cachedInput = perMillion(pricing?.input_cache_read ?? pricing?.prompt);
+    return { id, label: id, ...(input && output && cachedInput !== undefined ? { prices: { input, cachedInput, output } } : {}) };
+  }).sort((a, b) => first(a.id) - first(b.id));
+}
+
+/** A Silk Compute model's prices for this key, when they can be read. */
+export async function silkComputePrices(key: string | undefined, model: string): Promise<SilkComputeModelInfo["prices"]> {
+  return silkComputeCatalog(key).then(models => models.find(item => item.id === model)?.prices).catch(() => undefined);
+}
+
 const AIMLAPI_HOST = "api.aimlapi.com";
 
 function endpointHost(endpoint: CustomEndpoint): string {
@@ -167,6 +202,7 @@ function endpointHost(endpoint: CustomEndpoint): string {
 export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, request: NonNullable<ModelListOptions["request"]> = fetch): Promise<void> {
   const host = endpointHost(endpoint);
   const url = host === AIMLAPI_HOST ? `https://${AIMLAPI_HOST}/v1/billing/balance`
+    : isOpenCodeGoEndpoint(endpoint.baseUrl) ? "https://opencode.ai/inference/go/v1/usage"
     : host === "openrouter.ai" || host.endsWith(".openrouter.ai") ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
     : undefined;
   if (!url) return;
@@ -174,6 +210,7 @@ export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, re
     .catch(() => undefined);
   if (!response) return; // unreachable now: the model list already reached it, so don't block on this
   await response.body?.cancel().catch(() => {});
+  if (isOpenCodeGoEndpoint(endpoint.baseUrl) && response.status === 403) throw new KeyRejectedError("OpenCode Go access is not enabled for this API key. Check the subscription and key permissions.");
   if (response.status === 401 || response.status === 403) throw new KeyRejectedError(`${endpoint.name} rejected the API key.`);
 }
 
@@ -182,15 +219,36 @@ async function customModels(endpoint: CustomEndpoint | undefined, key: string | 
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
   const send = endpointRequest(endpoint, request);
   const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
-  const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
+  const openCodeGo = isOpenCodeGoEndpoint(endpoint.baseUrl);
+  const gemini = endpointHost(endpoint) === "generativelanguage.googleapis.com" && new URL(endpoint.baseUrl).pathname.replace(/\/$/, "") === "/v1beta/openai";
+  const modelsUrl = openCodeGo ? "https://opencode.ai/inference/go/v1/models" : `${endpoint.baseUrl.replace(/\/$/, "")}/models${aimlapi ? "?include=all" : ""}`;
+  const response = await send(modelsUrl, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
     .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
   // A 403 on the list is not proof the key is bad: some endpoints serve models but deny listing them.
   if (!response.ok) { await response.body?.cancel().catch(() => {});
     throw (response.status === 401 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
-  const model = z.object({ id: z.string(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional() }).passthrough();
+  const model = z.object({ id: z.string(), name: z.string().optional(), display_name: z.string().optional(), type: z.string().optional(), created: z.number().optional() }).passthrough();
   const body = z.union([z.object({ data: z.array(model) }), z.array(model)]).safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
   if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
   const listed = Array.isArray(body.data) ? body.data : body.data.data;
+  if (openCodeGo) {
+    const chat = z.object({ capabilities: z.object({ tools: z.object({ supported: z.literal(true) }) }) }).passthrough();
+    return listed.flatMap(item => item.type === "chat" && chat.safeParse(item).success
+      ? [{ id: item.id, label: item.name || item.id }]
+      : []).sort((a, b) => a.label.localeCompare(b.label));
+  }
+  if (gemini) {
+    // Google's OpenAI-compatible catalog prefixes IDs with `models/`, while
+    // Chat Completions takes the bare Gemini ID. The catalog also includes
+    // image, speech, embedding and other models that cannot review source.
+    const nonChat = /(?:image|audio|live|transcribe|tts|embedding|decision|banana|robotics|computer-use|omni)/;
+    return listed.flatMap(item => {
+      const id = item.id.replace(/^models\//, "");
+      return id.startsWith("gemini-") && !nonChat.test(id)
+        ? [{ id, label: item.display_name || id }]
+        : [];
+    }).sort((a, b) => Number(b.id === "gemini-4-neon") - Number(a.id === "gemini-4-neon") || a.id.localeCompare(b.id));
+  }
   if (aimlapi) {
     // Catalog rows for other API types can have different metadata shapes. Inspect
     // each chat row independently so one malformed entry cannot hide the list.

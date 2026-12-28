@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listProviderModels, morphPrices } from "../../src/providers/models";
+import { KeyRejectedError, listProviderModels, morphPrices, silkComputeCatalog } from "../../src/providers/models";
 import type { CliRequest } from "../../src/providers/cli-process";
 import { LocalWorkspace } from "../../src/core/workspace";
 
@@ -52,6 +52,43 @@ test("Morph still lists the key's models when the public catalog is unavailable"
   const models = await listProviderModels("morph", { key: "mk-test", request: async (url) =>
     url.startsWith("https://morphllm.com") ? new Response("down", { status: 503 }) : Response.json({ data: [{ id: "morph-ergo-abliterated" }, { id: "morph-v3-large" }] }) });
   expect(models).toEqual([{ id: "morph-ergo-abliterated", label: "morph-ergo-abliterated" }]);
+});
+
+test("Silk Compute lists the key's models, default first, with the prices that key pays", async () => {
+  const request = async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.silkcompute.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-test");
+    return Response.json({ object: "list", data: [
+      { id: "glm-5.3-uncensored", context_length: 1048576, pricing: { prompt: "0.000001", completion: "0.000003", input_cache_read: "0.0000002" } },
+      { id: "deepseek-v4.1-flash-1214-uncensored", pricing: { prompt: "0.0000005", completion: "0.000002" } },
+      { id: "bad-price-model", pricing: { prompt: "0.000001", completion: "contact sales" } },
+      { id: "free-cache-model", pricing: { prompt: "0.000001", completion: "0.000002", input_cache_read: "0" } },
+      { id: "unpriced-model" },
+    ] });
+  };
+  expect(await listProviderModels("silkcompute", { key: "sk-test", request })).toEqual([
+    { id: "deepseek-v4.1-flash-1214-uncensored", label: "deepseek-v4.1-flash-1214-uncensored" },
+    { id: "glm-5.3-uncensored", label: "glm-5.3-uncensored" },
+    { id: "bad-price-model", label: "bad-price-model" },
+    { id: "free-cache-model", label: "free-cache-model" },
+    { id: "unpriced-model", label: "unpriced-model" },
+  ]);
+  const prices = new Map((await silkComputeCatalog("sk-test", request)).map(model => [model.id, model.prices]));
+  expect(prices.get("glm-5.3-uncensored")!.input).toBeCloseTo(1);
+  expect(prices.get("glm-5.3-uncensored")!.cachedInput).toBeCloseTo(0.2);
+  expect(prices.get("glm-5.3-uncensored")!.output).toBeCloseTo(3);
+  // Without a cached price, cached input counts at the full input price.
+  expect(prices.get("deepseek-v4.1-flash-1214-uncensored")!.cachedInput).toBeCloseTo(0.5);
+  expect(prices.get("bad-price-model")).toBeUndefined();
+  expect(prices.get("free-cache-model")!.cachedInput).toBe(0);
+  expect(prices.get("unpriced-model")).toBeUndefined();
+});
+
+test("Silk Compute rejects a bad key without echoing the response, and needs one to list models", async () => {
+  const refused = await listProviderModels("silkcompute", { key: "bad", request: async () => new Response("secret detail", { status: 401 }) }).catch((failure: Error) => failure);
+  expect(refused).toBeInstanceOf(KeyRejectedError);
+  expect((refused as Error).message).toBe("Silk Compute rejected the API key. Check it and try again.");
+  await expect(listProviderModels("silkcompute", {})).rejects.toThrow("Connect a Silk Compute API key");
 });
 
 test("Anthropic lists models in its own order with display names; errors never echo the body", async () => {
@@ -217,6 +254,85 @@ test("AI/ML API appears as a branded hosted preset", async () => {
   expect(PROVIDER_PRESETS).toContainEqual({ key: "aimlapi", brand: "aimlapi", label: "AI/ML API", baseUrl: "https://api.aimlapi.com/v1" });
   expect(presetForUrl("https://API.aimlapi.com/v1/")?.key).toBe("aimlapi");
   expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
+});
+
+test("Perplexity Orchestrator preset lists models from the Orchestrator endpoint", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  const preset = PROVIDER_PRESETS.find((item) => item.key === "perplexity");
+  expect(preset?.baseUrl).toBe("https://api.perplexity.ai/orchestrator/v1");
+  expect(presetForUrl("https://API.PERPLEXITY.AI/orchestrator/v1/")?.key).toBe("perplexity");
+  expect(brandMarks.perplexity?.title).toBe("Perplexity");
+  expect(brandMarks.perplexity?.viewBox).toBe("0 0 30 32");
+  const endpoint = { id: "p", name: "Perplexity Orchestrator", baseUrl: preset!.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:p", { endpoint, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.perplexity.ai/orchestrator/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [{ id: "perplexity/glm-5.3-flash" }] });
+  } });
+  expect(models).toEqual([{ id: "perplexity/glm-5.3-flash", label: "perplexity/glm-5.3-flash" }]);
+});
+
+test("Google Gemini preset uses the OpenAI-compatible endpoint and official mark", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { BrandMark } = await import("../../web/src/components/provider-icons");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { readFile } = await import("node:fs/promises");
+  const preset = PROVIDER_PRESETS.find((item) => item.key === "gemini");
+  expect(preset?.baseUrl).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
+  expect(presetForUrl("https://GENERATIVELANGUAGE.GOOGLEAPIS.COM/v1beta/openai/")?.key).toBe("gemini");
+  const endpoint = { id: "g", name: "Google Gemini", baseUrl: preset!.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:g", { endpoint, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/openai/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [
+      { id: "models/gemini-2.5-flash-image" },
+      { id: "models/gemini-4-neon", display_name: "Gemini 4 Neon" },
+      { id: "models/gemini-3.8-flash" },
+      { id: "models/gemini-embedding-001" },
+    ] });
+  } });
+  expect(models).toEqual([
+    { id: "gemini-4-neon", label: "Gemini 4 Neon" },
+    { id: "gemini-3.8-flash", label: "gemini-3.8-flash" },
+  ]);
+  expect(renderToStaticMarkup(createElement(BrandMark, { brand: "gemini" }))).toContain('href="/gemini.svg"');
+  expect(await readFile(new URL("../../web/public/gemini.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 65 65"');
+});
+
+test("OpenCode Go lists tool-capable chat models and checks Go entitlement", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { BrandMark } = await import("../../web/src/components/provider-icons");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { readFile } = await import("node:fs/promises");
+  const { checkEndpointKey } = await import("../../src/providers/models");
+  const preset = PROVIDER_PRESETS.find((item) => item.key === "opencode-go");
+  expect(preset?.baseUrl).toBe("https://opencode.ai/inference/go/openai/v1");
+  expect(preset?.label).toBe("OpenCode");
+  expect(presetForUrl("https://OPENCODE.AI/inference/go/openai/v1/")?.key).toBe("opencode-go");
+  const endpoint = { id: "g", name: "OpenCode Go", baseUrl: preset!.baseUrl, api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  const models = await listProviderModels("custom:g", { endpoint, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://opencode.ai/inference/go/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [
+      { id: "tool-chat", name: "Tool Chat", type: "chat", capabilities: { tools: { supported: true } } },
+      { id: "no-tools", type: "chat", capabilities: { tools: { supported: false } } },
+      { id: "embedding", type: "embedding", capabilities: { tools: { supported: true } } },
+    ] });
+  } });
+  expect(models).toEqual([{ id: "tool-chat", label: "Tool Chat" }]);
+  const usage = async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://opencode.ai/inference/go/v1/usage");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({});
+  };
+  await checkEndpointKey(endpoint, "test-key", usage);
+  await expect(checkEndpointKey(endpoint, "test-key", async () => new Response(null, { status: 401 }))).rejects.toBeInstanceOf(KeyRejectedError);
+  await expect(checkEndpointKey(endpoint, "test-key", async () => new Response(null, { status: 403 }))).rejects.toThrow("OpenCode Go access is not enabled");
+  expect(renderToStaticMarkup(createElement(BrandMark, { brand: "opencode" }))).toContain('href="/opencode.svg"');
+  expect(await readFile(new URL("../../web/public/opencode.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 512 512"');
 });
 
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {

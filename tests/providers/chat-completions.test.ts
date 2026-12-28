@@ -37,6 +37,35 @@ test("tool calls run and the final JSON is parsed, with usage reported", async (
   expect(bodies[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
 });
 
+test("OpenCode Go keeps one session across requests and starts a new one for each run", async () => {
+  const headers: Headers[] = [];
+  const client = new ChatCompletionsClient("key", "tool-chat", "https://opencode.ai/inference/go/openai/v1", "OpenCode Go", async (url, init) => {
+    expect(url).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
+    headers.push(new Headers(init.headers));
+    return headers.length === 1 ? toolCall("c1") : reply({ content: '{"verdict":"safe"}' });
+  });
+  expect(await client.run(agent().options)).toEqual({ verdict: "safe" });
+  expect(await client.run(agent().options)).toEqual({ verdict: "safe" });
+  const sessions = headers.map(header => header.get("x-opencode-session"));
+  expect(sessions[0]).toMatch(/^ses_[0-9a-f-]+$/);
+  expect(sessions[1]).toBe(sessions[0]);
+  expect(sessions[2]).not.toBe(sessions[0]);
+  expect(headers.every(header => header.get("user-agent")?.startsWith("OpenHack/"))).toBe(true);
+});
+
+test("OpenCode Go keeps its session when correcting a malformed answer", async () => {
+  const sessions: (string | null)[] = [];
+  const replies = [reply({ content: '{"wrapped":{"verdict":"safe"}}' }), reply({ content: '{"verdict":"safe"}' })];
+  const client = new ChatCompletionsClient("key", "tool-chat", "https://opencode.ai/inference/go/openai/v1", "OpenCode Go", async (_url, init) => {
+    sessions.push(new Headers(init.headers).get("x-opencode-session"));
+    return replies.shift()!;
+  });
+  expect(await client.run(agent().options)).toEqual({ verdict: "safe" });
+  expect(sessions).toHaveLength(2);
+  expect(sessions[0]).toMatch(/^ses_/);
+  expect(sessions[1]).toBe(sessions[0]);
+});
+
 const toolCall = (id: string) => reply({ content: null, tool_calls: [{ id, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: "a.ts", start: 1 }) } }] });
 
 test("an answer on the final no-tools step is a completed review, not a tool-limit stop", async () => {

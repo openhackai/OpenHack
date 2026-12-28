@@ -27,7 +27,7 @@ describe("scan export menus", () => {
     const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
     Object.defineProperty(globalThis, "window", { configurable: true, value: { location: { origin: "http://127.0.0.1", pathname: "/" } } });
     try {
-      const html = renderToStaticMarkup(createElement(ScanRowMenu, { scan: { id: "scan-a", project: "alpha", state: "complete" } as Report, onRerun: () => {} }));
+      const html = renderToStaticMarkup(createElement(ScanRowMenu, { scan: { id: "scan-a", project: "alpha", state: "complete" } as Report, href: "#/scans/scan-a", onRerun: () => {} }));
       expect(trigger(html)).toContain("aria-label=\"Actions for scan of alpha\"");
     } finally {
       if (previous) Object.defineProperty(globalThis, "window", previous);
