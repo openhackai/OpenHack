@@ -116,7 +116,7 @@ Changing the provider selects its default model. Resumed scans keep their origin
 - **Assistant:** ask about projects and findings, start or resume scans, triage, and set up pentests. Pentest actions need your approval, and API keys never pass through the chat.
 - **Dashboard:** open findings, severity counts and recent scans.
 - **Projects:** every folder you have scanned. Each has an overview, its own scans, and settings with a project context that is added to every new scan of it.
-- **Scans:** live activity, agent tasks, coverage, estimated cost, and stop/resume.
+- **Scans:** live activity, agent tasks, coverage, estimated cost, and stop/resume. **Export** downloads the scans the current filters show, with their findings and triage status and notes. JSON holds each scan's details and usage and each finding's evidence, data flow, remediation and proof of concept; CSV has one row per finding for spreadsheets, without the evidence, data flow and proof of concept. A scan's **…** menu downloads that scan alone. Agent traces, event logs and file lists are not exported. Exports are built locally and include project paths and finding evidence, so review one before sharing it.
 - **Findings:** code and pentest findings with evidence, proof of concept, remediation guidance, notes and status. Filter to **Validated**, or use **Copy for agent** to hand one to a coding agent.
 - **Pentests:** engagements, live runs, and a graph of routes and findings.
 - **Settings:** credentials, model, reasoning, workers, spend limit, tool rounds, system instructions, pentest defaults and updates.

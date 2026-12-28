@@ -13,6 +13,9 @@ import {
 } from "../components/ui";
 import { openNewScan } from "./NewScanPage";
 import { ScansList, scanNumbers } from "../components/ScansList";
+import { ScanExportMenu } from "../components/ScanExportMenu";
+import { useUrlState } from "../url-state";
+import { scanMatchesFilter, type ScanExportFilter } from "../../../src/shared/scan-export";
 import { ScanDetail } from "./ScanDetail";
 
 export function ScansPage({
@@ -41,6 +44,13 @@ export function ScansPage({
   }, [selectedId, action]);
   const selected = scans.find((scan) => scan.id === selectedId);
   const numbers = scanNumbers(scans);
+  // The list's own filters, read from the same URL. The Export menu downloads exactly the scans
+  // the list shows: ScansList and the server apply the same filter.
+  const [query] = useUrlState("q", "");
+  const [status] = useUrlState("status", "all");
+  const [projectFilter] = useUrlState("project", "all");
+  const exportFilter = { status, project: projectFilter, q: query } as ScanExportFilter;
+  const exportCount = scans.filter((scan) => scanMatchesFilter(scan, exportFilter)).length;
   const showDetail = !loading && Boolean(selectedId && selected);
   async function act(scanAction: "resume" | "cancel" | "recheck") {
     if (!selected) return;
@@ -91,6 +101,7 @@ export function ScansPage({
             >
               <RefreshCw size={14} />
             </Button>
+            {!selectedId && <ScanExportMenu filter={exportFilter} count={exportCount} />}
             <Button className="button primary" onClick={() => openNewScan()}>
               <PlayFill size={12} />
               Run scan

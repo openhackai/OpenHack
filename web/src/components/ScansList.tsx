@@ -16,6 +16,7 @@ import { PlayFill } from "./nucleo-icons";
 import { useEndpoints } from "./provider-icons";
 import { ScanProviders } from "./ScanProviders";
 import { ScanRowMenu } from "./ScanRowMenu";
+import { scanMatchesFilter, type ScanExportFilter } from "../../../src/shared/scan-export";
 import { dateTime, duration, EmptyState, relative, SearchField, Status } from "./ui";
 
 /** Chronological scan numbers across the workspace, oldest first (#1), like company/app. */
@@ -46,14 +47,12 @@ export function ScansList({ scans, numbers, slug }: { scans: Report[]; numbers: 
   const tableRef = useRef<HTMLDivElement>(null);
   const projects = projectOptions(scans);
   const scanHref = (scan: Report) => slug ? projectHash(slug, "scans", scan.id) : routeHash("scans", scan.id);
-  const filtered = scans.filter(
-    (scan) =>
-      (status === "all" || scan.state === status) &&
-      (slug || project === "all" || scan.root === project) &&
-      (slug ? `#${numbers.get(scan.id)} ${scan.model} ${scan.id}` : `${scan.project} ${scan.root} ${scan.id}`)
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+  // Every scan is filtered as the server filters an export, so the Scans page's Export menu downloads
+  // what this list shows. A project's list searches its scans' numbers and models instead.
+  const filtered = scans.filter((scan) => slug
+    ? (status === "all" || scan.state === status) &&
+      `#${numbers.get(scan.id)} ${scan.model} ${scan.id}`.toLowerCase().includes(query.toLowerCase())
+    : scanMatchesFilter(scan, { status, project, q: query } as ScanExportFilter));
   const paged = scanPage(filtered, pageParam);
   const pageScans = paged.rows;
   const rowVirtualizer = useVirtualizer({
