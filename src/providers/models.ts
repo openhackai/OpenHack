@@ -92,7 +92,11 @@ export async function morphCatalog(request: NonNullable<ModelListOptions["reques
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Morph could not list models (HTTP ${response.status}).`); }
   const catalog = morphCatalogSchema.parse(await readJsonLimited(response, MAX_LIST_BYTES));
   const seen = new Set<string>();
-  const perMillion = (value: string | undefined) => value === undefined ? undefined : Number(value) * 1_000_000;
+  // Anything but a plain number leaves the model unpriced, so a cost never reads as NaN. Cached input may be free.
+  const perMillion = (value: string | undefined) => {
+    const rate = value?.trim() ? Number(value) : NaN;
+    return Number.isFinite(rate) && rate >= 0 ? rate * 1_000_000 : undefined;
+  };
   return catalog.data.flatMap(model => {
     if (seen.has(model.id) || model.variant) return [];
     seen.add(model.id);
