@@ -131,3 +131,23 @@ test("an endpoint with no model yet says so by name instead of calling the reque
   const saved = await workspace.updateSettings({ provider: `custom:${id}` as never, model: "team-model" });
   expect(saved.model).toBe("team-model");
 });
+
+test("unknown settings named like Object.prototype properties are left out without crashing or leaking their names", async () => {
+  const directory = await home('{"provider":"anthropic","model":"claude-fixture","workers":5000,"steps":12,"toString":1,"constructor":2,"hasOwnProperty":3,"__proto__":{"polluted":true}}');
+  const warn = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const workspace = new LocalWorkspace({ home: directory });
+    const settings = await workspace.getConfiguration();
+    expect(settings).toMatchObject({ provider: "anthropic", model: "claude-fixture", workers: 32, steps: 12 });
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+    await workspace.getConfiguration();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toBe("OpenHack could not use the saved workers and used the default, and left out 4 saved settings this version does not have. Check Settings.");
+    const saved = await workspace.updateSettings({ steps: 15 });
+    expect(saved).toMatchObject({ provider: "anthropic", model: "claude-fixture", workers: 32, steps: 15 });
+    warn.mockClear();
+    const reloaded = await new LocalWorkspace({ home: directory }).getConfiguration();
+    expect(reloaded).toMatchObject({ provider: "anthropic", model: "claude-fixture", workers: 32, steps: 15 });
+    expect(warn).not.toHaveBeenCalled();
+  } finally { warn.mockRestore(); }
+});
