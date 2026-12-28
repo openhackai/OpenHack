@@ -11,4 +11,32 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Node
+node_modules/
+
+# Env files
+.env*
+!.env.example
+
+# OS
+.DS_Store
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# CodeQL databases
+.codeql-dbs/
 src/harnesses/pentest/engine/runs/
