@@ -335,6 +335,28 @@ test("OpenCode Go lists tool-capable chat models and checks Go entitlement", asy
   expect(await readFile(new URL("../../web/public/opencode.svg", import.meta.url), "utf8")).toContain('viewBox="0 0 512 512"');
 });
 
+test("Anubis Router is a hosted preset that lists a small model first and rejects a bad key", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const anubis = { id: "n", name: "Anubis Router", baseUrl: "https://api.anubisrouter.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "anubisrouter", brand: "anubisrouter", label: "Anubis Router", baseUrl: anubis.baseUrl });
+  expect(presetForUrl("https://API.anubisrouter.com/v1/")?.key).toBe("anubisrouter");
+
+  const models = await listProviderModels("custom:n", { endpoint: anubis, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.anubisrouter.com/v1/models");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ object: "list", data: [
+      { id: "z-ai/glm-5.3", object: "model" },
+      { id: "deepseek/deepseek-v4.1-flash", object: "model" },
+      { id: "anthropic/claude-haiku-5.5", object: "model" },
+    ] });
+  } });
+  expect(models.map(model => model.id)).toEqual(["deepseek/deepseek-v4.1-flash", "anthropic/claude-haiku-5.5", "z-ai/glm-5.3"]);
+
+  const denied = listProviderModels("custom:n", { endpoint: anubis, key: "bad-key", request: async () => new Response("secret body", { status: 401 }) });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("Anubis Router rejected the API key.");
+});
+
 test("an OpenRouter key is checked on its key endpoint, since its model list is public", async () => {
   const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
   const openrouter = { id: "o", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
