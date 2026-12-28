@@ -19,6 +19,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { key: "perplexity", brand: "perplexity", label: "Perplexity Orchestrator", baseUrl: "https://api.perplexity.ai/orchestrator/v1" },
   { key: "gemini", brand: "gemini", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
   { key: "opencode-go", brand: "opencode", label: "OpenCode", baseUrl: "https://opencode.ai/inference/go/openai/v1" },
+  { key: "scrokroad", brand: "scrokroad", label: "Scrokroad", baseUrl: "https://api.scrokroad.com/v1" },
 ];
 
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").toLowerCase();
