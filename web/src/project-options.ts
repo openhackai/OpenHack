@@ -35,6 +35,13 @@ export function projectSlugs(records: readonly { root: string; project: string; 
   return slugs;
 }
 
+export type ScanProject = { slug: string; name: string; root: string };
+
+/** Global scan links have no root. Project links must match both the scan and its folder. */
+export function scanForRoute<T extends { id: string; root: string }>(scans: readonly T[], id?: string, root?: string) {
+  return scans.find(scan => scan.id === id && (root === undefined || scan.root === root));
+}
+
 export type ProjectTab = "overview" | "scans" | "settings";
 /** "#/projects/<name>", its Scans and Settings, and one scan or finding inside it. */
 export function projectHash(slug: string, tab: ProjectTab = "overview", scanId?: string, findingKey?: string) {
