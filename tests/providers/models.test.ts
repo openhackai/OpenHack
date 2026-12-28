@@ -256,6 +256,48 @@ test("AI/ML API appears as a branded hosted preset", async () => {
   expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
 });
 
+const trustedrouter = { id: "t", name: "TrustedRouter", baseUrl: "https://api.trustedrouter.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+
+test("TrustedRouter lists only text models that take tools", async () => {
+  const models = await listProviderModels("custom:t", { endpoint: trustedrouter, key: "test-key", request: async (url, init) => {
+    expect(url).toBe("https://api.trustedrouter.com/v1/models?output_modalities=text");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-key");
+    return Response.json({ data: [
+      { id: "z-ai/glm-5.3", name: "GLM 5.3", context_length: 1048576, supported_parameters: ["tools", "max_tokens"] },
+      { id: "no-tools", name: "No tools", supported_parameters: ["max_tokens"] },
+      { id: "no-metadata", name: "No metadata" },
+      { id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", supported_parameters: ["tools"] },
+      { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5", supported_parameters: ["tools"] },
+    ] });
+  } });
+  expect(models.map(model => model.id)).toEqual(["deepseek/deepseek-v4-flash", "anthropic/claude-sonnet-5.5", "z-ai/glm-5.3"]);
+});
+
+test("a TrustedRouter key is checked on its key endpoint, since its model list is public", async () => {
+  const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
+  const denied = checkEndpointKey(trustedrouter, "bad-key", async (url, init) => {
+    expect(url).toBe("https://api.trustedrouter.com/v1/key");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer bad-key");
+    return new Response("secret body", { status: 401 });
+  });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("TrustedRouter rejected the API key.");
+  let asked = false;
+  await checkEndpointKey({ ...trustedrouter, baseUrl: "https://api.trustedrouter.com.example/v1" }, "key", async () => {
+    asked = true;
+    return new Response(null, { status: 401 });
+  });
+  expect(asked).toBe(false);
+});
+
+test("TrustedRouter appears as a branded hosted preset", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "trustedrouter", brand: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com/v1" });
+  expect(presetForUrl("https://API.trustedrouter.com/v1/")?.key).toBe("trustedrouter");
+  expect(brandMarks.trustedrouter?.title).toBe("TrustedRouter");
+});
+
 test("Perplexity Orchestrator preset lists models from the Orchestrator endpoint", async () => {
   const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
   const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
