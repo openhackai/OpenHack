@@ -4,11 +4,11 @@ import { readJsonLimited } from "./bounded-json";
 
 export interface Envelope<T> { toolCalls: ToolCall[]; result: T | null }
 /** Each CLI must constrain the real task result, not an opaque JSON-encoded string. */
-export function createEnvelopeSchema<T>(taskSchema: z.ZodType<T>, toolSet: ToolSet = scanToolSet) {
-  const response = z.discriminatedUnion("kind", [
-    z.object({kind: z.literal("tools"), toolCalls: z.array(toolSet.callSchema).min(1).max(8)}).strict(),
-    z.object({kind: z.literal("result"), result: taskSchema}).strict(),
-  ]);
+export function createEnvelopeSchema<T>(taskSchema: z.ZodType<T>, toolSet: ToolSet = scanToolSet, allowTools = true) {
+  const result = z.object({kind: z.literal("result"), result: taskSchema}).strict();
+  const response = allowTools ? z.discriminatedUnion("kind", [
+    z.object({kind: z.literal("tools"), toolCalls: z.array(toolSet.callSchema).min(1).max(8)}).strict(), result,
+  ]) : result;
   return z.object({response}).strict();
 }
 export function parseToolArguments(call: ToolCall, toolSet: ToolSet = scanToolSet): Record<string, unknown> {
@@ -396,7 +396,7 @@ export function createClaudeProtocolMonitor(toolSet: ToolSet = scanToolSet): (li
 }
 
 export interface CliAnswer<T> { envelope: Envelope<T>; input: number; output: number; cached: number }
-export function parseAnswer<T>(provider: "codex" | "claude", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet): CliAnswer<T> {
+export function parseAnswer<T>(provider: "codex" | "claude", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet, allowTools = true): CliAnswer<T> {
   const events = output.split(/\r?\n/).filter(line => line.trim()).map(line => { inspectEvent(provider, line); return parsed(line)!; });
   let text: string | undefined, structured: unknown, input = 0, tokens = 0, cached = 0, completed = false;
   for (const event of events) {
@@ -423,11 +423,11 @@ export function parseAnswer<T>(provider: "codex" | "claude", output: string, tas
   let value: unknown;
   try { value = structured ?? JSON.parse(text ?? ""); }
   catch { throw new Error(invalid); }
-  const checked = createEnvelopeSchema(taskSchema, toolSet).safeParse(value);
+  const checked = createEnvelopeSchema(taskSchema, toolSet, allowTools).safeParse(value);
   if (!checked.success) {
     const response = record(record(value)?.response);
     const calls = response?.kind === "tools" ? response.toolCalls : undefined;
-    if (Array.isArray(calls) && calls.length >= 1 && calls.length <= 8 &&
+    if (allowTools && Array.isArray(calls) && calls.length >= 1 && calls.length <= 8 &&
         calls.every(call => typeof record(call)?.name === "string" && !!toolSet.argumentSchema(record(call)!.name as string)) &&
         calls.some(call => !toolSet.callSchema.safeParse(call).success)) {
       throw new InvalidSourceToolCall(validationIssues(checked.error.issues, taskSchema, toolSet));

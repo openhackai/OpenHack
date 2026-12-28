@@ -6,6 +6,7 @@ import { z } from "zod";
 import { CodexClient, ClaudeCodeClient, probeSubscriptionLogin } from "../../src/providers/subscription";
 import { subscriptionEnvironment, runCli, type CliRequest, type CliRunner } from "../../src/providers/cli-process";
 import { parseAnswer, inspectEvent, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection } from "../../src/providers/cli-protocol";
+import { systemPrompt } from "../../src/harnesses/code-scanning/prompts";
 import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harnesses/code-scanning/tools";
 import { reconSchema } from "../../src/harnesses/code-scanning/types";
 import type { AgentOptions } from "../../src/harnesses/code-scanning/openai";
@@ -33,6 +34,11 @@ function runner(outputs: string[], provider: "codex" | "claude", requests: CliRe
 }
 
 describe("subscription CLI adapter", () => {
+  test("source-review instructions do not suggest running the OpenHack CLI", () => {
+    expect(systemPrompt).toContain("Do not run project code");
+    expect(systemPrompt).not.toContain("For this CLI:");
+    expect(systemPrompt).not.toContain("bun run index.ts scan");
+  });
   test("drops API credentials, provider routing, environment injection, and nesting overrides", () => {
     const env = subscriptionEnvironment({HOME: "/home/test", PATH: "/bin", CODEX_HOME: "/private/auth", CLAUDE_CONFIG_DIR: "/private/claude", OPENAI_API_KEY: "secret", ANTHROPIC_AUTH_TOKEN: "secret", CLAUDE_CODE_OAUTH_TOKEN: "secret", ANTHROPIC_BASE_URL: "http://wrong", CLAUDE_CODE_USE_BEDROCK: "1", NODE_OPTIONS: "--require bad", BASH_ENV: "bad", CODEX_THREAD_ID: "parent"});
     expect(env.HOME).toBe("/home/test"); expect(env.CODEX_HOME).toBe("/private/auth");
@@ -93,12 +99,25 @@ describe("subscription CLI adapter", () => {
     expect(await stat(scans[0]!.cwd).catch(() => null)).toBeNull(); expect(usages).toEqual([[13, 7, 2], [13, 7, 2]]);
   });
   test("subscription providers support a single bounded pass without source requests", async () => {
-    const requests: CliRequest[] = []; let tools = 0, finish = "";
-    const client = new CodexClient("test", undefined, {runner: runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests)});
+    const requests: CliRequest[] = []; let tools = 0, finish = "", outputSchema = "", instructions = "";
+    const delegate = runner([codexOutput(envelope({summary: "Checked"}))], "codex", requests);
+    const cli: CliRunner = async request => {
+      if (!request.args.includes("status")) {
+        const schemaPath = request.args[request.args.indexOf("--output-schema") + 1]!;
+        outputSchema = await readFile(schemaPath, "utf8");
+        const setting = request.args.find(value => value.startsWith("model_instructions_file="))!;
+        instructions = await readFile(JSON.parse(setting.slice("model_instructions_file=".length)), "utf8");
+      }
+      return delegate(request);
+    };
+    const client = new CodexClient("test", undefined, {runner: cli});
     expect(await client.run(options({steps: 0, allowTools: false, onTool() {tools++;}, onFinish(reason) {finish = reason;}}))).toEqual({summary: "Checked"});
     const request = requests.find(item => !item.args.includes("status"))!;
     expect(request.input).toContain("No source-tool requests are available");
     expect(request.input).not.toContain("Available read-only source tools");
+    expect(outputSchema).not.toContain("toolCalls");
+    expect(instructions).toContain("No native or scanner source tools are available");
+    expect(instructions).not.toContain("You have a fixed read-only source snapshot");
     expect(tools).toBe(0); expect(finish).toBe("completed");
   });
   test("Codex default selection defers model choice to the official CLI", async () => {
