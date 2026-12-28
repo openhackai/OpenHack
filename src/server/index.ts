@@ -8,7 +8,7 @@ import { AccountError, type OpenHackAccount } from "../core/account";
 import { KeyRejectedError } from "../providers/models";
 import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementInput, type EngagementPatch } from "../shared/pentest";
-import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
+import { settingsPatchSchema, projectSettingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
 import { dashboardFile } from "./static";
 import { standalone } from "./embedded";
@@ -25,14 +25,16 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" | "recheckScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
-> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
+> & Partial<Pick<LocalWorkspace, "getProjectSettings" | "updateProjectSettings" | "repositoryHosts">> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
 
 export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "signOut">;
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings" | "resumeRun"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings" | "resumeRun" | "reachable"
 >;
+
+const reachableSchema = z.object({ address: z.string().trim().min(1).max(2048) }).strict();
 
 /** Pentest forms show the first validation message, which names the field to fix. */
 function pentestInput<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -159,7 +161,11 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           return json({ stopping: true }, 202);
         }
         if (path === "/api/scans") {
-          if (method === "GET") return json({ scans: await workspace.listScans() });
+          if (method === "GET") {
+            const scans = await workspace.listScans();
+            const hosts = await workspace.repositoryHosts?.(scans.map(scan => scan.root));
+            return json({ scans, ...(hosts ? { hosts } : {}) });
+          }
           if (method === "POST") return json({ scan: await workspace.startScan(startScanSchema.parse(await body(request))) }, 202);
           throw new HttpError(405, "Method not allowed.");
         }
@@ -179,6 +185,19 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             z.object({}).strict().parse(input);
             if (action === "recheck") return json({ scan: await workspace.recheckScan(id) }, 202);
             return json({ scan: await workspace.cancelScan(id) });
+          }
+          throw new HttpError(405, "Method not allowed.");
+        }
+        if (path === "/api/projects/settings") {
+          if (!workspace.getProjectSettings || !workspace.updateProjectSettings) throw new HttpError(404, "API route not found.");
+          if (method === "GET") {
+            const root = url.searchParams.get("root");
+            if (!root) throw new HttpError(400, "Choose a project.");
+            return json({ project: await workspace.getProjectSettings(root) });
+          }
+          if (method === "PATCH") {
+            const { root, ...settings } = projectSettingsPatchSchema.parse(await body(request));
+            return json({ project: await workspace.updateProjectSettings(root, settings) });
           }
           throw new HttpError(405, "Method not allowed.");
         }
@@ -257,6 +276,12 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           if (path === "/api/pentests/setup") {
             if (method === "GET") return json({ setup: await pentests.setup() });
             throw new HttpError(405, "Method not allowed.");
+          }
+          if (path === "/api/pentests/reachable") {
+            // A POST, so another site cannot use it to probe the network.
+            if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+            const { address } = pentestInput(reachableSchema, await body(request));
+            return json({ reachable: await pentests.reachable(address) });
           }
           if (path === "/api/pentests/docker/start" || path === "/api/pentests/sandbox/prepare") {
             if (method !== "POST") throw new HttpError(405, "Method not allowed.");
