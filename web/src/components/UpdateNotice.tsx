@@ -15,7 +15,10 @@ const dismissedKey = "openhack-update-dismissed";
 export function UpdateNotice() {
   const stale = useStaleBuild();
   const { view, target, error } = useUpdate();
-  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(dismissedKey));
+  const [dismissed, setDismissed] = useState(() => {
+    try { return sessionStorage.getItem(dismissedKey); }
+    catch { return null; }
+  });
   useEffect(() => {
     void loadUpdate();
     const timer = setInterval(() => void loadUpdate(), 60 * 60_000);
@@ -43,12 +46,17 @@ export function UpdateNotice() {
       </div>
     );
   }
-  if (!view?.available || !view.latest || dismissed === view.latest) return null;
-  const dismiss = () => { sessionStorage.setItem(dismissedKey, view.latest!); setDismissed(view.latest!); };
+  const latest = view?.latest;
+  if (!view?.available || !latest || dismissed === latest) return null;
+  const dismiss = () => {
+    setDismissed(latest);
+    try { sessionStorage.setItem(dismissedKey, latest); }
+    catch { /* Keep the dismissal in memory if storage is blocked or full. */ }
+  };
   return (
     <div className="update-notice" role="status">
       <span className="update-notice-text">
-        <span>OpenHack {view.latest} is available. You have {view.current}.</span>
+        <span>OpenHack {latest} is available. You have {view.current}.</span>
         {error && <span className="update-notice-error">{error}</span>}
         {!view.canInstall && <span className="update-notice-how">{view.reason} Run <code>{view.command}</code> in a terminal.</span>}
       </span>
