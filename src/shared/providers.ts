@@ -78,6 +78,14 @@ export function isOpenCodeGoEndpoint(baseUrl: string): boolean {
   } catch { return false; }
 }
 
+/**
+ * Whether a custom endpoint is a LiteLLM proxy. Its /models list does not identify the server, so this
+ * goes by the name the endpoint was saved with (the "LiteLLM" local server preset saves that name).
+ */
+export function isLiteLLMEndpoint(endpoint: Pick<CustomEndpoint, "name">): boolean {
+  return endpoint.name.toLowerCase().includes("litellm");
+}
+
 /** A display label for a provider ref. Custom endpoints need the endpoint list to resolve their name. */
 export function providerLabel(ref: string, customEndpoints: readonly { id: string; name: string }[] = []): string {
   if (isCustomRef(ref)) return customEndpoints.find(e => e.id === customRefId(ref))?.name ?? "Custom endpoint";

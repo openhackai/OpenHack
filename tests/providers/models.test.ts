@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KeyRejectedError, listProviderModels, morphPrices, silkComputeCatalog } from "../../src/providers/models";
+import { KeyRejectedError, listProviderModels, liteLLMCatalog, liteLLMPrices, morphPrices, silkComputeCatalog } from "../../src/providers/models";
 import type { CliRequest } from "../../src/providers/cli-process";
 import { LocalWorkspace } from "../../src/core/workspace";
 
@@ -202,6 +202,70 @@ test("provider-specific metadata on one row does not reject another custom endpo
     { id: "object-capabilities", label: "object-capabilities" },
     { id: "valid", label: "valid" },
   ]);
+});
+
+const liteLLM = { id: "l", name: "LiteLLM", baseUrl: "http://localhost:4000/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+const liteLLMInfo = { data: [
+  { model_name: "claude-sonnet", model_info: { mode: "chat", supports_function_calling: true, input_cost_per_token: 3e-6, output_cost_per_token: 1.5e-5, cache_read_input_token_cost: 3e-7 } },
+  { model_name: "claude-sonnet", model_info: { mode: "chat", supports_function_calling: true, input_cost_per_token: 3e-6, output_cost_per_token: 1.5e-5 } },
+  { model_name: "gpt-mini", model_info: { mode: "responses", supports_function_calling: true, input_cost_per_token: 4e-7, output_cost_per_token: 1.6e-6 } },
+  { model_name: "my-finetune", model_info: { mode: null, supports_function_calling: null, input_cost_per_token: null, output_cost_per_token: null } },
+  { model_name: "free-local", model_info: { mode: "chat", supports_function_calling: true, input_cost_per_token: 0, output_cost_per_token: 0 } },
+  { model_name: "no-tools", model_info: { mode: "chat", supports_function_calling: false, input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 } },
+  { model_name: "text-embedding", model_info: { mode: "embedding", input_cost_per_token: 2e-8, output_cost_per_token: 0 } },
+  { model_name: "image-gen", model_info: { mode: "image_generation", supports_function_calling: true } },
+  { model_name: "openai/*", model_info: { mode: "chat", supports_function_calling: true } },
+  { model_name: "no-info" },
+] };
+
+test("LiteLLM lists the key's tool-capable chat models from /model/info, once per name", async () => {
+  const models = await listProviderModels("custom:l", { endpoint: liteLLM, key: "sk-proxy", request: async (url, init) => {
+    expect(url).toBe("http://localhost:4000/v1/model/info");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-proxy");
+    expect(init.redirect).toBe("error");
+    return Response.json(liteLLMInfo);
+  } });
+  expect(models).toEqual([
+    { id: "claude-sonnet", label: "claude-sonnet" },
+    { id: "free-local", label: "free-local" },
+    { id: "gpt-mini", label: "gpt-mini" },
+    { id: "my-finetune", label: "my-finetune" },
+    { id: "no-info", label: "no-info" },
+  ]);
+});
+
+test("LiteLLM models carry the proxy's prices per million tokens; unpriced and free models stay unpriced", async () => {
+  const prices = new Map((await liteLLMCatalog(liteLLM, "sk-proxy", async () => Response.json(liteLLMInfo))).map(model => [model.id, model.prices]));
+  expect(prices.get("claude-sonnet")!.input).toBeCloseTo(3);
+  expect(prices.get("claude-sonnet")!.cachedInput).toBeCloseTo(0.3);
+  expect(prices.get("claude-sonnet")!.output).toBeCloseTo(15);
+  expect(prices.get("gpt-mini")!.cachedInput).toBeCloseTo(0.4);
+  expect(prices.get("my-finetune")).toBeUndefined();
+  expect(prices.get("free-local")).toBeUndefined();
+  expect(await liteLLMPrices(liteLLM, "sk-proxy", "missing-model")).toBeUndefined();
+});
+
+test("LiteLLM sends the key in the endpoint's own header and reports a refused key", async () => {
+  const headerAuth = { ...liteLLM, baseUrl: "https://proxy.example.com/", auth: "header" as const, header: "x-litellm-api-key" };
+  const models = await listProviderModels("custom:l", { endpoint: headerAuth, key: "sk-proxy", request: async (url, init) => {
+    expect(url).toBe("https://proxy.example.com/model/info");
+    const headers = new Headers(init.headers);
+    expect(headers.get("x-litellm-api-key")).toBe("sk-proxy");
+    expect(headers.get("authorization")).toBeNull();
+    return Response.json({ data: [{ model_name: "gpt-mini", model_info: { mode: "chat", supports_function_calling: true } }] });
+  } });
+  expect(models).toEqual([{ id: "gpt-mini", label: "gpt-mini" }]);
+  const refused = await listProviderModels("custom:l", { endpoint: liteLLM, key: "bad", request: async () => new Response("secret detail", { status: 401 }) }).catch((failure: Error) => failure);
+  expect(refused).toBeInstanceOf(KeyRejectedError);
+});
+
+test("an endpoint not saved as LiteLLM keeps the plain /models list", async () => {
+  const endpoint = { ...liteLLM, name: "Ollama", baseUrl: "http://localhost:11434/v1" };
+  const models = await listProviderModels("custom:l", { endpoint, key: "k", request: async url => {
+    expect(url).toBe("http://localhost:11434/v1/models");
+    return Response.json({ data: [{ id: "llama" }] });
+  } });
+  expect(models).toEqual([{ id: "llama", label: "llama" }]);
 });
 
 const aimlapi = { id: "a", name: "AI/ML API", baseUrl: "https://api.aimlapi.com/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, isCustomRef, isOpenCodeGoEndpoint, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
+import { MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, isCustomRef, isLiteLLMEndpoint, isOpenCodeGoEndpoint, providerDefinitions, type CustomEndpoint, type ProviderId, type ProviderRef, type ProviderModel } from "../shared/providers";
 import { endpointRequest } from "./chat-completions";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 import { MAX_LIST_BYTES, readJsonLimited } from "./bounded-json";
@@ -187,6 +187,55 @@ export async function silkComputePrices(key: string | undefined, model: string):
   return silkComputeCatalog(key).then(models => models.find(item => item.id === model)?.prices).catch(() => undefined);
 }
 
+const liteLLMInfoSchema = z.object({ data: z.array(z.object({
+  model_name: z.string(),
+  model_info: z.object({
+    mode: z.string().nullish(),
+    supports_function_calling: z.boolean().nullish(),
+    input_cost_per_token: z.number().nullish(),
+    output_cost_per_token: z.number().nullish(),
+    cache_read_input_token_cost: z.number().nullish(),
+  }).passthrough().nullish(),
+}).passthrough()) });
+export interface LiteLLMModelInfo extends ProviderModel { prices?: { input: number; cachedInput: number; output: number } }
+/** LiteLLM modes that answer a chat request. A model LiteLLM has no metadata for reports no mode and stays listed. */
+const LITELLM_CHAT_MODES = new Set(["chat", "responses"]);
+
+/**
+ * A LiteLLM proxy's models from GET {baseUrl}/model/info, which lists only the models the key may use and,
+ * unlike /models, says what each one is: embedding, image, speech and other non-chat routes are left out, and
+ * so are models LiteLLM knows cannot call tools (scans and pentests need them). Wildcard routes such as
+ * `openai/*` are not a model to pick. Each model carries the price the proxy charges (USD per token in the
+ * response, per million here), so cost estimates and spend limits apply.
+ */
+export async function liteLLMCatalog(endpoint: CustomEndpoint, key: string | undefined, request: NonNullable<ModelListOptions["request"]> = fetch, signal: AbortSignal = AbortSignal.timeout(20_000)): Promise<LiteLLMModelInfo[]> {
+  const send = endpointRequest(endpoint, request);
+  const response = await send(`${endpoint.baseUrl.replace(/\/$/, "")}/model/info`, { headers: { Authorization: `Bearer ${key ?? ""}` }, redirect: "error", signal })
+    .catch(() => { throw new Error(`${endpoint.name} could not be reached. Check the URL.`); });
+  if (!response.ok) { await response.body?.cancel().catch(() => {});
+    throw (response.status === 401 ? new KeyRejectedError(`${endpoint.name} rejected the API key.`) : new Error(`${endpoint.name} could not list models (HTTP ${response.status}). Type the model ID instead.`)); }
+  const body = liteLLMInfoSchema.safeParse(await readJsonLimited(response, MAX_LIST_BYTES).catch(() => null));
+  if (!body.success) throw new Error(`${endpoint.name} did not return a model list. Type the model ID instead.`);
+  // Free or unpriced models stay unpriced, as with Silk Compute, so a spend limit never reads a missing price as $0.
+  const perMillion = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value * 1_000_000 : undefined;
+  const seen = new Set<string>();
+  // One name can have several deployments behind it; it is one model to pick.
+  return body.data.data.flatMap(({ model_name: id, model_info: info }) => {
+    if (seen.has(id) || id.includes("*")) return [];
+    if (info?.mode && !LITELLM_CHAT_MODES.has(info.mode)) return [];
+    if (info?.supports_function_calling === false) return [];
+    seen.add(id);
+    const input = perMillion(info?.input_cost_per_token), output = perMillion(info?.output_cost_per_token);
+    const cachedInput = perMillion(info?.cache_read_input_token_cost ?? info?.input_cost_per_token);
+    return [{ id, label: id, ...(input && output && cachedInput !== undefined ? { prices: { input, cachedInput, output } } : {}) }];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** A LiteLLM model's prices on this proxy for this key, when they can be read. */
+export async function liteLLMPrices(endpoint: CustomEndpoint, key: string | undefined, model: string): Promise<LiteLLMModelInfo["prices"]> {
+  return liteLLMCatalog(endpoint, key).then(models => models.find(item => item.id === model)?.prices).catch(() => undefined);
+}
+
 const AIMLAPI_HOST = "api.aimlapi.com";
 
 function endpointHost(endpoint: CustomEndpoint): string {
@@ -217,6 +266,7 @@ export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, re
 async function customModels(endpoint: CustomEndpoint | undefined, key: string | undefined, request: NonNullable<ModelListOptions["request"]>, signal: AbortSignal): Promise<ProviderModel[]> {
   if (!endpoint) throw new Error("Set up the custom endpoint to list its models.");
   if (endpoint.auth !== "none" && !key) throw new Error(`Add the API key for ${endpoint.name} to list its models.`);
+  if (isLiteLLMEndpoint(endpoint)) return (await liteLLMCatalog(endpoint, key, request, signal)).map(({ id, label }) => ({ id, label }));
   const send = endpointRequest(endpoint, request);
   const aimlapi = endpointHost(endpoint) === AIMLAPI_HOST;
   const openCodeGo = isOpenCodeGoEndpoint(endpoint.baseUrl);
