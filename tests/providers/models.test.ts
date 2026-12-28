@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KeyRejectedError, listProviderModels, morphPrices, silkComputeCatalog } from "../../src/providers/models";
+import { KeyRejectedError, listProviderModels, morphCatalog, morphPrices, silkComputeCatalog } from "../../src/providers/models";
 import type { CliRequest } from "../../src/providers/cli-process";
 import { LocalWorkspace } from "../../src/core/workspace";
 
@@ -367,4 +367,31 @@ test("Morph models missing from the catalog are priced as the model they extend"
   expect(morphPrices(catalog, "morph-kimik3-fast-abliterated")).toEqual(fast);
   expect(morphPrices(catalog, "morph-v3-fast")).toBeUndefined();
   expect(morphPrices(catalog, "kimi-latest")).toBeUndefined();
+});
+
+test("a malformed Morph catalog price leaves the model unpriced, never NaN or free", async () => {
+  const entry = (id: string, prompt: string, completion: string, cached?: string) => ({
+    id,
+    input_modalities: [{ pricing: [
+      { type: "prompt", cost_usd: prompt },
+      ...(cached === undefined ? [] : [{ type: "cached_prompt", cost_usd: cached }]),
+    ] }],
+    output_modalities: [{ type: "text", supported_parameters: { tools: {} }, pricing: [{ type: "completion", cost_usd: completion }] }],
+  });
+  const catalog = await morphCatalog(async () => Response.json({ data: [
+    entry("morph-good", "0.000001", "0.000002", "0.0000005"),
+    entry("morph-blank", "", "0.000002"),
+    entry("morph-text", "abc", "0.000002"),
+    entry("morph-negative", "0.000001", "-0.000002"),
+    entry("morph-infinite", "Infinity", "0.000002"),
+    entry("morph-bad-cached", "0.000001", "0.000002", "abc"),
+  ] }));
+  const prices = new Map(catalog.map(model => [model.id, model.prices]));
+  expect(prices.get("morph-good")).toEqual({ input: 1, cachedInput: 0.5, output: 2 });
+  expect(prices.get("morph-blank")).toBeUndefined();
+  expect(prices.get("morph-text")).toBeUndefined();
+  expect(prices.get("morph-negative")).toBeUndefined();
+  expect(prices.get("morph-infinite")).toBeUndefined();
+  // An unreadable cached price falls back to the prompt price, as a missing one does.
+  expect(prices.get("morph-bad-cached")).toEqual({ input: 1, cachedInput: 1, output: 2 });
 });
