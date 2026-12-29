@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { projectOptions } from "../web/src/project-options";
+import { projectHash, projectOptions, projectSlugs } from "../web/src/project-options";
 
 test("project filters keep distinct roots with the same folder name", () => {
   expect(projectOptions([
@@ -12,4 +12,18 @@ test("project filters keep distinct roots with the same folder name", () => {
     { value: "/server/app", label: "app (/server/app)" },
     { value: "/tools", label: "tools" },
   ]);
+});
+
+test("project links use the folder name, and a new folder with the same name leaves older links alone", () => {
+  const first = { root: "/client/app", project: "app", startedAt: "2026-01-01T00:00:00.000Z" };
+  const later = { root: "/server/app", project: "app", startedAt: "2026-02-01T00:00:00.000Z" };
+  const spaced = { root: "/my tools", project: "my tools", startedAt: "2026-03-01T00:00:00.000Z" };
+  expect([...projectSlugs([first])]).toEqual([["/client/app", "app"]]);
+  // Scans arrive newest first; a rescan of the first project does not move it.
+  const slugs = projectSlugs([{ ...first, startedAt: "2026-04-01T00:00:00.000Z" }, spaced, later, first]);
+  expect(slugs.get("/client/app")).toBe("app");
+  expect(slugs.get("/server/app")).toMatch(/^app-[a-z0-9]{7}$/);
+  expect(slugs.get("/my tools")).toBe("my-tools");
+  expect(projectHash("app")).toBe("#/projects/app");
+  expect(projectHash("app", "scans", "scan-1", "scan-1:f")).toBe("#/projects/app/scans/scan-1/scan-1%3Af");
 });

@@ -3,8 +3,8 @@ import type { Report } from "../../../src/shared/contracts";
 import { ArrowRight, Copy, Dots, RefreshCw } from "./nucleo-icons";
 
 /** A scan row's "…" menu (company/app Scans table): view it, run it again, copy its link. */
-export function ScanRowMenu({ scan, onRerun }: { scan: Report; onRerun: (scan: Report) => void }) {
-  const link = `${window.location.origin}${window.location.pathname}#/scans/${encodeURIComponent(scan.id)}`;
+export function ScanRowMenu({ scan, href, onRerun }: { scan: Report; href: string; onRerun: (scan: Report) => void }) {
+  const link = `${window.location.origin}${window.location.pathname}${href}`;
   return (
     <Menu.Root>
       <Menu.Trigger
@@ -18,7 +18,7 @@ export function ScanRowMenu({ scan, onRerun }: { scan: Report; onRerun: (scan: R
       <Menu.Portal>
         <Menu.Positioner className="select-positioner" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
           <Menu.Popup className="sidebar-menu row-menu" onClick={(event) => event.stopPropagation()}>
-            <Menu.Item className="sidebar-menu-item" onClick={() => { window.location.hash = `/scans/${encodeURIComponent(scan.id)}`; }}>
+            <Menu.Item className="sidebar-menu-item" onClick={() => { window.location.hash = href.slice(1); }}>
               View scan report
               <ArrowRight size={14} />
             </Menu.Item>
