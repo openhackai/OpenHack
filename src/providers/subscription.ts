@@ -14,6 +14,7 @@ export interface SubscriptionReadiness { installed: boolean; authenticated: bool
 export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal }
 const claudeIsolation = ["--safe-mode", "--restricted", "--setting-sources", "", "--settings", JSON.stringify({disableAllHooks: true, apiKeyHelper: "", forceLoginMethod: "claudeai"})];
 const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_mode_host", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
+const agyIsolation = ["--settings", JSON.stringify({toolPermission: "strict", enableTerminalSandbox: true, allowNonWorkspaceAccess: false, permissions: {deny: ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "unsandboxed(*)", "mcp(*)"]}})];
 const subscriptionLabel = (provider: SubscriptionProvider): string => provider === "codex" ? "Codex" : provider === "claude" ? "Claude Code" : "Antigravity CLI";
 
 /** Ask the official CLI about login mode; never inspect or copy credential files. Raw output stays private. */
@@ -208,6 +209,6 @@ export class AgYClient extends SubscriptionClient {
     if (reasoning && !["low", "medium", "high", "xhigh"].includes(reasoning)) throw new Error("Antigravity reasoning must be low, medium, high, or xhigh.");
   }
   protected args(schemaFile: string, _schema: string, _instructionsFile: string, _readiness: SubscriptionReadiness, _instructions: string): string[] {
-    return ["-p", "--output-format", "stream-json", "--json-schema", schemaFile, ...(this.model === "default" ? [] : ["--model", this.model]), "--disable-slash-commands", "--sandbox", ...(this.reasoning ? ["--effort", this.reasoning] : [])];
+    return ["-p", "--output-format", "stream-json", "--json-schema", schemaFile, ...(this.model === "default" ? [] : ["--model", this.model]), "--disable-slash-commands", "--sandbox", ...agyIsolation, ...(this.reasoning ? ["--effort", this.reasoning] : [])];
   }
 }

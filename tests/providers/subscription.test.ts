@@ -3,7 +3,7 @@ import { stat, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { CodexClient, ClaudeCodeClient, probeSubscriptionLogin } from "../../src/providers/subscription";
+import { CodexClient, ClaudeCodeClient, AgYClient, probeSubscriptionLogin } from "../../src/providers/subscription";
 import { subscriptionEnvironment, runCli, type CliRequest, type CliRunner } from "../../src/providers/cli-process";
 import { parseAnswer, inspectEvent, createClaudeProtocolMonitor, ClaudeSourceRequest, ClaudeSourceCorrection } from "../../src/providers/cli-protocol";
 import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harnesses/code-scanning/tools";
@@ -139,6 +139,33 @@ describe("subscription CLI adapter", () => {
     expect(request.args[request.args.indexOf("--tools") + 1]).toBe("");
     expect(request.args).toContain("--strict-mcp-config"); expect(request.args).toContain("--no-session-persistence");
     expect(usage).toEqual([[14, 6, 2]]);
+  });
+  test("Antigravity CLI runs only with native tools and MCP integrations denied", async () => {
+    const requests: CliRequest[] = [];
+    const cli: CliRunner = async request => {
+      requests.push(request);
+      if (request.args.includes("status")) return {exitCode: 0, stdout: "Logged in using Google account", stderr: ""};
+      const stdout = codexOutput(envelope({summary: "Checked"}));
+      for (const line of stdout.split("\n")) request.onStdoutLine?.(line);
+      return {stdout, stderr: "", exitCode: 0};
+    };
+    const result = await new AgYClient("test", undefined, {runner: cli}).run(options());
+    expect(result.summary).toBe("Checked");
+    const request = requests.find(r => !r.args.includes("status"))!;
+    expect(request.args).toContain("-p"); expect(request.args).toContain("--sandbox");
+    expect(request.args).toContain("--disable-slash-commands");
+    const settings = JSON.parse(request.args[request.args.indexOf("--settings") + 1]!);
+    expect(settings.toolPermission).toBe("strict");
+    expect(settings.enableTerminalSandbox).toBe(true);
+    expect(settings.allowNonWorkspaceAccess).toBe(false);
+    for (const rule of ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)", "unsandboxed(*)"]) expect(settings.permissions.deny).toContain(rule);
+  });
+  test("Antigravity CLI fails closed when its version lacks the isolation flags", async () => {
+    const cli: CliRunner = async request =>
+      request.args.includes("status")
+        ? {exitCode: 0, stdout: "Logged in using Google account", stderr: ""}
+        : {exitCode: 2, stdout: "", stderr: "error: unexpected argument '--settings' found"};
+    await expect(new AgYClient("test", undefined, {runner: cli}).run(options())).rejects.toThrow("Update the official Antigravity CLI: required scanner isolation flags are unsupported.");
   });
   test("Codex nonfatal startup notices are not actions and never replace a completed result", () => {
     const notice = JSON.stringify({type: "item.completed", item: {id: "notice", type: "error", message: "Code Mode is unavailable because code-mode host is disabled."}});
