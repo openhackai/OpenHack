@@ -1,4 +1,4 @@
-# OpenHack
+# OpenHacksKi
 
 <p align="center">
  <a href="https://www.star-history.com/openhackai/openhack">
