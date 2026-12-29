@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { delimiter, join } from "node:path";
 
 export interface CliRequest {
-  command: "codex" | "claude";
+  command: "codex" | "claude-code" | "agy";
   args: string[];
   cwd: string;
   input?: string;

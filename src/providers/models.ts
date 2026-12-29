@@ -34,6 +34,7 @@ export async function listProviderModels(provider: ProviderRef, options: ModelLi
     case "silkcompute": return (await silkComputeCatalog(options.key, request, signal)).map(({ id, label }) => ({ id, label }));
     case "codex": return codexModels(options.runner ?? runCli, signal);
     case "claude-code": return claudeCodeModels(options.runner ?? runCli, signal, options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
+    case "agy": return agyModels(options.runner ?? runCli, signal);
   }
 }
 
@@ -334,4 +335,22 @@ async function claudeCodeModels(runner: CliRunner, signal: AbortSignal, configDi
   const aliases = [...example.matchAll(/'([a-z][a-z0-9-]*)'/g)].map(match => match[1]!);
   const names = [...new Set([...aliases, "opus", "sonnet", "haiku"])];
   return names.map(alias => ({ id: alias, label: `${alias.charAt(0).toUpperCase()}${alias.slice(1)} (latest)` }));
+}
+
+/** The Antigravity CLI's model catalog (`agy models`), for the account's plan. */
+async function agyModels(runner: CliRunner, signal: AbortSignal): Promise<ProviderModel[]> {
+  const result = await inTempDirectory(cwd => runner({ command: "agy", args: ["models"], cwd, env: subscriptionEnvironment(), signal, timeoutMs: 20_000 }))
+    .catch(() => { throw new Error("Antigravity CLI could not list its models. Check that it is installed and signed in."); });
+  if (result.exitCode !== 0) throw new Error("Antigravity CLI could not list its models. Update it and check that it is signed in.");
+  const entry = z.object({ id: z.string(), label: z.string().optional(), name: z.string().optional() }).passthrough();
+  let parsed: unknown;
+  try { parsed = JSON.parse(result.stdout); } catch { parsed = undefined; }
+  const catalog = z.union([z.object({ models: z.array(entry) }), z.array(entry)]).safeParse(parsed);
+  if (catalog.success) {
+    const models = Array.isArray(catalog.data) ? catalog.data : catalog.data.models;
+    return models.filter(model => model.id && model.id !== "default").map(model => ({ id: model.id, label: model.label || model.name || model.id }));
+  }
+  const lines = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length) return lines.map(id => ({ id, label: id }));
+  throw new Error("Antigravity CLI returned a model list OpenHack could not read.");
 }

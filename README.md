@@ -90,6 +90,7 @@ Connect a provider in **Settings**, or use an environment variable or CLI login:
 | Custom OpenAI-compatible endpoint | Settings · Provider | | ✅ | ✅ | Wherever the endpoint bills |
 | Codex subscription | `codex login` | `--codex` | ✅ | ❌ | ChatGPT plan or API, depending on the login |
 | Claude Code subscription | `claude auth login` | `--claude-code` | ✅ | ❌ | Claude plan limits |
+| Antigravity CLI subscription | `agy login` | `--agy` | ✅ | ❌ | Antigravity plan limits |
 
 **Choosing a model:**
 
@@ -109,7 +110,7 @@ Changing the provider selects its default model. Resumed scans keep their origin
 
 <sub>Icon sources: Gemini from [About Gemini](https://gemini.google.com/about/) via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Google_Gemini_icon_2025.svg); OpenCode from its [official favicon](https://opencode.ai/favicon.svg).</sub>
 
-**Subscriptions** need a current version of the official Codex or Claude Code CLI. OpenHack runs it in an isolated temporary directory with its execution tools disabled, and never copies its login tokens. Scans can be slower because each tool round starts the CLI again.
+**Subscriptions** need a current version of the official Codex, Claude Code, or Antigravity CLI (`agy`). OpenHack runs it in an isolated temporary directory with its execution tools disabled, and never copies its login tokens. Scans can be slower because each tool round starts the CLI again.
 
 ## Dashboard
 

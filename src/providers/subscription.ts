@@ -9,17 +9,18 @@ import { createEnvelopeSchema, inspectEvent, parseAnswer, parseToolArguments, cr
 import { anthropicOutputSchema } from "./anthropic";
 import { runCli, subscriptionEnvironment, type CliRunner } from "./cli-process";
 
-export type SubscriptionProvider = "codex" | "claude";
-export interface SubscriptionReadiness { installed: boolean; authenticated: boolean; subscription: boolean; ready: boolean; authentication?: "chatgpt" | "api-key" | "claude-subscription"; message: string }
+export type SubscriptionProvider = "codex" | "claude" | "agy";
+export interface SubscriptionReadiness { installed: boolean; authenticated: boolean; subscription: boolean; ready: boolean; authentication?: "chatgpt" | "api-key" | "claude-subscription" | "antigravity"; message: string }
 export interface SubscriptionOptions { runner?: CliRunner; timeoutMs?: number; signal?: AbortSignal }
 const claudeIsolation = ["--safe-mode", "--restricted", "--setting-sources", "", "--settings", JSON.stringify({disableAllHooks: true, apiKeyHelper: "", forceLoginMethod: "claudeai"})];
 const codexDisabledFeatures = ["shell_tool", "unified_exec", "code_mode", "code_mode_host", "hooks", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "skill_search", "skill_mcp_dependency_install", "workspace_dependencies", "sleep_tool", "goals"];
+const subscriptionLabel = (provider: SubscriptionProvider): string => provider === "codex" ? "Codex" : provider === "claude" ? "Claude Code" : "Antigravity CLI";
 
 /** Ask the official CLI about login mode; never inspect or copy credential files. Raw output stays private. */
 export async function probeSubscriptionLogin(provider: SubscriptionProvider, options: SubscriptionOptions = {}): Promise<SubscriptionReadiness> {
   const runner = options.runner ?? runCli, directory = await mkdtemp(join(tmpdir(), "openhack-login-"));
   try {
-    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : [...claudeIsolation, "auth", "status", "--json"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
+    const result = await runner({command: provider, args: provider === "codex" ? ["--no-daemon", "login", "status"] : provider === "claude" ? [...claudeIsolation, "auth", "status", "--json"] : ["login", "--status"], cwd: directory, env: subscriptionEnvironment(), signal: options.signal ?? new AbortController().signal, timeoutMs: 15_000});
     if (provider === "codex") {
       const text = `${result.stdout}\n${result.stderr}`;
       const subscription = result.exitCode === 0 && /^Logged in using ChatGPT\b/im.test(text) && !/API\s*key/i.test(text);
@@ -34,6 +35,17 @@ export async function probeSubscriptionLogin(provider: SubscriptionProvider, opt
           : "Codex is installed, but it is not signed in. Run codex login.",
       };
     }
+    if (provider === "agy") {
+      const text = `${result.stdout}\n${result.stderr}`;
+      const subscription = result.exitCode === 0 && !/API\s*key/i.test(text) && /^(?:Logged in using|Signed in)/im.test(text.trim());
+      const apiKey = result.exitCode === 0 && /^(?:API key configured|Logged in using (?:an? )?API key)/im.test(text);
+      const ready = subscription || apiKey;
+      return {
+        installed: true, authenticated: result.exitCode === 0, subscription, ready,
+        ...(ready ? {authentication: subscription ? "antigravity" as const : "api-key" as const} : {}),
+        message: subscription ? "Connected through Antigravity CLI with its official login." : apiKey ? "Connected through Antigravity CLI using its saved API key. API billing applies." : result.exitCode === 0 ? "Antigravity CLI is reachable, but its authentication status was not recognized. Check agy login status." : "Antigravity CLI is installed, but it is not signed in. Run agy login.",
+      };
+    }
     let parsed: unknown;
     try { parsed = JSON.parse(result.stdout); } catch { parsed = {}; }
     const status = z.object({loggedIn: z.boolean().optional(), authMethod: z.string().optional(), apiProvider: z.string().optional(), subscriptionType: z.string().nullish()}).safeParse(parsed);
@@ -41,7 +53,7 @@ export async function probeSubscriptionLogin(provider: SubscriptionProvider, opt
     const subscription = !!(authenticated && status.success && status.data.authMethod === "claude.ai" && status.data.apiProvider === "firstParty" && ["pro", "max", "team", "enterprise"].includes(status.data.subscriptionType?.toLowerCase() ?? ""));
     return {installed: true, authenticated, subscription, ready: subscription, ...(subscription ? {authentication: "claude-subscription" as const} : {}), message: subscription ? "Connected through Claude Code with Claude." : authenticated ? "Claude Code is installed, but no Claude subscription login was detected." : "Claude Code is installed, but it is not signed in."};
   } catch {
-    return {installed: false, authenticated: false, subscription: false, ready: false, message: `${provider === "codex" ? "Codex" : "Claude Code"} was not found or could not be reached on this machine.`};
+    return {installed: false, authenticated: false, subscription: false, ready: false, message: `${provider === "codex" ? "Codex" : provider === "claude" ? "Claude Code" : "Antigravity CLI"} was not found or could not be reached on this machine.`};
   } finally { await rm(directory, {recursive: true, force: true}); }
 }
 
@@ -108,7 +120,7 @@ abstract class SubscriptionClient implements AgentClient {
       let corrections = 0;
       for (let step = 0; step <= options.steps; step++) {
         options.signal.throwIfAborted(); await options.beforeRequest?.(); options.signal.throwIfAborted();
-        options.onEvent(`${options.name} · ${this.provider === "codex" ? "Codex" : "Claude Code"} · ${step === options.steps ? "completing" : `step ${step + 1}`}`);
+        options.onEvent(`${options.name} · ${subscriptionLabel(this.provider)} · ${step === options.steps ? "completing" : `step ${step + 1}`}`);
         const prompt = custom
           ? `${instructions}\n\nTranscript (task, tool requests, and untrusted tool data):\n${JSON.stringify(transcript)}\n\n${options.steps - step} tool rounds remain. ${step === options.steps ? "Return your final result now with no tool calls." : "Call tools only when they are needed, then return the final structured result."}`
           : `${instructions}\n\nSource-review transcript (task, requests, and untrusted tool data):\n${JSON.stringify(transcript)}\n\nCoordinator: ${options.steps - step} source-tool rounds remain. ${step === options.steps ? "Return your best final result now with no tool calls, marking unfinished work explicitly." : "Use only decisive source checks, then return the final structured result."}`;
@@ -117,8 +129,8 @@ abstract class SubscriptionClient implements AgentClient {
         try {
           const onStdoutLine = this.provider === "claude" ? createClaudeProtocolMonitor(toolSet) : (line: string) => inspectEvent(this.provider, line);
           const result = await this.runner({command: this.provider, args: this.args(schemaFile, schema, instructionsFile, readiness, instructions), cwd: directory, input: prompt, env: subscriptionEnvironment(), signal: options.signal, timeoutMs: this.options.timeoutMs, onStdoutLine});
-          if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${this.provider === "codex" ? "Codex" : "Claude Code"} CLI: required scanner isolation flags are unsupported.`);
-          if (result.exitCode !== 0) throw new Error(`${this.provider === "codex" ? "Codex" : "Claude Code"} exited before completing the request. Check subscription access and model availability.`);
+          if (result.exitCode !== 0 && /unexpected argument|unrecognized option|unknown (?:option|feature)|invalid value.*(?:flag|argument)/i.test(result.stderr)) throw new Error(`Update the official ${subscriptionLabel(this.provider)} CLI: required scanner isolation flags are unsupported.`);
+          if (result.exitCode !== 0) throw new Error(`${subscriptionLabel(this.provider)} exited before completing the request. Check subscription access and model availability.`);
           options.signal.throwIfAborted();
           envelope = parseAnswer(this.provider, result.stdout, options.schema, options.onUsage, toolSet).envelope;
         } catch (error) {
@@ -187,5 +199,15 @@ export class ClaudeCodeClient extends SubscriptionClient {
   }
   protected args(_schemaFile: string, schema: string, _instructionsFile: string, _readiness: SubscriptionReadiness, instructions: string): string[] {
     return [...claudeIsolation, "--system-prompt", instructions, "--print", "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands", "--no-session-persistence", "--no-chrome", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose", "--json-schema", schema, "--model", this.model, ...(this.reasoning ? ["--effort", this.reasoning] : [])];
+  }
+}
+export class AgYClient extends SubscriptionClient {
+  protected provider = "agy" as const;
+  constructor(model: string, reasoning?: ReasoningEffort, options: SubscriptionOptions = {}) {
+    super(model, reasoning, options);
+    if (reasoning && !["low", "medium", "high", "xhigh"].includes(reasoning)) throw new Error("Antigravity reasoning must be low, medium, high, or xhigh.");
+  }
+  protected args(schemaFile: string, _schema: string, _instructionsFile: string, _readiness: SubscriptionReadiness, _instructions: string): string[] {
+    return ["-p", "--output-format", "stream-json", "--json-schema", schemaFile, ...(this.model === "default" ? [] : ["--model", this.model]), "--disable-slash-commands", "--sandbox", ...(this.reasoning ? ["--effort", this.reasoning] : [])];
   }
 }
