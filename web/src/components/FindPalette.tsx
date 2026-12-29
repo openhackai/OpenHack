@@ -1,12 +1,14 @@
+import { NoResults } from "./NoResults";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import type { ChatSummary, ChatsResponse } from "../../../src/shared/chat";
 import { request } from "../api";
 import { routeHash, type Page } from "../App";
-import { projectOptions } from "../project-options";
+import { projectHash, projectOptions, projectSlugs } from "../project-options";
 import type { ThemeChoice } from "./SidebarMenu";
-import { Clock, File, GitHub, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Monitor, Moon, Search, Sun } from "./nucleo-icons";
+import { ProjectIcon } from "./ProjectIcon";
+import { Clock, File, IconNavPentests, IconNavProjects, IconNavOverview, IconNavScans, IconNavSettings, IconNavShield, Monitor, Moon, Search, Sun } from "./nucleo-icons";
 import { GoldGroundMark, GroundMark, Severity, relative } from "./ui";
 
 interface Result {
@@ -33,7 +35,7 @@ const PAGES: { page: Page; label: string; icon: ReactNode }[] = [
 
 /** Settings sections, each a deep link into the Settings page's tabs. */
 const SETTINGS: { label: string; href: string; keywords: string; icon: ReactNode }[] = [
-  { label: "Provider settings", href: routeHash("settings"), keywords: "provider model api key claude codex openai anthropic morph custom endpoint default", icon: <IconNavSettings size={16} /> },
+  { label: "Provider settings", href: routeHash("settings"), keywords: "provider model api key claude codex openai anthropic morph silk compute custom endpoint default", icon: <IconNavSettings size={16} /> },
   { label: "System instructions", href: routeHash("settings", "instructions"), keywords: "system instructions prompt heading", icon: <File size={16} /> },
   { label: "Limits", href: routeHash("settings", "limits"), keywords: "limits max agents workers spend budget cost pentest time request rate", icon: <IconNavSettings size={16} /> },
   { label: "Workspace settings", href: routeHash("settings", "workspace"), keywords: "workspace port home folder data location restart", icon: <IconNavSettings size={16} /> },
@@ -86,9 +88,10 @@ export function FindPalette({
     add(THEMES.filter((item) => item.value !== theme && match(item.label, "theme appearance dark light system")).map((item) => ({
       key: `theme:${item.value}`, group: "Theme", label: item.label, icon: item.icon, run: () => onTheme(item.value),
     })));
+    const slugs = projectSlugs(scans);
     add(projectOptions(scans).filter((option) => match(option.label, option.value)).map((option) => ({
       key: `project:${option.value}`, group: "Projects", label: option.label, detail: option.value,
-      href: `${routeHash("scans")}?project=${encodeURIComponent(option.value)}`, icon: <GitHub size={16} />,
+      href: projectHash(slugs.get(option.value)!), icon: <ProjectIcon root={option.value} size={16} />,
     })));
     add(scans.filter((scan) => match(scan.project, scan.root, scan.model, `#${numbers.get(scan.id)}`, scan.id)).map((scan) => ({
       key: `scan:${scan.id}`, group: "Scans", label: `Scan #${numbers.get(scan.id)} · ${scan.project}`,
@@ -146,7 +149,7 @@ export function FindPalette({
               <kbd>Esc</kbd>
             </label>
             <div id="find-results" role="listbox" aria-label="Results" className="find-results" ref={listRef}>
-              {results.length === 0 && <p className="find-empty">No matches for “{query}”.</p>}
+              {results.length === 0 && <p className="find-empty"><NoResults>No matches for “{query}”.</NoResults></p>}
               {results.map((result, index) => {
                 const header = result.group !== lastGroup;
                 lastGroup = result.group;

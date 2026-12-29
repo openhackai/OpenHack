@@ -1,9 +1,11 @@
 import { z } from "zod";
+import packageJson from "../../package.json";
 import { agentFraming, type AgentClient, type AgentOptions } from "../harnesses/code-scanning/openai";
 import { systemPrompt } from "../harnesses/code-scanning/prompts";
 import { scanTools, scanToolSet } from "../harnesses/code-scanning/tools";
-import type { CustomEndpoint } from "../shared/providers";
+import { isOpenCodeGoEndpoint, type CustomEndpoint } from "../shared/providers";
 import { MAX_COMPLETION_BYTES, readJsonLimited } from "./bounded-json";
+import { providerHttpError, ProviderStopError } from "./cli-protocol";
 
 export type Request = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -58,6 +60,7 @@ export function jsonFromText(text: string): unknown {
  */
 export class ChatCompletionsClient implements AgentClient {
   private schemaInPrompt = false;
+  private readonly openCodeGo: boolean;
   constructor(
     private key: string,
     private model: string,
@@ -66,9 +69,13 @@ export class ChatCompletionsClient implements AgentClient {
     private request: Request = fetch,
   ) {
     if (!model.trim()) throw new Error(`Choose a ${label} model in Settings.`);
+    this.openCodeGo = isOpenCodeGoEndpoint(base);
+    // Cerebras does not accept tools and response_format in the same request.
+    // Keep tool access, and ask for the output schema in the prompt instead.
+    try { this.schemaInPrompt = new URL(base).hostname.toLowerCase() === "api.cerebras.ai"; } catch { /* endpoint validation reports malformed URLs */ }
   }
 
-  private async post(body: Record<string, unknown>, signal: AbortSignal, beforeRequest?: () => Promise<void>, onEvent?: (message: string) => void): Promise<z.infer<typeof completionSchema>> {
+  private async post(body: Record<string, unknown>, signal: AbortSignal, beforeRequest?: () => Promise<void>, onEvent?: (message: string) => void, session?: string): Promise<z.infer<typeof completionSchema>> {
     const wait = async (seconds: number) => {
       signal.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
@@ -83,7 +90,7 @@ export class ChatCompletionsClient implements AgentClient {
       let response: Response;
       try {
         response = await this.request(`${this.base.replace(/\/$/, "")}/chat/completions`, {
-          method: "POST", headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json" },
+          method: "POST", headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json", ...(session ? { "x-opencode-session": session, "User-Agent": `OpenHack/${packageJson.version}` } : {}) },
           body: JSON.stringify(body), redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
         });
         if (response.ok) return completionSchema.parse(await readJsonLimited(response, MAX_COMPLETION_BYTES, this.label ?? "The endpoint"));
@@ -95,7 +102,15 @@ export class ChatCompletionsClient implements AgentClient {
         onEvent?.(`Provider request interrupted; retry ${attempt + 2}/3 after ${2 ** attempt}s.`);
         await wait(2 ** attempt); continue;
       }
-      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+      if (response.status === 429) {
+        const failure = await providerHttpError(response, this.label, this.base);
+        if (failure instanceof ProviderStopError || attempt === 2) throw failure;
+        const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
+        onEvent?.(`Provider HTTP 429; retry ${attempt + 2}/3 after ${seconds}s.`);
+        await wait(seconds);
+        continue;
+      }
+      if (response.status >= 500 && attempt < 2) {
         const seconds = Math.min(10, Math.max(1, Number(response.headers.get("retry-after")) || 2 ** attempt));
         await response.body?.cancel();
         onEvent?.(`Provider HTTP ${response.status}; retry ${attempt + 2}/3 after ${seconds}s.`);
@@ -103,23 +118,21 @@ export class ChatCompletionsClient implements AgentClient {
         continue;
       }
       // An endpoint without structured output: send the schema in words from now on.
-      if ((response.status === 400 || response.status === 422) && "response_format" in body && !this.schemaInPrompt) {
+      if ((response.status === 400 || response.status === 422) && "response_format" in body) {
         await response.body?.cancel().catch(() => {});
         this.schemaInPrompt = true;
         const { response_format: format, ...rest } = body;
         const schema = (format as { json_schema: { schema: unknown } }).json_schema.schema;
         const messages = [...(rest.messages as Message[]), { role: "user", content: schemaNote(schema) }];
-        return this.post({ ...rest, messages }, signal, beforeRequest, onEvent);
+        return this.post({ ...rest, messages }, signal, beforeRequest, onEvent, session);
       }
-      // Never echo response bodies: provider errors may contain source or credentials.
-      await response.body?.cancel().catch(() => {});
-      const hint = response.status === 401 || response.status === 403 ? "Check the API key." : response.status === 404 ? "Check the model ID and endpoint URL." : response.status === 429 ? "Rate limit or quota exceeded." : response.status === 400 ? "Request rejected; check that the model supports tool calling." : "The provider request failed.";
-      throw new Error(`${this.label} HTTP ${response.status}. ${hint}`);
+      throw await providerHttpError(response, this.label, this.base);
     }
     throw new Error(`${this.label} retry limit reached.`);
   }
 
   async run<T>(options: AgentOptions<T>): Promise<T> {
+    const session = this.openCodeGo ? `ses_${crypto.randomUUID()}` : undefined;
     const schema = z.toJSONSchema(options.schema);
     const toolSet = options.tools ?? scanToolSet;
     const definitions = options.tools ? options.tools.definitions.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters, strict: true } })) : tools;
@@ -140,14 +153,14 @@ export class ChatCompletionsClient implements AgentClient {
         tools: definitions, tool_choice: finishing ? "none" : "auto", parallel_tool_calls: false, max_tokens: 10000,
       };
       if (!this.schemaInPrompt && !options.textResult) body.response_format = { type: "json_schema", json_schema: { name: options.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "Agent", strict: true, schema } };
-      let response = await this.post(body, options.signal, options.beforeRequest, options.onEvent);
+      let response = await this.post(body, options.signal, options.beforeRequest, options.onEvent, session);
       options.onUsage(response.usage?.prompt_tokens ?? 0, response.usage?.completion_tokens ?? 0, response.usage?.prompt_tokens_details?.cached_tokens ?? 0);
       options.signal.throwIfAborted();
       // Reasoning models can spend the whole output allowance thinking. Ask once more with a larger
       // allowance before giving up on the pass.
       if (response.choices[0]?.finish_reason === "length") {
         options.onEvent(`${options.name} · answer was cut off; retrying with a larger output allowance`);
-        response = await this.post({ ...body, max_tokens: 32000 }, options.signal, options.beforeRequest, options.onEvent);
+        response = await this.post({ ...body, max_tokens: 32000 }, options.signal, options.beforeRequest, options.onEvent, session);
         options.onUsage(response.usage?.prompt_tokens ?? 0, response.usage?.completion_tokens ?? 0, response.usage?.prompt_tokens_details?.cached_tokens ?? 0);
         options.signal.throwIfAborted();
       }
@@ -182,14 +195,29 @@ export class ChatCompletionsClient implements AgentClient {
         options.onFinish?.(finishing ? "tool_limit" : "completed");
         return result;
       }
-      try {
-        const result = options.schema.parse(jsonFromText(message.content ?? ""));
-        // A valid answer is a finished review, even on the final no-tools step
-        // (as in the OpenAI Responses client). Only asking for more tools then is
-        // a tool-limit stop (above).
-        options.onFinish?.("completed");
-        return result;
-      } catch { throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`); }
+      let result = options.schema.safeParse((() => {
+        try { return jsonFromText(message.content ?? ""); } catch { return null; }
+      })());
+      if (!result.success) {
+        // Some compatible endpoints accept response_format but still wrap or omit
+        // required fields. Give the model one chance to correct its own answer.
+        options.onEvent(`${options.name} · correcting structured answer`);
+        const corrected = await this.post({
+          ...body, tool_choice: "none",
+          messages: [...messages, { role: "user", content: `Your previous answer did not match the required schema. Return only a JSON object matching this schema at the top level; do not wrap it in another property.\n${schemaNote(schema)}` }],
+        }, options.signal, options.beforeRequest, options.onEvent, session);
+        options.onUsage(corrected.usage?.prompt_tokens ?? 0, corrected.usage?.completion_tokens ?? 0, corrected.usage?.prompt_tokens_details?.cached_tokens ?? 0);
+        options.signal.throwIfAborted();
+        if (corrected.choices[0]?.finish_reason !== "length" && !corrected.choices[0]?.message.tool_calls?.length && !corrected.choices[0]?.message.refusal) {
+          let parsed: unknown;
+          try { parsed = jsonFromText(corrected.choices[0]?.message.content ?? ""); } catch { /* invalid JSON */ }
+          result = options.schema.safeParse(parsed);
+        }
+      }
+      if (!result.success) throw new Error(`${options.name} returned invalid structured output; scan results are incomplete.`);
+      // A valid answer is a finished review, even on the final no-tools step.
+      options.onFinish?.("completed");
+      return result.data;
     }
     throw new Error("Agent did not finish.");
   }

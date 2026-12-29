@@ -41,7 +41,7 @@ export function ProviderCredentials({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isApi = provider === "openai" || provider === "anthropic" || provider === "morph";
+  const isApi = provider === "openai" || provider === "anthropic" || provider === "morph" || provider === "silkcompute";
   const savedKey =
     status?.savedKeyConfigured ?? status?.credentialSource === "saved";
   const environmentKey = status?.credentialSource === "environment";
@@ -98,7 +98,7 @@ export function ProviderCredentials({
   return (
     <>
       {savedKey && (
-        <Button className="button" disabled={disabled || busy} onClick={() => open("remove")}>
+        <Button className="button danger" disabled={disabled || busy} onClick={() => open("remove")}>
           Remove key
         </Button>
       )}
@@ -194,7 +194,7 @@ export function ProviderCredentials({
               </Button>
               <Button
                 type="submit"
-                className="button primary"
+                className={mode === "remove" ? "button danger" : "button primary"}
                 disabled={busy || (mode === "key" && !key.trim())}
               >
                 {mode === "key" && <Save size={13} />}{" "}
