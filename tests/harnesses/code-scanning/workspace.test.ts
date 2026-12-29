@@ -727,3 +727,31 @@ test("a scan whose system and project instructions are both at their limit can s
   expect(resumed.state).toBe("complete");
   expect(resumed.execution!.context).toBe(first.execution!.context);
 }, 30000);
+
+test("a scan on a LiteLLM endpoint is priced from the proxy's /model/info; other endpoints at the same URL are not", async () => {
+  // One dollar per million tokens in and out.
+  const proxy = Bun.serve({port: 0, hostname: "127.0.0.1", fetch: request => new URL(request.url).pathname === "/v1/model/info"
+    ? Response.json({data: [{model_name: "proxy-model", model_info: {mode: "chat", supports_function_calling: true, input_cost_per_token: 1e-6, output_cost_per_token: 1e-6}}]})
+    : new Response("not found", {status: 404})});
+  try {
+    const baseUrl = `http://127.0.0.1:${proxy.port}/v1`;
+    const endpoints = [
+      {id: "11111111-1111-4111-8111-111111111111", name: "LiteLLM", baseUrl, api: "chat_completions" as const, auth: "none" as const, header: ""},
+      {id: "22222222-2222-4222-8222-222222222222", name: "Local server", baseUrl, api: "chat_completions" as const, auth: "none" as const, header: ""},
+    ];
+    const costs: (number | undefined)[] = [];
+    for (const endpoint of endpoints) {
+      const {home, project} = await fixture();
+      const app = workspace(home);
+      await app.updateSettings({customEndpoints: endpoints});
+      const started = await app.startScan({path: project, provider: `custom:${endpoint.id}`, model: "proxy-model", workers: 1});
+      const finished = await app.waitForScan(started.id);
+      expect(finished.state).toBe("complete");
+      costs.push(finished.usage.costUsd);
+    }
+    expect(costs[0]).toBeGreaterThan(0);
+    expect(costs[1]).toBeUndefined();
+  } finally {
+    proxy.stop(true);
+  }
+});

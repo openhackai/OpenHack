@@ -36,6 +36,7 @@ export const LOCAL_SERVERS: readonly ProviderPreset[] = [
   { key: "localai", brand: "localai", label: "LocalAI", baseUrl: "http://localhost:8080/v1" },
   { key: "docker", brand: "docker", label: "Docker Model Runner", baseUrl: "http://localhost:12434/engines/v1" },
   { key: "vllm", brand: "vllm", label: "vLLM", baseUrl: "http://localhost:8000/v1" },
+  { key: "litellm", brand: "litellm", label: "LiteLLM", baseUrl: "http://localhost:4000/v1" },
 ];
 /** Ports many programs use, so the port alone does not say which server it is. */
 const COMMON_PORTS = new Set(["8000", "8080"]);

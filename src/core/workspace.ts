@@ -3,8 +3,8 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
-import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices, silkComputePrices } from "../providers/models";
-import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef, isOpenCodeGoEndpoint } from "../shared/providers";
+import { KeyRejectedError, checkEndpointKey, listProviderModels, liteLLMPrices, morphCatalog, morphPrices, silkComputePrices } from "../providers/models";
+import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef, isLiteLLMEndpoint, isOpenCodeGoEndpoint } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
@@ -212,9 +212,13 @@ export class LocalWorkspace {
       return {ok: true, label: "Silk Compute", ref: provider, model, api: "chat_completions", baseUrl: SILKCOMPUTE_BASE_URL, key: credentials.silkcompute!, ...(prices ? {prices} : {})};
     }
     const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
+    const key = this.keyForRef(provider, credentials) ?? "";
+    // A LiteLLM proxy reports what each model costs, so the spend limit applies to its models.
+    const prices = isLiteLLMEndpoint(endpoint) ? await liteLLMPrices(endpoint, key, model) : undefined;
     return {
-      ok: true, label: endpoint.name, ref: provider, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key: credentials[customKeyName(endpoint.id)] ?? "",
+      ok: true, label: endpoint.name, ref: provider, model, api: endpoint.api, baseUrl: endpoint.baseUrl, key,
       ...(endpoint.auth === "header" ? {authHeader: endpoint.header} : {}), ...(endpoint.auth === "none" ? {noAuth: true} : {}),
+      ...(prices ? {prices} : {}),
     };
   }
   listChats() { return this.chats.list(); }
@@ -526,8 +530,10 @@ export class LocalWorkspace {
     const priceCache = new Map<string, Promise<ScanLimits["prices"]>>();
     const priceFor = (provider: ProviderRef, model: string) => {
       const key = `${provider}\0${model}`;
+      const endpoint = this.endpointForRef(provider, settings);
       if (!priceCache.has(key)) priceCache.set(key, provider === "morph" ? catalog!.then(items => morphPrices(items, model))
         : provider === "silkcompute" ? readCredentials(this.home).then(saved => silkComputePrices(effectiveCredentials(saved).silkcompute, model))
+        : endpoint && isLiteLLMEndpoint(endpoint) ? readCredentials(this.home).then(saved => liteLLMPrices(endpoint, this.keyForRef(provider, effectiveCredentials(saved)), model))
         : provider === "codex" || provider === "claude-code" ? Promise.resolve(undefined)
         : this.pentests.priceFor(model));
       return priceCache.get(key)!;
