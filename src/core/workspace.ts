@@ -520,7 +520,7 @@ export class LocalWorkspace {
    */
   private async scanLimits(settings: Settings, roleModels?: ScanRoleModels): Promise<ScanLimits> {
     const choices = [{provider: settings.provider, model: settings.model}, ...scanRoles.flatMap(role => roleModels?.[role] ? [roleModels[role]!] : [])];
-    const cli = choices.some(choice => choice.provider === "codex" || choice.provider === "claude-code");
+    const cli = choices.some(choice => choice.provider === "codex" || choice.provider === "claude-code" || choice.provider === "agy");
     const catalog = choices.some(choice => choice.provider === "morph")
       ? (this.checkProvider ? morphCatalog().catch(() => []) : Promise.resolve([])) : undefined;
     const priceCache = new Map<string, Promise<ScanLimits["prices"]>>();
@@ -528,7 +528,7 @@ export class LocalWorkspace {
       const key = `${provider}\0${model}`;
       if (!priceCache.has(key)) priceCache.set(key, provider === "morph" ? catalog!.then(items => morphPrices(items, model))
         : provider === "silkcompute" ? readCredentials(this.home).then(saved => silkComputePrices(effectiveCredentials(saved).silkcompute, model))
-        : provider === "codex" || provider === "claude-code" ? Promise.resolve(undefined)
+        : provider === "codex" || provider === "claude-code" || provider === "agy" ? Promise.resolve(undefined)
         : this.pentests.priceFor(model));
       return priceCache.get(key)!;
     };

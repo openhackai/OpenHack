@@ -249,15 +249,16 @@ export async function providerHttpError(response: Response, label: string, endpo
   return [400, 401, 403, 404, 412, 413, 422].includes(response.status) ? new ProviderStopError(message) : new Error(message);
 }
 /** Fail closed on reported native actions; StructuredOutput only serializes the schema result. */
-export function inspectEvent(provider: "codex" | "claude", line: string): void {
+export function inspectEvent(provider: "codex" | "claude" | "agy", line: string): void {
   const event = parsed(line); if (!event) return;
-  if (provider === "codex") {
-    if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error("Codex emitted an unsupported event; the scan was stopped.");
+  if (provider === "codex" || provider === "agy") {
+    const label = provider === "agy" ? "Antigravity CLI" : "Codex";
+    if (!["thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed", "turn.failed", "error"].includes(String(event.type))) throw new Error(`${label} emitted an unsupported event; the scan was stopped.`);
     if (typeof event.type === "string" && event.type.startsWith("item.")) {
       const item = record(event.item);
       // Error items can be nonfatal startup notices (for example disabled Code Mode).
       // They execute no tool; turn.failed and missing final results still fail closed.
-      if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error("Codex attempted a native tool action. The scan was stopped.");
+      if (!item || !["agent_message", "reasoning", "error"].includes(String(item.type))) throw new Error(`${label} attempted a native tool action. The scan was stopped.`);
     }
     if (["turn.failed", "error"].includes(String(event.type))) {
       if (unaffordableRequest(event)) throw new ProviderCreditError("Available credits cannot cover this request. Add credits or choose a less expensive model, then resume.");
@@ -268,8 +269,8 @@ export function inspectEvent(provider: "codex" | "claude", line: string): void {
       if (providerBillingQuota(event)) throw new ProviderStopError("The provider reports a billing or usage quota restriction. Check credits, payment status, and spending limits, then resume.");
       if (throttled(event)) throw new RateLimitError(retryAfterMs(event), inFlightLimit(event) ? "in_flight" : "rate_limit");
       if (hasStatus(event, 402)) throw new RateLimitError(retryAfterMs(event), "payment_check");
-      const refused = cliProviderStop(event, "Codex"); if (refused) throw refused;
-      throw new Error("Codex could not complete this request. Check subscription access and model availability.");
+      const refused = cliProviderStop(event, label); if (refused) throw refused;
+      throw new Error(`${label} could not complete this request. Check subscription access and model availability.`);
     }
   } else {
     if (!["system", "assistant", "user", "result", "rate_limit_event"].includes(String(event.type))) throw new Error("Claude Code emitted an unsupported event; the scan was stopped.");
@@ -396,11 +397,11 @@ export function createClaudeProtocolMonitor(toolSet: ToolSet = scanToolSet): (li
 }
 
 export interface CliAnswer<T> { envelope: Envelope<T>; input: number; output: number; cached: number }
-export function parseAnswer<T>(provider: "codex" | "claude", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet): CliAnswer<T> {
+export function parseAnswer<T>(provider: "codex" | "claude" | "agy", output: string, taskSchema: z.ZodType<T>, onUsage?: (input: number, output: number, cached: number) => void, toolSet: ToolSet = scanToolSet): CliAnswer<T> {
   const events = output.split(/\r?\n/).filter(line => line.trim()).map(line => { inspectEvent(provider, line); return parsed(line)!; });
   let text: string | undefined, structured: unknown, input = 0, tokens = 0, cached = 0, completed = false;
   for (const event of events) {
-    if (provider === "codex") {
+    if (provider === "codex" || provider === "agy") {
       const item = record(event.item);
       if (event.type === "item.completed" && item?.type === "agent_message" && typeof item.text === "string") text = item.text;
       if (event.type === "turn.completed") {
