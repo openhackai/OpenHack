@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { startScanSchema, type StartScanInput } from "../shared/contracts";
 import { safe } from "./display";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
+import { scanReportFormats } from "../harnesses/code-scanning/report";
 
 const providerFlags = ["openai", "anthropic", "codex", "claude-code"] as const;
 export function parseCli(args: string[]) {
@@ -13,7 +14,7 @@ export function parseCli(args: string[]) {
     provider: { type: "string" }, port: { type: "string" }, home: { type: "string" }, model: { type: "string" },
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
     context: { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
-    severity: { type: "string" },
+    severity: { type: "string" }, format: { type: "string" }, out: { type: "string" },
   } });
 }
 export type CliValues = ReturnType<typeof parseCli>["values"];
@@ -38,6 +39,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   scans: { usage: "scans [directory] [--all] [--json]", description: "List scans for the current directory. Supply a path for another project,\nor --all for all projects. Alias: history.", flags: ["all", "json"], min: 0, max: 1 },
   findings: { usage: "findings [directory] [--all] [--severity LEVEL] [--state STATE] [--json]", description: "List current findings for the current directory, a supplied path, or --all projects.\nSeverity: critical, high, medium, low. State: open, resolved, dismissed.\nAlias: list.", flags: ["all", "severity", "state", "json"], min: 0, max: 1 },
   show: { usage: "show <scan-id> [--json]", description: "Show a saved scan from any project.", flags: ["json"], min: 1, max: 1 },
+  export: { usage: "export <scan-id> [--format markdown|sarif|json] [--out FILE]", description: "Export a saved scan as Markdown, SARIF or JSON for handoff or CI. Writes to stdout, or to --out FILE. Default format: markdown.", flags: ["format", "out"], min: 1, max: 1 },
   resume: { usage: "resume <scan-id> [--steps 1..30] [--fail-on LEVEL] [--json]", description: "Resume unfinished work using its saved project, provider, model and settings.\nThe source snapshot must be unchanged. Ctrl+C saves a checkpoint.", flags: ["steps", "fail-on", "json"], min: 1, max: 1 },
   status: { usage: "status <scan-id:finding-id> <open|resolved|dismissed> [--json]", description: "Update a finding's triage status. Use dashboard status for server status.", flags: ["json"], min: 2, max: 2 },
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
@@ -58,6 +60,7 @@ export function validateCli(positionals: string[], values: CliValues): void {
   const count = Math.max(0, positionals.length - 1);
   if (count < definition.min || count > definition.max) throw new Error(`Usage: openhack ${definition.usage}`);
   if ((name === "scans" || name === "findings") && values.all && count) throw new Error("Choose a project directory or --all, not both.");
+  if (name === "export" && values.format !== undefined && !(scanReportFormats as readonly string[]).includes(values.format)) throw new Error("Use --format markdown, sarif or json.");
   if (name === "dashboard") {
     const action = positionals[1];
     if (action !== undefined && !["start", "stop", "status"].includes(action)) throw new Error("Use openhack dashboard start, stop, or status.");
@@ -88,6 +91,7 @@ Run openhack to open the local dashboard, starting it in the background if neede
   scans [directory]            Scan history for this directory (--all for all)
   findings [directory]         Findings for this directory (--all for all)
   show <scan-id>               Show a saved scan
+  export <scan-id>             Export a saved scan (Markdown, SARIF or JSON)
   resume <scan-id>             Resume unfinished work
   status <scan-id:finding-id> <open|resolved|dismissed>
   note <scan-id:finding-id> <text>
