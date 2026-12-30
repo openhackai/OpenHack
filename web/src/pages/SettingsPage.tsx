@@ -17,9 +17,11 @@ import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
+import type { EndpointInfo } from "../components/provider-icons";
+import { useI18n, LANGS, LANG_LABELS } from "../i18n";
+import { Select } from "../components/controls/Select";
 import { Switch } from "../components/controls/Switch";
 import { installUpdate, loadUpdate, useUpdate } from "../update";
-import type { EndpointInfo } from "../components/provider-icons";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -359,6 +361,7 @@ function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange:
 }
 
 function WorkspaceTab({ settings }: { settings: SettingsView }) {
+  const { lang, setLang } = useI18n();
   const [port, setPort] = useState(settings.port);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<number>();
@@ -411,6 +414,24 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
             <Button className="button" disabled={saving || !changed} onClick={() => void savePort()}>
               {saving ? "Saving…" : "Save"}
             </Button>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <span className="settings-row-title">Display language</span>
+            <span className="settings-row-desc">Choose the language used in the dashboard.</span>
+          </div>
+          <div className="settings-row-control">
+            <Select
+              id="settings-language"
+              aria-label="Display language"
+              value={lang}
+              onValueChange={value => {
+                const next = value as typeof lang;
+                void request("/settings", { method: "PATCH", body: JSON.stringify({ lang: next }) }).catch(() => {}).finally(() => setLang(next));
+              }}
+              options={LANGS.map(value => ({ value, label: LANG_LABELS[value] }))}
+            />
           </div>
         </div>
         <div className="settings-row">

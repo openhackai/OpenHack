@@ -41,6 +41,8 @@ export const settingsSchema = z.object({
   updateCheck: z.boolean().optional(),
   /** Whether the anonymous install and update event is sent. Unset means yes. */
   telemetry: z.boolean().optional(),
+  /** UI/CLI language. Unset means auto-detect (English by default). */
+  lang: z.enum(["en", "id"]).optional(),
   /**
    * First-run setup, kept with the workspace so it resumes after a reload and
    * shows only once. `done` is set when the first scan starts or setup is skipped.
@@ -55,7 +57,10 @@ export const settingsSchema = z.object({
 });
 export type Settings = z.infer<typeof settingsSchema>;
 export interface SettingsView extends Settings { home: string; apiKeyConfigured: boolean; providers: ProviderStatus[] }
-export const settingsPatchSchema = settingsSchema.partial().extend({reasoning: z.enum(reasoningEfforts).nullable().optional()}).strict();
+export const settingsPatchSchema = settingsSchema.partial().extend({
+  reasoning: z.enum(reasoningEfforts).nullable().optional(),
+  lang: z.enum(["en", "id"]).nullable().optional(),
+}).strict();
 export const scanFallbackSchema = z.object({provider: providerRefSchema, model: modelSchema}).strict();
 export const startScanSchema = settingsSchema.omit({port: true, models: true, customEndpoints: true, councilSets: true, onboarding: true, pentestDefaults: true, updateCheck: true, telemetry: true}).partial().extend({path: z.string().trim().min(1).max(4096), fallback: scanFallbackSchema.optional(), roleModels: scanRoleModelsSchema.optional()}).strict();
 /** What one project keeps between scans, beside its reports. `context` is added to the system instructions of every scan of it. */

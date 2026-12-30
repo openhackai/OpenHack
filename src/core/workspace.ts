@@ -321,9 +321,13 @@ export class LocalWorkspace {
       this.requireModel(provider, model, {customEndpoints});
       models[provider] = model;
       const merged = {...current, ...(switched ? {reasoning: undefined} : {}), ...valid, provider, model, models, customEndpoints};
+      // `lang: null` means "reset to auto-detect": drop the key instead of storing null,
+      // because settingsSchema.lang is a non-nullable optional enum.
+      const persisted = {...merged};
+      if (persisted.lang === null) delete persisted.lang;
       // A changed set of endpoints re-lists their models.
       if (valid.customEndpoints !== undefined) for (const [key] of this.modelCache) if (isCustomRef(key)) this.modelCache.delete(key);
-      const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
+      const settings = settingsSchema.parse({...persisted, reasoning: persisted.reasoning ?? undefined});
       await atomicJson(join(this.home, "settings.json"), {...settings, reasoning: settings.reasoning ?? null}, { durable: true });
       return this.settingsView(settings);
     } finally { await release(); }
