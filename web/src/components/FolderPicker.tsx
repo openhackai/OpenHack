@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DirectoryListing } from "../../../src/shared/contracts";
 import { request, errorMessage } from "../api";
+import { Switch } from "./controls/Switch";
 import {
   ArrowLeft,
   ChevronRight,
@@ -9,7 +10,6 @@ import {
 } from "./nucleo-icons";
 import {
   Button,
-  Checkbox,
   Dialog,
   DialogDescription,
   DialogTitle,
@@ -125,7 +125,7 @@ export function FolderPicker({
             Home folder
           </Button>
           <label className="checkbox-label">
-            <Checkbox
+            <Switch
               checked={showHidden}
               onCheckedChange={(checked) => {
                 setShowHidden(checked);

@@ -1,7 +1,8 @@
+import { NoResults } from "./NoResults";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { Button, Input } from "./controls";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, Play, Plus, RefreshCw, Search } from "./nucleo-icons";
-import { BrandMark, ProviderIcon } from "./provider-icons";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Folder, PlayFill, Plus, RefreshCw, Search } from "./nucleo-icons";
+import { BrandMark, ProviderIcon, ProviderMark } from "./provider-icons";
 import { ErrorBanner, GroundMark, Loading } from "./ui";
 import {
   customEndpointSchema,
@@ -122,7 +123,7 @@ function Welcome({ onStart }: { onStart: () => void }) {
  */
 type SetupOption =
   | { key: string; kind: "subscription"; provider: "codex" | "claude-code"; label: string; hint: string }
-  | { key: string; kind: "api"; provider: "openai" | "anthropic" | "morph"; label: string; hint: string }
+  | { key: string; kind: "api"; provider: "openai" | "anthropic" | "morph" | "silkcompute"; label: string; hint: string }
   | { key: string; kind: "preset"; brand: string; label: string; hint: string; baseUrl: string }
   | { key: "custom"; kind: "custom"; label: string; hint: string };
 
@@ -132,6 +133,7 @@ const setupOptions: SetupOption[] = [
   { key: "openai", kind: "api", provider: "openai", label: "OpenAI API key", hint: "Billed to your OpenAI API account" },
   { key: "anthropic", kind: "api", provider: "anthropic", label: "Anthropic API key", hint: "Billed to your Anthropic API account" },
   { key: "morph", kind: "api", provider: "morph", label: "Morph", hint: "API key" },
+  { key: "silkcompute", kind: "api", provider: "silkcompute", label: "Silk Compute", hint: "API key" },
   // Hosted OpenAI-compatible presets, shared with Settings · Provider.
   ...PROVIDER_PRESETS.map((preset): SetupOption => ({ key: preset.key, kind: "preset", brand: preset.brand, label: preset.label, hint: "API key", baseUrl: preset.baseUrl })),
   { key: "custom", kind: "custom", label: "Other OpenAI-compatible endpoint", hint: "A gateway, or a model server on this machine" },
@@ -178,12 +180,14 @@ export function Onboarding({
   preview = false,
   onStarted,
   onSkip,
+  onEndpointsChange,
 }: {
   /** `?onboarding` replays setup without touching the saved progress. */
   preview?: boolean;
   onStarted: (scan: ScanResponse["scan"]) => void;
   /** Leaves setup once a provider and model are saved, without starting a scan. */
   onSkip: () => void;
+  onEndpointsChange?: (endpoints: readonly NonNullable<SettingsView["customEndpoints"]>[number][]) => void;
 }) {
   const action = useRequestGate();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -515,6 +519,7 @@ export function Onboarding({
         const result = await connect(selected, settings, signal);
         if (!result || !action.owns(signal)) return;
         setSettings(result.settings);
+        if (selected.kind === "custom") onEndpointsChange?.(result.settings.customEndpoints ?? []);
         setKey("");
         if (!result.settings.providers.find((item) => item.id === result.ref)?.ready)
           throw new Error(
@@ -672,7 +677,7 @@ export function Onboarding({
                   </label>
                   {!matches.length && (
                     <p className="setup-empty" role="status">
-                      No provider matches “{query.trim()}”. Any OpenAI-compatible API works as a custom endpoint.
+                      <NoResults>No provider matches “{query.trim()}”. Any OpenAI-compatible API works as a custom endpoint.</NoResults>
                     </p>
                   )}
                   <ScrollList
@@ -895,10 +900,12 @@ export function Onboarding({
                             })}
                             {!visibleModels.length && (
                               <p className="setup-empty" role="status">
-                                No listed model matches “{modelQuery.trim()}”.{" "}
-                                <Button className="text-button" disabled={busy} onClick={() => chooseModelId(modelQuery.trim())}>
-                                  Use it as a custom model ID
-                                </Button>
+                                <NoResults>
+                                  No listed model matches “{modelQuery.trim()}”.{" "}
+                                  <Button className="text-button" disabled={busy} onClick={() => chooseModelId(modelQuery.trim())}>
+                                    Use it as a custom model ID
+                                  </Button>
+                                </NoResults>
                               </p>
                             )}
                           </ScrollList>
@@ -996,7 +1003,7 @@ export function Onboarding({
                   </div>
                   <div>
                     <dt>Provider</dt>
-                    <dd><ProviderIcon provider={settings.provider} size={14} aria-hidden="true" /><span>{providerLabel(settings.provider, settings.customEndpoints)}</span></dd>
+                    <dd><ProviderMark provider={settings.provider} endpoints={settings.customEndpoints} size={14} aria-hidden="true" /><span>{providerLabel(settings.provider, settings.customEndpoints)}</span></dd>
                     <Button className="text-button" disabled={busy} onClick={() => { choose(undefined); go(0); }}>Change</Button>
                   </div>
                   <div>
@@ -1042,7 +1049,7 @@ export function Onboarding({
             </Button>
             {/* A provider's card has its own Connect; once it is connected, Continue returns here. */}
             {!(step === 0 && selected && !status?.ready) && <Button className="button primary" type="submit" disabled={!canContinue}>
-              {step === 3 && <Play size={12} />}
+              {step === 3 && <PlayFill size={12} />}
               {busy ? "Working…" : step === 3 ? "Start first scan" : "Continue"}
             </Button>}
           </div>

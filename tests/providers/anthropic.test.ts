@@ -141,7 +141,7 @@ describe("Anthropic Messages adapter", () => {
     expect(events.some(event => event.includes("retry 2/3"))).toBe(true);
     const denied = new AnthropicClient("test", "test", async () => new Response("SECRET credential echoed", { status: 401 }));
     const error = await denied.run(options()).catch(error => error as Error);
-    expect((error as Error).message).toContain("ANTHROPIC_API_KEY");
+    expect((error as Error).message).toContain("API key was rejected");
     expect((error as Error).message).not.toContain("SECRET");
   });
 
