@@ -11,6 +11,15 @@ const call = (name: string, args: unknown, id = "call-1") => ({type: "function_c
 const response = (output: unknown = text, status = "completed") => Response.json({status, output});
 
 describe("OpenAI source-only boundary", () => {
+  test("a billing 429 is reported immediately without transient retries", async () => {
+    let calls = 0;
+    const client = new OpenAIClient("fixture", "fixture", undefined, async () => {
+      calls++;
+      return Response.json({error: {code: "insufficient_quota", message: "private provider data"}}, {status: 429});
+    });
+    await expect(client.run(options())).rejects.toThrow("billing or usage quota");
+    expect(calls).toBe(1);
+  });
   test("supports a single bounded pass without exposing source tools", async () => {
     let body: Record<string, unknown> = {}, finish = "";
     const client = new OpenAIClient("fixture", "fixture", undefined, async (_url, init) => {

@@ -11,7 +11,8 @@ import { ChatMarkdown, type ChatLinks } from "../components/ChatMarkdown";
 import { ModelPicker, type ModelGroup } from "../components/ModelPicker";
 import { EntitySheet, type SheetEntry } from "../components/EntitySheet";
 import type { InboxFinding } from "../components/FindingsInbox";
-import { ArrowUp, ArrowUpRight, ChevronRight, Clock, Compose, File, GitHub, Plug, Square, Trash, X } from "../components/nucleo-icons";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { ArrowUp, ArrowUpRight, ChevronRight, Clock, Compose, File, Plug, Square, Trash, X } from "../components/nucleo-icons";
 import { GroundMark, relative, Spinner } from "../components/ui";
 import { ProviderIcon } from "../components/provider-icons";
 import { projectOptions } from "../project-options";
@@ -40,7 +41,7 @@ function readPicked(): Record<string, string> {
 }
 
 /** Base providers in composer order; custom endpoints are appended at runtime. */
-const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph"];
+const BASE_ORDER: ProviderRef[] = ["claude-code", "codex", "anthropic", "openai", "morph", "silkcompute"];
 
 /**
  * Home (company/app v2 Home): ask about locally scanned projects. Answers use
@@ -257,7 +258,7 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
 
   if (chatId) {
     return (
-      <section className="page home-chat">
+      <section className="page geist-page home-chat">
         <header className="home-chat-header">
           <h1 className="truncate">{chat?.title ?? ""}</h1>
           <div className="actions">
@@ -280,7 +281,7 @@ export function HomePage({ scans, findings, chatId, loading, refresh }: { scans:
 
 
   return (
-    <section className="page home-page">
+    <section className="page geist-page home-page">
       <div className="home-brand" aria-label="OpenHack">
         <GroundMark size={16} />
         <span>OpenHack</span>
@@ -492,9 +493,10 @@ function Composer({
         <Select
           className="composer-pill"
           aria-label="Project"
+          searchable
           value={project}
           onValueChange={onProjectChange}
-          options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
+          options={[{ value: "all", label: "All projects", icon: <ProjectIcon /> }, ...projects.map((option) => ({ ...option, icon: <ProjectIcon root={option.value} /> }))]}
         />
         <span className="composer-spacer" data-composer-pad="" />
         {picker ?? (

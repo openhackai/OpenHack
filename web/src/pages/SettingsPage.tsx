@@ -1,6 +1,6 @@
 import { Button } from "../components/controls/Button";
 import { NumberInput } from "../components/controls/NumberInput";
-import { Textarea } from "../components/controls/Textarea";
+import { InstructionsCard } from "../components/InstructionsCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
 import { RefreshCw } from "../components/nucleo-icons";
@@ -17,10 +17,11 @@ import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
-import { Checkbox } from "../components/controls/Checkbox";
-import { installUpdate, loadUpdate, useUpdate } from "../update";
+import type { EndpointInfo } from "../components/provider-icons";
 import { useI18n, LANGS, LANG_LABELS } from "../i18n";
 import { Select } from "../components/controls/Select";
+import { Switch } from "../components/controls/Switch";
+import { installUpdate, loadUpdate, useUpdate } from "../update";
 
 /** Settings tabs are routes: #/settings (Provider), #/settings/instructions, #/settings/workspace, #/settings/account. */
 export const SETTINGS_TABS = [
@@ -33,7 +34,7 @@ export const SETTINGS_TABS = [
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 const tabHref = (tab: SettingsTab) => (tab === "provider" ? routeHash("settings") : routeHash("settings", tab));
 
-export function SettingsPage({ tab: requested }: { tab?: string }) {
+export function SettingsPage({ tab: requested, onEndpointsChange }: { tab?: string; onEndpointsChange?: (endpoints: readonly EndpointInfo[]) => void }) {
   const { available: accountAvailable } = useOpenHackAccount();
   const tabs = SETTINGS_TABS.filter(([key]) => key !== "account" || accountAvailable);
   const tab: SettingsTab = tabs.some(([key]) => key === requested) ? (requested as SettingsTab) : "provider";
@@ -73,19 +74,18 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
 
   function mergeProviderMetadata(next: SettingsView) {
     setSettings(next);
+    onEndpointsChange?.(next.customEndpoints ?? []);
   }
 
-  function setDefault(ref: ProviderRef) {
-    if (!settings) return;
-    const model = providerModel(settings, lists, ref) ?? settings.models?.[ref] ?? settings.model;
-    setSettings({ ...settings, provider: ref, model, reasoning: ref === settings.provider ? settings.reasoning : undefined });
-    void save({ provider: ref, model, models: { ...settings.models, [ref]: model }, reasoning: ref === settings.provider ? settings.reasoning ?? null : null });
-  }
+  /** Choosing a provider's model saves it and makes that provider the default for new scans. */
   function setModel(ref: ProviderRef, model: string) {
-    if (!settings) return;
+    if (!settings || !model) return;
+    const sameProvider = ref === settings.provider;
+    if (sameProvider && model === settings.model) return;
     const models = { ...settings.models, [ref]: model };
-    setSettings({ ...settings, models, ...(ref === settings.provider ? { model } : {}) });
-    void save({ models, ...(ref === settings.provider ? { model } : {}) });
+    // Reasoning effort belongs to the default provider's model, so another provider starts without one.
+    setSettings({ ...settings, provider: ref, model, models, ...(sameProvider ? {} : { reasoning: undefined }) });
+    void save({ provider: ref, model, models, ...(sameProvider ? {} : { reasoning: null }) });
   }
 
   // Live model lists for every connected provider (the API, or the signed-in CLI).
@@ -124,7 +124,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
   const defaultReady = !!settings?.providers.find((item) => item.id === settings.provider)?.ready;
 
   return (
-    <section className="page">
+    <section className="page geist-page settings-page">
       <div className="pagebar">
         <div className="page-title">
           <h1>Settings</h1>
@@ -156,14 +156,13 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
                 <section className="settings-card">
                   {!defaultReady && (
                     <p className="scan-note provider-note">
-                      Your default provider, {providerLabel(settings.provider, settings.customEndpoints)}, isn't connected. Make a connected provider the default for new scans.
+                      Your default provider, {providerLabel(settings.provider, settings.customEndpoints)}, isn't connected. Choose a model for a connected provider to use it for new scans.
                     </p>
                   )}
                   <ProviderSettings
                     settings={settings}
                     lists={lists}
                     disabled={refreshing}
-                    onDefault={setDefault}
                     onModel={setModel}
                     onReasoning={(effort) => {
                       setSettings({ ...settings, reasoning: (effort || undefined) as SettingsView["reasoning"] });
@@ -174,7 +173,16 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
                 </section>
               )}
 
-              {tab === "instructions" && <InstructionsTab settings={settings} onChange={(context) => setSettings({ ...settings, context })} onSave={(context) => void save({ context })} />}
+              {tab === "instructions" && (
+                <InstructionsCard
+                  title="System instructions"
+                  description="Added to every scan. Use it to explain what your code does and where to look."
+                  placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
+                  value={settings.context}
+                  onChange={(context) => setSettings({ ...settings, context })}
+                  onSave={(context) => void save({ context })}
+                />
+              )}
 
               {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
@@ -188,43 +196,6 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
   );
 }
 
-/** System instructions: one textarea, saved shortly after typing stops. */
-function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsView; onChange: (value: string) => void; onSave: (value: string) => void }) {
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pending = useRef<string | undefined>(undefined);
-  const save = useRef(onSave);
-  save.current = onSave;
-  // Leaving the tab with a save still waiting sends it now instead of dropping it.
-  useEffect(() => () => {
-    clearTimeout(timer.current);
-    if (pending.current !== undefined) save.current(pending.current);
-  }, []);
-  return (
-    <section className="settings-card">
-      <div className="settings-block">
-        <Textarea
-          rows={8}
-          aria-label="System instructions"
-          value={settings.context}
-          onChange={(event) => {
-            const value = event.target.value;
-            onChange(value);
-            clearTimeout(timer.current);
-            pending.current = value;
-            timer.current = setTimeout(() => {
-              pending.current = undefined;
-              onSave(value);
-            }, 700);
-          }}
-          maxLength={12000}
-          placeholder="e.g. Admin routes sit behind the VPN; focus on the public API and webhook handlers."
-        />
-        <span className="settings-counter">{settings.context.length.toLocaleString()} / 12,000</span>
-      </div>
-    </section>
-  );
-}
-
 /**
  * Workspace: the dashboard port and storage directory in a card. The port
  * applies only after a restart, so it has an explicit Save, and once changed
@@ -232,7 +203,7 @@ function InstructionsTab({ settings, onChange, onSave }: { settings: SettingsVie
  */
 type PentestDefaults = NonNullable<SettingsView["pentestDefaults"]>;
 /** What a new pentest and a scan get when Settings leaves a limit unset. */
-const PENTEST_FALLBACK = { minutes: 120, usd: 200, maxRequestsPerSecond: 20 };
+const PENTEST_FALLBACK = { minutes: 480, usd: 1000, maxRequestsPerSecond: 100 };
 const SCAN_SPEND_FALLBACK = 50;
 
 /** One limit: a whole or decimal number, saved a moment after it stops changing and only when it is in range. */
@@ -259,13 +230,13 @@ function LimitRow({ title, desc, value, min, max, step = 1, digits = 0, suffix, 
           step={step}
           fractionDigits={digits}
           value={draft}
+          suffix={suffix}
           onValueChange={(next) => {
             setDraft(next);
             clearTimeout(timer.current);
             if (Number.isFinite(next) && next >= min && next <= max && next !== value) timer.current = setTimeout(() => onSave(next), 500);
           }}
         />
-        <span className="settings-limit-suffix">{suffix ?? ""}</span>
       </div>
     </div>
   );
@@ -303,7 +274,7 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
         </div>
         <div className="settings-rows">
           <LimitRow title="Max agents at once" desc="From 1 to 100. Codex and Claude Code run at most 8, since each agent is a program on this machine." value={settings.workers} min={1} max={100} onSave={(workers) => scan({ workers })} />
-          <LimitRow title="Max spend per scan" desc="From $1 to $1,000. The scan stops starting agents at this amount; Resume continues it. Applies where the model's prices are known (Morph, and listed OpenAI models); Codex and Claude Code use your plan." value={settings.maxScanUsd ?? SCAN_SPEND_FALLBACK} min={1} max={1000} step={5} digits={2} suffix="USD" onSave={(maxScanUsd) => scan({ maxScanUsd })} />
+          <LimitRow title="Max spend per scan" desc="From $1 to $1,000. The scan stops starting agents at this amount; Resume continues it. Applies where the model's prices are known (Morph, Silk Compute, and listed OpenAI models); Codex and Claude Code use your plan." value={settings.maxScanUsd ?? SCAN_SPEND_FALLBACK} min={1} max={1000} step={5} digits={2} suffix="USD" onSave={(maxScanUsd) => scan({ maxScanUsd })} />
         </div>
       </section>
       <section className="settings-card">
@@ -315,7 +286,7 @@ function LimitsTab({ settings, onChange, onSave }: { settings: SettingsView; onC
         </div>
         <div className="settings-rows">
           <LimitRow title="Max time" desc="The whole run: mapping, testing, and checking and proving findings. From 10 minutes to 8 hours." value={pentest.minutes} min={10} max={480} step={10} suffix="min" onSave={(minutes) => setPentest({ minutes })} />
-          <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $1,000." value={pentest.usd} min={0.1} max={1000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
+          <LimitRow title="Max spend" desc="Model spend for the whole run. From $0.10 to $2,000." value={pentest.usd} min={0.1} max={2000} step={10} digits={2} suffix="USD" onSave={(usd) => setPentest({ usd })} />
           <LimitRow title="Max requests per second" desc="The most traffic sent to the target. From 0.1 to 100." value={pentest.maxRequestsPerSecond} min={0.1} max={100} step={1} digits={1} suffix="per second" onSave={(maxRequestsPerSecond) => setPentest({ maxRequestsPerSecond })} />
         </div>
       </section>
@@ -374,14 +345,14 @@ function UpdatesCard({ settings, onChange }: { settings: SettingsView; onChange:
             <label className="settings-row-title" htmlFor="settings-update-check">Check for updates automatically</label>
             <span className="settings-row-desc">Asks GitHub for the newest OpenHack version a few times a day. Nothing about you or your work is sent.</span>
           </div>
-          <Checkbox id="settings-update-check" checked={settings.updateCheck !== false} onCheckedChange={checked => void save({ updateCheck: checked })} />
+          <Switch id="settings-update-check" checked={settings.updateCheck !== false} onCheckedChange={checked => void save({ updateCheck: checked })} />
         </div>
         <div className="settings-row">
           <div className="settings-row-text">
             <label className="settings-row-title" htmlFor="settings-telemetry">Send an anonymous install and update event</label>
             <span className="settings-row-desc">One event when OpenHack is installed and one when it is updated: the version, operating system and processor type, with a random ID. Nothing about your code, targets or findings.</span>
           </div>
-          <Checkbox id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
+          <Switch id="settings-telemetry" checked={settings.telemetry !== false} onCheckedChange={checked => void save({ telemetry: checked })} />
         </div>
       </div>
       <ErrorBanner message={saveError ?? error ?? (view?.state === "idle" ? view.error ?? null : null)} />
@@ -419,14 +390,30 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
 
   return (
     <section className="settings-card">
+      <div className="settings-card-header">
+        <div>
+          <h2>Workspace</h2>
+        </div>
+      </div>
       <div className="settings-rows">
         <div className="settings-row">
           <div className="settings-row-text">
             <span className="settings-row-title">Dashboard port</span>
-            <span className="settings-row-desc">Applies the next time you start the dashboard.</span>
+            {needsRestart ? (
+              <span className="settings-row-desc settings-restart" role="status">
+                Saved. Restart the dashboard for port {savedOrCurrent}.
+                <a className="settings-restart-link" href={`http://127.0.0.1:${savedOrCurrent}/`} target="_blank" rel="noreferrer">Open :{savedOrCurrent}</a>
+              </span>
+            ) : (
+              <span className="settings-row-desc" role="status">The dashboard runs on port {runningPort}. A new port applies the next time you start it.</span>
+            )}
+            {error && <span className="error-text" role="alert">{error}</span>}
           </div>
-          <div className="settings-row-control">
+          <div className="settings-row-control settings-port-control">
             <NumberInput id="settings-port" aria-label="Dashboard port" min={1} max={65535} value={port} onValueChange={setPort} required />
+            <Button className="button" disabled={saving || !changed} onClick={() => void savePort()}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
           </div>
         </div>
         <div className="settings-row">
@@ -454,20 +441,6 @@ function WorkspaceTab({ settings }: { settings: SettingsView }) {
           </div>
           <code className="settings-path">{settings.home}</code>
         </div>
-      </div>
-      <ErrorBanner message={error} />
-      <div className="settings-section-actions">
-        {needsRestart ? (
-          <span className="settings-restart" role="status">
-            Saved. Restart the dashboard for port {savedOrCurrent}.
-            <a className="settings-restart-link" href={`http://127.0.0.1:${savedOrCurrent}/`} target="_blank" rel="noreferrer">Open :{savedOrCurrent}</a>
-          </span>
-        ) : (
-          <span className="muted" role="status">The dashboard runs on port {runningPort}.</span>
-        )}
-        <Button className="button primary" disabled={saving || !changed} onClick={() => void savePort()}>
-          {saving ? "Saving…" : "Save"}
-        </Button>
       </div>
     </section>
   );
