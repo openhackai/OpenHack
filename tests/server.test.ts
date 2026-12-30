@@ -308,6 +308,8 @@ describe("local dashboard API", () => {
     expect(markdown.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
     expect(markdown.headers.get("Content-Disposition")).toBe('attachment; filename="scan-report-scan-1.md"');
     expect(markdown.headers.get("Cache-Control")).toBe("no-store");
+    expect(markdown.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(markdown.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     expect(await markdown.text()).toContain("## Fixture finding");
 
     const sarif = await fetch(`${app.url}/api/scans/scan-1/report?format=sarif`);
