@@ -180,6 +180,19 @@ openhack COMMAND --help              # Full reference
 - **Exit codes:** `0` complete, `1` failed, partial or invalid input, `2` an open validated finding meets `--fail-on`, `130` cancelled.
 - **Resuming:** Ctrl+C, **Stop**, and `openhack dashboard stop` save a checkpoint. Resume needs unchanged source; if it changed, start a new scan.
 
+Environment variables:
+
+| Variable | Effect |
+| --- | --- |
+| `OPENHACK_HOME` | Workspace directory instead of `~/.openhack` (same as `--home`) |
+| `OPENHACK_APP_URL` | OpenHack app used for the optional account sign-in; must be `https`, or `http` on localhost |
+| `OPENHACK_ACCOUNT=1` | Enables the optional OpenHack account and mailbox |
+| `OPENHACK_NO_UPDATE_CHECK=1` | Skips the automatic release check |
+| `OPENHACK_TELEMETRY=0`, `DO_NOT_TRACK=1` | Turns off the install and update event |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MORPH_API_KEY` | Provider keys; these take precedence over saved ones |
+
+Flags such as `--all`, `--json`, `--fail-on`, `--workers` and the provider shortcuts are listed by `openhack help` and `openhack help COMMAND`.
+
 ## Data and source handling
 
 - **Your code is read, never executed or modified.** A source finding is an AI review, not proof of a runtime exploit, and OpenHack does not run its proof of concept. Run it only against systems you are authorized to test, or use a [pentest](#pentests) to prove findings against a running app.
