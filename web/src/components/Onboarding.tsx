@@ -450,6 +450,7 @@ export function Onboarding({
       api: existing?.api ?? "chat_completions",
       auth,
       header: auth === "header" ? existing?.header ?? "" : "",
+      contextTokens: existing?.contextTokens,
     });
     if (!parsed.success)
       throw new Error(

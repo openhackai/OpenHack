@@ -24,6 +24,9 @@ export const SILKCOMPUTE_BASE_URL = "https://api.silkcompute.com/v1";
  */
 export const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1/";
 
+/** Below this, a pentest's instructions and one reply leave no room to work. */
+export const MIN_CONTEXT_TOKENS = 32_000;
+
 /**
  * A custom endpoint: where it is, which OpenAI API it speaks, and how it takes
  * its key. The key itself is a saved credential, never part of settings.
@@ -38,6 +41,11 @@ export const customEndpointSchema = z.object({
   /** "bearer": Authorization: Bearer <key>; "header": the key in `header`; "none": no key. */
   auth: z.enum(["bearer", "header", "none"]),
   header: z.string().trim().max(100).regex(/^[A-Za-z0-9-]*$/, "Header names use letters, digits and dashes.").default(""),
+  /**
+   * Chat Completions only: the tokens one pentest conversation may use, reply included. The engine shortens
+   * older command output to stay within it. Unset: never shortened.
+   */
+  contextTokens: z.number().int("Enter the context limit as a whole number of tokens.").min(MIN_CONTEXT_TOKENS, `The context limit is at least ${MIN_CONTEXT_TOKENS} tokens.`).max(2_000_000, "The context limit is at most 2000000 tokens.").optional(),
 }).strict().refine(value => value.auth !== "header" || value.header.length > 0, { message: "Name the header that carries the key.", path: ["header"] });
 export type CustomEndpoint = z.infer<typeof customEndpointSchema>;
 

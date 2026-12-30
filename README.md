@@ -101,7 +101,7 @@ openhack config set reasoning high
 
 Changing the provider selects its default model. Resumed scans keep their original provider, model and configuration.
 
-**Custom endpoints** cover gateways such as LiteLLM and local servers such as vLLM, Ollama or LM Studio. Enter the base URL (usually ending in `/v1`), the API (Chat Completions for most, Responses for OpenAI and Azure OpenAI), and a bearer key, a key in another header, or no key. The model must support tool calling; type its ID if the endpoint cannot list models.
+**Custom endpoints** cover gateways such as LiteLLM and local servers such as vLLM, Ollama or LM Studio. Enter the base URL (usually ending in `/v1`), the API (Chat Completions for most, Responses for OpenAI and Azure OpenAI), and a bearer key, a key in another header, or no key. The model must support tool calling; type its ID if the endpoint cannot list models. For a model server with a small context window, set a context limit: pentest testers then shorten older command output instead of running into the window. Testers run at the same time, so divide a window they share.
 
 **Perplexity Orchestrator** uses the Orchestrator API's Chat Completions endpoint and model catalog. **Google Gemini** uses Google's OpenAI-compatible Chat Completions endpoint.
 
