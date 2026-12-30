@@ -13,7 +13,7 @@ export function parseCli(args: string[]) {
     provider: { type: "string" }, port: { type: "string" }, home: { type: "string" }, model: { type: "string" },
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
     context: { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
-    severity: { type: "string" },
+    severity: { type: "string" }, "allow-local-targets": { type: "boolean" },
   } });
 }
 export type CliValues = ReturnType<typeof parseCli>["values"];
@@ -34,7 +34,7 @@ const aliases: Record<string, string> = { history: "scans", list: "findings", se
 export const commandName = (name?: string): string | undefined => name === undefined ? undefined : aliases[name] ?? name;
 const commands: Record<string, { usage: string; description: string; flags: string[]; min: number; max: number }> = {
   scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "fail-on", "json"], min: 0, max: 1 },
-  dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "no-open", "json"], min: 0, max: 1 },
+  dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --allow-local-targets (start/foreground) --json (status/stop)", flags: ["port", "no-open", "allow-local-targets", "json"], min: 0, max: 1 },
   scans: { usage: "scans [directory] [--all] [--json]", description: "List scans for the current directory. Supply a path for another project,\nor --all for all projects. Alias: history.", flags: ["all", "json"], min: 0, max: 1 },
   findings: { usage: "findings [directory] [--all] [--severity LEVEL] [--state STATE] [--json]", description: "List current findings for the current directory, a supplied path, or --all projects.\nSeverity: critical, high, medium, low. State: open, resolved, dismissed.\nAlias: list.", flags: ["all", "severity", "state", "json"], min: 0, max: 1 },
   show: { usage: "show <scan-id> [--json]", description: "Show a saved scan from any project.", flags: ["json"], min: 1, max: 1 },
@@ -42,7 +42,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   status: { usage: "status <scan-id:finding-id> <open|resolved|dismissed> [--json]", description: "Update a finding's triage status. Use dashboard status for server status.", flags: ["json"], min: 2, max: 2 },
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
-  config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, updateCheck or telemetry.\nUse reasoning default to clear an override. updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
+  config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, allowLocalTargets, updateCheck or telemetry.\nUse reasoning default to clear an override. allowLocalTargets, updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
   docker: { usage: "docker [status] [--json]", description: "Pentests run in a Docker sandbox.\nShows whether Docker is installed and running, and where to get it when it is missing.\nOpenHack does not install Docker for you.", flags: ["json"], min: 0, max: 1 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
   update: { usage: "update [check] [--json]", description: "Download the newest OpenHack release, check it against its published checksum, and replace this copy.\nA running background dashboard is restarted on the new version. Refused while a scan or pentest is running.\ncheck: only say whether a newer version exists.\nTurn the automatic check off with: openhack config set updateCheck off", flags: ["json", "port"], min: 0, max: 1 },
@@ -51,7 +51,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
 /** Reject ignored options/extra arguments before touching storage or starting work. */
 export function validateCli(positionals: string[], values: CliValues): void {
   const name = commandName(positionals[0]);
-  const definition = name === undefined ? { flags: ["port", "no-open"], min: 0, max: 0, usage: "[--port PORT] [--no-open]" } : commands[name];
+  const definition = name === undefined ? { flags: ["port", "no-open", "allow-local-targets"], min: 0, max: 0, usage: "[--port PORT] [--no-open] [--allow-local-targets]" } : commands[name];
   if (!definition) throw new Error(`Unknown command: ${safe(name)}. Use openhack help.`);
   const allowed = new Set(["home", "help", "version", ...definition.flags]);
   for (const key of Object.keys(values)) if (!allowed.has(key)) throw new Error(`--${safe(key)} is not supported here. Use openhack help ${name ?? ""}.`);
@@ -62,6 +62,7 @@ export function validateCli(positionals: string[], values: CliValues): void {
     const action = positionals[1];
     if (action !== undefined && !["start", "stop", "status"].includes(action)) throw new Error("Use openhack dashboard start, stop, or status.");
     if (values["no-open"] && (action === "stop" || action === "status")) throw new Error("--no-open applies to starting the dashboard.");
+    if (values["allow-local-targets"] && (action === "stop" || action === "status")) throw new Error("--allow-local-targets applies to starting the dashboard.");
     if (values.json && action !== "stop" && action !== "status") throw new Error("--json applies to dashboard status or stop.");
   }
   if (name === "update") {
@@ -92,6 +93,7 @@ Run openhack to open the local dashboard, starting it in the background if neede
   status <scan-id:finding-id> <open|resolved|dismissed>
   note <scan-id:finding-id> <text>
   dashboard [start|stop|status] Manage the dashboard; no action runs foreground
+                               (--allow-local-targets lets pentests reach local/private targets)
   providers                   Check provider availability (alias: doctor)
   config [set <key> <value>]   Show or update settings (alias: settings)
   docker [status]              Check Docker for pentests
