@@ -8,6 +8,7 @@ import { AccountError, type OpenHackAccount } from "../core/account";
 import { KeyRejectedError } from "../providers/models";
 import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementInput, type EngagementPatch } from "../shared/pentest";
+import { renderScanReport, scanReportFormats, type ScanReportFormat } from "../harnesses/code-scanning/report";
 import { settingsPatchSchema, projectSettingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
 import { dashboardFile } from "./static";
@@ -173,6 +174,24 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         if (scanFindingsRoute) {
           if (method !== "GET") throw new HttpError(405, "Method not allowed.");
           return json({ findings: await workspace.listScanFindings(routeId(decodeURIComponent(scanFindingsRoute[1]!))) });
+        }
+        const scanReportRoute = path.match(/^\/api\/scans\/([^/]+)\/report$/);
+        if (scanReportRoute) {
+          if (method !== "GET") throw new HttpError(405, "Method not allowed.");
+          const id = routeId(decodeURIComponent(scanReportRoute[1]!));
+          const format = url.searchParams.get("format") ?? "markdown";
+          if (!(scanReportFormats as readonly string[]).includes(format)) throw new HttpError(400, "Use format=markdown, sarif or json.");
+          const report = await workspace.getScan(id);
+          const text = renderScanReport(report, await workspace.listScanFindings(id), format as ScanReportFormat);
+          const extension = format === "markdown" ? "md" : format;
+          const contentType = format === "markdown" ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8";
+          return new Response(text, {
+            headers: {
+              "Content-Type": contentType,
+              "Content-Disposition": `attachment; filename="scan-report-${id.slice(0, 8)}.${extension}"`,
+              "Cache-Control": "no-store",
+            },
+          });
         }
         const scanRoute = path.match(/^\/api\/scans\/([^/]+)(?:\/(resume|cancel|recheck))?$/);
         if (scanRoute) {

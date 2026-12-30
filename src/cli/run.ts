@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { providerStatuses } from "../providers";
 import { providerDefinitions } from "../shared/providers";
@@ -5,6 +6,7 @@ import { LocalWorkspace } from "../core/workspace";
 import { runDashboard, startDashboardBackground, getDashboardStatus, stopDashboard } from "./dashboard";
 import { readCredentials } from "../core/credentials";
 import { rank, severities, statuses } from "../harnesses/code-scanning/types";
+import { renderScanReport, scanReportFormats, type ScanReportFormat } from "../harnesses/code-scanning/report";
 import { settingsPatchSchema } from "../shared/contracts";
 import { parseCli, scanOptions, helpFor, commandName, validateCli } from "./args";
 import { printScans, printFindings, printScan, safe } from "./display";
@@ -110,6 +112,16 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
   }
   if (command === "scans" || command === "history") { const scans = await workspace.listScans(values.all ? undefined : positionals[1] ?? process.cwd()); return values.json ? json(scans) : printScans(scans); }
   if (command === "show") { const scan = await workspace.getScan(requireArg(1,"scan ID")); return values.json ? json(scan) : printScan(scan); }
+  if (command === "export") {
+    const id = requireArg(1,"scan ID");
+    const format = (values.format ?? "markdown") as ScanReportFormat;
+    if (!(scanReportFormats as readonly string[]).includes(format)) throw new Error("Use --format markdown, sarif or json.");
+    const report = await workspace.getScan(id);
+    const text = renderScanReport(report, await workspace.listScanFindings(id), format);
+    if (values.out === undefined) return process.stdout.write(text);
+    await writeFile(values.out, text);
+    return console.log(`Report written to ${safe(values.out)}`);
+  }
   if (command === "findings" || command === "list") {
     const severity = values.severity ? z.enum(severities).parse(values.severity) : undefined;
     const state = values.state ? z.enum(statuses).parse(values.state) : undefined;
