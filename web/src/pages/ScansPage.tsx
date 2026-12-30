@@ -1,49 +1,37 @@
-import { projectOptions } from "../project-options";
+import { projectHash } from "../project-options";
 import { Button } from "../components/controls/Button";
-import { Select } from "../components/controls/Select";
-import { Tooltip } from "../components/controls/Tooltip";
 import { useEffect, useState } from "react";
 import { useRequestGate } from "../use-request-gate";
-import { ArrowLeft, GitHub, Play, RefreshCw } from "../components/nucleo-icons";
+import { ArrowLeft, PlayFill, RefreshCw } from "../components/nucleo-icons";
 import type { Report } from "../../../src/shared/contracts";
 import { navigate } from "../App";
-import { useUrlState } from "../url-state";
 import { request, errorMessage } from "../api";
 import {
-  dateTime,
-  duration,
-  relative,
   EmptyState,
   ErrorBanner,
   Loading,
-  SearchField,
-  Status,
 } from "../components/ui";
 import { openNewScan } from "./NewScanPage";
-import { ScanRowMenu } from "../components/ScanRowMenu";
+import { ScansList, scanNumbers } from "../components/ScansList";
 import { ScanDetail } from "./ScanDetail";
-import { ProviderIcon } from "../components/provider-icons";
-import { providerLabel, type ProviderRef } from "../../../src/shared/providers";
 
 export function ScansPage({
   scans,
   loading,
   selectedId,
   findingId,
+  project,
   refresh,
 }: {
   scans: Report[];
   loading: boolean;
   selectedId?: string;
   findingId?: string;
+  /** The project this scan was opened from; its links and breadcrumb then stay inside it. */
+  project?: { slug: string; name: string };
   refresh: () => Promise<void>;
 }) {
   const action = useRequestGate();
-  // Filters live in the URL, so a refresh or a shared link shows the same list.
-  const [query, setQuery] = useUrlState("q", "");
-  const [status, setStatus] = useUrlState("status", "all");
-  const [project, setProject] = useUrlState("project", "all");
-  const rerun = (scan: Report) => openNewScan({ path: scan.root, provider: scan.provider, model: scan.model, again: true });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -52,26 +40,9 @@ export function ScansPage({
     return () => action.cancel();
   }, [selectedId, action]);
   const selected = scans.find((scan) => scan.id === selectedId);
-  const projects = projectOptions(scans);
-  // Chronological scan numbers, oldest first (#1), like company/app.
-  const numbers = new Map(
-    [...scans]
-      .sort(
-        (a, b) =>
-          a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id),
-      )
-      .map((scan, index) => [scan.id, index + 1]),
-  );
-  const filtered = scans.filter(
-    (scan) =>
-      (status === "all" || scan.state === status) &&
-      (project === "all" || scan.root === project) &&
-      `${scan.project} ${scan.root} ${scan.id}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+  const numbers = scanNumbers(scans);
   const showDetail = !loading && Boolean(selectedId && selected);
-  async function act(scanAction: "resume" | "cancel") {
+  async function act(scanAction: "resume" | "cancel" | "recheck") {
     if (!selected) return;
     const signal = action.begin();
     if (!signal) return;
@@ -92,7 +63,7 @@ export function ScansPage({
     }
   }
   return (
-    <section className="page">
+    <section className={`page geist-page ${showDetail ? "scan-detail-page" : "scans-page"}`}>
       {!showDetail && (
         <div className="pagebar">
           <div className="page-title">
@@ -100,16 +71,16 @@ export function ScansPage({
               <Button
                 className="icon-button"
                 aria-label="Back to scans"
-                onClick={() => navigate("scans")}
+                onClick={() => { if (project) window.location.hash = projectHash(project.slug, "scans").slice(1); else navigate("scans"); }}
               >
                 <ArrowLeft size={15} />
               </Button>
             )}
             <h1>{selected ? selected.project : "Scans"}</h1>
-            <span className="muted">
+            <span className="muted page-count">
               {selected
                 ? selected.id.slice(0, 8)
-                : `${scans.length} total${scans.some((scan) => scan.state === "running") ? ` · ${scans.filter((scan) => scan.state === "running").length} running` : ""}`}
+                : `${scans.length}${scans.some((scan) => scan.state === "running") ? ` · ${scans.filter((scan) => scan.state === "running").length} running` : ""}`}
             </span>
           </div>
           <div className="actions">
@@ -121,7 +92,7 @@ export function ScansPage({
               <RefreshCw size={14} />
             </Button>
             <Button className="button primary" onClick={() => openNewScan()}>
-              <Play size={12} />
+              <PlayFill size={12} />
               Run scan
             </Button>
           </div>
@@ -140,183 +111,17 @@ export function ScansPage({
             onAction={(scanAction) => void act(scanAction)}
             number={numbers.get(selected.id)}
             findingId={findingId}
+            project={project}
             onRefresh={refresh}
           />
         ) : (
           <EmptyState title="Scan not found">
             This scan is no longer available.{" "}
-            <a href="#/scans">Return to scans.</a>
+            <a href={project ? projectHash(project.slug, "scans") : "#/scans"}>Return to scans.</a>
           </EmptyState>
         )
       ) : (
-        <>
-          <div className="toolbar">
-            <SearchField
-              value={query}
-              onChange={setQuery}
-              placeholder="Filter by project or directory…"
-            />
-            <Select
-              className="bar-filter"
-              aria-label="Filter by project"
-              value={project}
-              onValueChange={setProject}
-              options={[{ value: "all", label: "All projects", icon: <GitHub size={14} /> }, ...projects.map((option) => ({ ...option, icon: <GitHub size={14} /> }))]}
-            />
-            <Select
-              className="bar-filter"
-              prefix="Status"
-              aria-label="Filter by status"
-              value={status}
-              onValueChange={setStatus}
-              options={[
-                { value: "all", label: "All" },
-                { value: "running", label: "Scanning" },
-                { value: "complete", label: "Completed" },
-                { value: "partial", label: "Partial" },
-                { value: "failed", label: "Failed" },
-                { value: "cancelled", label: "Cancelled" },
-              ]}
-            />
-          </div>
-          <div className="table-scroll">
-            <table className="scans-table">
-              <thead>
-                <tr>
-                  <th>Scan</th>
-                  <th>Project</th>
-                  <th>Provider</th>
-                  <th>Status</th>
-                  <th>Findings</th>
-                  <th>Started</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((scan) => {
-                  const href = `#/scans/${encodeURIComponent(scan.id)}`;
-                  const provider = (scan.provider ?? "openai") as ProviderRef;
-                  const counts = (
-                    ["critical", "high", "medium", "low"] as const
-                  )
-                    .map((severity) => ({
-                      severity,
-                      count: scan.findings.filter(
-                        (f) =>
-                          f.severity === severity &&
-                          f.validation !== "rejected",
-                      ).length,
-                    }))
-                    .filter((item) => item.count);
-                  return (
-                    <tr
-                      key={scan.id}
-                      className="row-link"
-                      onClick={(event) => {
-                        if (!(event.target as HTMLElement).closest("a"))
-                          navigate("scans", scan.id);
-                      }}
-                    >
-                      <td className="scan-number">
-                        #{numbers.get(scan.id)}
-                      </td>
-                      <td>
-                        <a href={href} className="project-name">
-                          <span className="truncate">{scan.project}</span>
-                          <small className="truncate" title={scan.root}>
-                            {scan.root}
-                          </small>
-                        </a>
-                      </td>
-                      <td>
-                        <span className="provider-cell">
-                          <ProviderIcon provider={provider} size={14} />
-                          <span className="truncate">
-                            {providerLabel(provider)}
-                            <small>{scan.model}</small>
-                          </span>
-                        </span>
-                      </td>
-                      <td>
-                        <span className="scan-status">
-                          <Status value={scan.paused ? "paused" : scan.state} />
-                          <span className="muted">
-                            {duration(scan.startedAt, scan.finishedAt)}
-                          </span>
-                        </span>
-                      </td>
-                      <td>
-                        {scan.state === "running" ? (
-                          <span className="muted">Pending</span>
-                        ) : counts.length ? (
-                          <span className="severity-summary">
-                            {counts.slice(0, 2).map(({ severity, count }) => (
-                              <span key={severity}>
-                                <i className={`severity-square ${severity}`} />
-                                {count}{" "}
-                                {severity.charAt(0).toUpperCase() +
-                                  severity.slice(1)}
-                              </span>
-                            ))}
-                            {counts.length > 2 && (
-                              <span className="muted">
-                                +
-                                {counts
-                                  .slice(2)
-                                  .reduce((sum, item) => sum + item.count, 0)}
-                              </span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="muted">No findings</span>
-                        )}
-                      </td>
-                      <td className="date-cell">
-                        <span className="date-cell-inner">
-                          <Tooltip content={dateTime(scan.startedAt)}>
-                            <span tabIndex={0} className="date-cell-text">{relative(scan.startedAt)}</span>
-                          </Tooltip>
-                          <ScanRowMenu scan={scan} onRerun={rerun} />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {filtered.length === 0 && (
-              <EmptyState
-                title={scans.length ? "No matching scans" : "No scans yet"}
-                action={
-                  !scans.length && (
-                    <Button
-                      className="button primary"
-                      onClick={() => openNewScan()}
-                    >
-                      <Play size={12} />
-                      Run your first scan
-                    </Button>
-                  )
-                }
-              >
-                {scans.length ? (
-                  "Try another search or status filter."
-                ) : (
-                  <>
-                    <p>
-                      Run a scan of any local project to review its findings
-                      here.
-                    </p>
-                    <code>openhack scan /path/to/project</code>
-                  </>
-                )}
-              </EmptyState>
-            )}
-          </div>
-          <footer className="table-footer">
-            {filtered.length} scan{filtered.length === 1 ? "" : "s"}
-            <span>Across all local projects</span>
-          </footer>
-        </>
+        <ScansList scans={scans} numbers={numbers} />
       )}
     </section>
   );
