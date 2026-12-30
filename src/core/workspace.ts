@@ -3,18 +3,21 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { reasoningEfforts, type AgentClient } from "../harnesses/code-scanning/openai";
 import { createClient, defaultModel, providerStatuses, requireProvider } from "../providers";
-import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices } from "../providers/models";
-import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
+import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, morphPrices, silkComputePrices } from "../providers/models";
+import { ANTHROPIC_BASE_URL, LEGACY_CUSTOM_ID, MORPH_BASE_URL, SILKCOMPUTE_BASE_URL, canRunPentests, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef, isOpenCodeGoEndpoint } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
 
 /** A scan's spend limit when Settings has none. */
 const DEFAULT_SCAN_USD = 50;
 import { Store, projectStores } from "../harnesses/code-scanning/store";
-import { stateFor, type Report } from "../harnesses/code-scanning/types";
-import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
+import { activeRoleModels, scanRoles, stateFor, type Report, type ScanRole, type ScanRoleModels } from "../harnesses/code-scanning/types";
+import { AUTO_RESUME_LIMIT, shouldAutoResume } from "../harnesses/code-scanning/outcome";
+import { coverageSummary } from "../harnesses/code-scanning/coverage";
+import { settingsSchema, settingsPatchSchema, startScanSchema, triagePatchSchema, type FindingRecord, type ProjectSettings, type RepositoryHost, type Settings, type SettingsView, type StartScanInput, type TriagePatch } from "../shared/contracts";
 import { readCredentials, effectiveCredentials, saveCredential, removeCredential as deleteSavedCredential, type ApiCredentials, type CredentialProvider } from "./credentials";
 import { LocalChats } from "./chats";
+import { repositoryHost } from "./repository-host";
 import { LocalPentests, type PentestModel, type PentestsOptions } from "../harnesses/pentest/pentests";
 import { OpenHackAccount, type AccountOptions } from "./account";
 
@@ -38,6 +41,8 @@ export interface WorkspaceOptions {
   pentests?: Partial<Omit<PentestsOptions, "home">>;
   /** Overrides for the OpenHack account (tests use a fake app). Giving them turns the account on. */
   account?: Omit<AccountOptions, "home">;
+  /** Scan-limit overrides merged over the computed limits; tests use it to shorten retry delays. */
+  limitsOverride?: Partial<ScanLimits>;
 }
 interface ActiveScan { report: Report; abort: AbortController; control: ScanControl; done: Promise<Report> }
 
@@ -45,8 +50,10 @@ interface ActiveScan { report: Report; abort: AbortController; control: ScanCont
 export class LocalWorkspace {
   readonly home: string;
   private active = new Map<string, ActiveScan>();
+  private completions = new Map<string, Promise<Report>>();
   private readonly clientFactory: (settings: Settings, credentials: ApiCredentials) => AgentClient;
   private readonly checkProvider: boolean;
+  private readonly limitsOverride?: Partial<ScanLimits>;
   private readonly modelLister: typeof listProviderModels;
   private readonly checkEndpointKey?: typeof checkEndpointKey;
   private operations: Promise<unknown> = Promise.resolve();
@@ -65,6 +72,7 @@ export class LocalWorkspace {
     this.home = dataHome(options.home);
     this.clientFactory = options.clientFactory ?? createClient;
     this.checkProvider = !options.clientFactory;
+    this.limitsOverride = options.limitsOverride;
     this.modelLister = options.listModels ?? listProviderModels;
     this.checkEndpointKey = options.checkEndpointKey ?? (options.listModels ? undefined : checkEndpointKey);
     if (options.account || accountEnabled()) this.account = new OpenHackAccount({ home: this.home, ...options.account });
@@ -125,7 +133,7 @@ export class LocalWorkspace {
   }
   /** The saved key slot for a provider ref: the ref itself for the API providers, custom:<id> for endpoints. */
   private keyForRef(ref: ProviderRef, credentials: ApiCredentials): string | undefined {
-    if (ref === "openai" || ref === "anthropic" || ref === "morph") return credentials[ref];
+    if (ref === "openai" || ref === "anthropic" || ref === "morph" || ref === "silkcompute") return credentials[ref];
     if (isCustomRef(ref)) return credentials[customKeyName(customRefId(ref))];
     return undefined;
   }
@@ -153,7 +161,7 @@ export class LocalWorkspace {
   }
   /**
    * The model pentests run on: the default provider when it can run them (OpenAI,
-   * Morph or a custom endpoint), else the first of those that is connected.
+   * Anthropic, Morph, Silk Compute or a custom endpoint), else the first of those that is connected.
    */
   private async pentestModel(choice?: {provider: string; name: string}): Promise<PentestModel> {
     const settings = await this.getConfiguration();
@@ -162,22 +170,22 @@ export class LocalWorkspace {
     const endpoints = settings.customEndpoints ?? [];
     const statuses = await providerStatuses(false, saved, endpoints);
     const ready = (ref: ProviderRef) => !!statuses.find(status => status.id === ref)?.ready;
-    // Providers that can run pentests: OpenAI, Morph, and every custom endpoint.
-    const canPentest = (ref: ProviderRef) => ref === "openai" || ref === "morph" || isCustomRef(ref);
-    const candidates: ProviderRef[] = ["openai", "morph", ...endpoints.map(e => customRef(e.id))];
+    const supported: ProviderRef[] = ["openai", "anthropic", "morph", "silkcompute", ...endpoints.map(e => customRef(e.id))];
+    const candidates = supported.filter((ref) => canRunPentests(ref, endpoints));
     let provider: ProviderRef | undefined;
     let model: string | undefined;
     if (choice) {
       // A pentest's own model: used as chosen, never swapped for another behind the user's back.
       const ref = choice.provider as ProviderRef;
-      const name = isCustomRef(ref) ? endpoints.find(e => e.id === customRefId(ref))?.name : ref === "openai" ? "OpenAI" : ref === "morph" ? "Morph" : choice.provider;
-      if (!canPentest(ref) || !candidates.includes(ref)) return {ok: false, detail: `This pentest runs on ${name ?? "a provider"}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      const name = providerLabel(ref, endpoints);
+      if (!supported.includes(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is no longer set up. Set it up again in Settings, or start a new pentest with another model.`};
+      if (!candidates.includes(ref)) return {ok: false, detail: `${name} is unavailable for pentests. Choose a different provider.`};
       if (!ready(ref)) return {ok: false, detail: `This pentest runs on ${name}, which is not connected. Connect it in Settings.`};
       provider = ref;
       model = choice.name;
     } else {
-      provider = canPentest(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
-      if (!provider) return {ok: false, detail: "Pentests run on OpenAI, Morph or a custom OpenAI-compatible endpoint. Connect one in Settings."};
+      provider = candidates.includes(settings.provider) && ready(settings.provider) ? settings.provider : candidates.find(ready);
+      if (!provider) return {ok: false, detail: "Connect OpenAI, Anthropic, Morph, Silk Compute or a supported custom endpoint in Settings to run pentests."};
       model = settings.models?.[provider] ?? (provider === settings.provider ? settings.model : undefined) ?? await this.defaultModelFor(provider, settings);
     }
     if (!model) return {ok: false, detail: "Choose a model for the endpoint in Settings."};
@@ -188,10 +196,20 @@ export class LocalWorkspace {
       const accessProgram = program && /^[a-z_]{1,40}$/.test(program) ? program : undefined;
       return {ok: true, label: "the OpenAI API", ref: provider, model, api: "responses", key: credentials.openai!, reasoningEffort: "high", ...(accessProgram ? {accessProgram} : {})};
     }
+    if (provider === "anthropic") {
+      // The engine reaches Anthropic through its OpenAI-compatible Chat Completions endpoint. That layer
+      // ignores reasoning_effort (thinking is on by default on Claude 5+), so none is sent; the engine's
+      // chat_completions adapter already falls back to an in-prompt schema when structured output is refused.
+      return {ok: true, label: "the Anthropic API", ref: provider, model, api: "chat_completions", baseUrl: ANTHROPIC_BASE_URL, key: credentials.anthropic!};
+    }
     if (provider === "morph") {
       // Morph publishes its prices, so the spend limit applies to every Morph model.
       const prices = await morphCatalog().then(catalog => morphPrices(catalog, model)).catch(() => undefined);
       return {ok: true, label: "Morph", ref: provider, model, api: "chat_completions", baseUrl: MORPH_BASE_URL, key: credentials.morph!, ...(prices ? {prices} : {})};
+    }
+    if (provider === "silkcompute") {
+      const prices = await silkComputePrices(credentials.silkcompute, model);
+      return {ok: true, label: "Silk Compute", ref: provider, model, api: "chat_completions", baseUrl: SILKCOMPUTE_BASE_URL, key: credentials.silkcompute!, ...(prices ? {prices} : {})};
     }
     const endpoint = endpoints.find(e => e.id === customRefId(provider))!;
     return {
@@ -260,7 +278,8 @@ export class LocalWorkspace {
       // Older settings had one model; it belongs to the saved provider.
       const models = {[merged.provider]: merged.model, ...merged.models};
       // The early single `custom` endpoint becomes the first saved endpoint.
-      const customEndpoints = merged.customEndpoints ?? (legacyEndpoint ? [legacyEndpoint] : undefined);
+      const customEndpoints = (merged.customEndpoints ?? (legacyEndpoint ? [legacyEndpoint] : undefined))?.map(endpoint =>
+        endpoint.name === "OpenCode Go" && isOpenCodeGoEndpoint(endpoint.baseUrl) ? { ...endpoint, name: "OpenCode" } : endpoint);
       return settingsSchema.safeParse({...merged, models, model: models[merged.provider] ?? merged.model, reasoning: merged.reasoning ?? undefined, customEndpoints});
     };
     const settings = build(saved);
@@ -312,7 +331,7 @@ export class LocalWorkspace {
   private async settingsView(settings: Settings): Promise<SettingsView> {
     const credentials = await readCredentials(this.home);
     const effective = effectiveCredentials(credentials);
-    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
+    const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph" || settings.provider === "silkcompute") && !!effective[settings.provider];
     return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
   }
   /**
@@ -348,6 +367,28 @@ export class LocalWorkspace {
       return {...report, state: "cancelled", phase: "Scan interrupted", error: "The scan process stopped. Resume to retry unfinished work."};
     }
     return report;
+  }
+  /** Only a folder scanned before is a project, so no other path can be read or written here. */
+  private async projectStore(root: string): Promise<Store> {
+    const store = (await projectStores(this.home)).find(item => item.root === root);
+    if (!store) throw new Error("Project not found.");
+    return store;
+  }
+  async getProjectSettings(root: string): Promise<ProjectSettings> {
+    return (await this.projectStore(root)).settings();
+  }
+  async updateProjectSettings(root: string, settings: ProjectSettings): Promise<ProjectSettings> {
+    return (await this.projectStore(root)).saveSettings(settings);
+  }
+  private readonly hosts = new Map<string, {at: number; host: ReturnType<typeof repositoryHost>}>();
+  /** Where each project's repository is hosted, by folder. Kept for a minute: the dashboard asks with every refresh. */
+  async repositoryHosts(roots: string[]): Promise<Record<string, RepositoryHost>> {
+    const found = await Promise.all([...new Set(roots)].map(async root => {
+      let known = this.hosts.get(root);
+      if (!known || Date.now() - known.at > 60_000) this.hosts.set(root, known = {at: Date.now(), host: repositoryHost(root)});
+      return [root, await known.host] as const;
+    }));
+    return Object.fromEntries(found.flatMap(([root, host]) => host ? [[root, host]] : []));
   }
   async listScans(root?: string): Promise<Report[]> {
     const stores = root ? [new Store(await realpath(root), this.home)] : await projectStores(this.home);
@@ -407,22 +448,31 @@ export class LocalWorkspace {
       if (!(await stat(root)).isDirectory()) throw new Error("Scan path must be a directory.");
       const current = await this.getConfiguration();
       const switched = valid.provider !== undefined && valid.provider !== current.provider;
-      const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...valid};
+      const {fallback, roleModels, ...scanOptions} = valid;
+      const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...scanOptions};
       this.requireModel(merged.provider, merged.model, merged);
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
+      if (fallback && fallback.provider === settings.provider && fallback.model === settings.model) throw new Error("Choose a different fallback model or provider.");
+      if (fallback) this.requireModel(fallback.provider, fallback.model, settings);
       const credentials = await readCredentials(this.home);
-      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
-      const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      if (fallback && this.checkProvider) await requireProvider(fallback.provider, credentials, settings.customEndpoints ?? []);
+      const clients = await this.scanClients(settings, roleModels, credentials);
       const report = newReport(root, settings.model);
       report.provider = settings.provider;
-      initializeExecution(report, settings);
-      await new Store(root, this.home).save(report);
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      report.fallback = fallback;
+      report.roleModels = roleModels;
+      const store = new Store(root, this.home);
+      // Instructions given for this scan alone replace the saved ones, the project's included.
+      const project = valid.context === undefined ? (await store.settings()).context.trim() : "";
+      const context = project ? [settings.context.trim(), `About this project:\n${project}`].filter(Boolean).join("\n\n") : settings.context;
+      initializeExecution(report, {...settings, context});
+      await store.save(report);
+      this.launch(report, settings, clients.client, await this.scanLimits(settings, roleModels), false, clients.roleClients);
       return structuredClone(report);
     });
   }
-  async resumeScan(id: string, options: {steps?: number} = {}): Promise<Report> {
-    const valid = z.object({steps: z.number().int().min(1).max(30).optional()}).strict().parse(options);
+  async resumeScan(id: string, options: {steps?: number; auto?: boolean; attempts?: number; fallback?: boolean} = {}): Promise<Report> {
+    const valid = z.object({steps: z.number().int().min(1).max(30).optional(), auto: z.boolean().optional(), attempts: z.number().int().nonnegative().optional(), fallback: z.boolean().optional()}).strict().parse(options);
     return this.exclusive(async () => {
       if (this.closing) throw new Error("The scanner is shutting down.");
       if (this.active.has(id)) throw new Error("This scan is already running.");
@@ -430,33 +480,72 @@ export class LocalWorkspace {
       if (await store.isRunning(id)) throw new Error("This scan is running in another process.");
       if (report.state === "complete") throw new Error("This scan is already complete. Start a new scan to review changes.");
       if (!report.execution || report.execution.planVersion !== 2) throw new Error("This scan has no resumable checkpoint. Start a new scan.");
-      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      if (valid.fallback && (!report.fallback || report.fallbackUsed || report.state !== "partial" || coverageSummary(report).guardrail === 0)) throw new Error("No model guardrail fallback is available for this scan.");
+      const settings = settingsSchema.parse({...await this.getConfiguration(), ...report.execution, context: "", provider: report.provider ?? "openai", model: report.model, reasoning: report.execution.reasoning, steps: valid.steps ?? report.execution.steps});
+      // `context` above is unused: a resumed scan reads the instructions saved with it, which can be longer than a setting.
       const credentials = await readCredentials(this.home);
-      if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
-      const client = this.clientFactory(settings, effectiveCredentials(credentials));
+      // The fallback takes over source review only. Every other role keeps the provider the user chose for it.
+      const roleModels = activeRoleModels({...report, fallbackUsed: valid.fallback || report.fallbackUsed});
+      const clients = await this.scanClients(settings, roleModels, credentials);
+      if (valid.fallback) report.fallbackUsed = true;
       report.execution.steps = settings.steps;
-      report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      // An automatic resume carries the running attempt count; a manual one is a fresh decision, so the budget resets.
+      // The fallback starts without the user, so it stays inside the allowance the scan already has.
+      const automatic = valid.auto === true || valid.fallback === true;
+      if (!valid.fallback) report.autoResumeAttempts = valid.auto ? valid.attempts : 0;
+      if (!automatic) report.autoResumeSpentUsd = 0;
+      report.state = "running"; report.phase = valid.fallback ? "Resuming with fallback model" : valid.auto ? `Auto-resuming scan · attempt ${valid.attempts}/${AUTO_RESUME_LIMIT}` : "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined; report.providerWait = undefined;
+      this.launch(report, settings, clients.client, {...await this.scanLimits(settings, roleModels), autoResume: automatic}, automatic, clients.roleClients);
       return structuredClone(report);
     });
+  }
+  private async scanClients(settings: Settings, roleModels: ScanRoleModels | undefined, credentials: ApiCredentials) {
+    if (this.checkProvider) await requireProvider(settings.provider, credentials, settings.customEndpoints ?? []);
+    const saved = effectiveCredentials(credentials);
+    const client = this.clientFactory(settings, saved);
+    const roleClients: Partial<Record<ScanRole, AgentClient>> = {};
+    for (const role of scanRoles) {
+      const choice = roleModels?.[role];
+      if (!choice) continue;
+      this.requireModel(choice.provider, choice.model, settings);
+      if (this.checkProvider) await requireProvider(choice.provider, credentials, settings.customEndpoints ?? []);
+      roleClients[role] = this.clientFactory({...settings, ...choice,
+        reasoning: choice.provider === settings.provider && choice.model === settings.model ? settings.reasoning : undefined}, saved);
+    }
+    return {client, roleClients};
   }
   /**
    * The ceilings a scan runs under: Codex and Claude Code run a program per agent, so they
    * get at most 8 at once; the spend limit applies where the model's prices are known.
    */
-  private async scanLimits(settings: Settings): Promise<ScanLimits> {
-    const cli = settings.provider === "codex" || settings.provider === "claude-code";
-    let prices: ScanLimits["prices"];
-    if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
-    else if (!cli) prices = await this.pentests.priceFor(settings.model);
-    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
+  private async scanLimits(settings: Settings, roleModels?: ScanRoleModels): Promise<ScanLimits> {
+    const choices = [{provider: settings.provider, model: settings.model}, ...scanRoles.flatMap(role => roleModels?.[role] ? [roleModels[role]!] : [])];
+    const cli = choices.some(choice => choice.provider === "codex" || choice.provider === "claude-code");
+    const catalog = choices.some(choice => choice.provider === "morph")
+      ? (this.checkProvider ? morphCatalog().catch(() => []) : Promise.resolve([])) : undefined;
+    const priceCache = new Map<string, Promise<ScanLimits["prices"]>>();
+    const priceFor = (provider: ProviderRef, model: string) => {
+      const key = `${provider}\0${model}`;
+      if (!priceCache.has(key)) priceCache.set(key, provider === "morph" ? catalog!.then(items => morphPrices(items, model))
+        : provider === "silkcompute" ? readCredentials(this.home).then(saved => silkComputePrices(effectiveCredentials(saved).silkcompute, model))
+        : provider === "codex" || provider === "claude-code" ? Promise.resolve(undefined)
+        : this.pentests.priceFor(model));
+      return priceCache.get(key)!;
+    };
+    const prices = await priceFor(settings.provider, settings.model);
+    const rolePrices: ScanLimits["rolePrices"] = {};
+    for (const role of scanRoles) {
+      const choice = roleModels?.[role];
+      if (choice) rolePrices[role] = await priceFor(choice.provider, choice.model);
+    }
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {}), rolePrices, ...this.limitsOverride};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, automatic = false, roleClients?: Partial<Record<ScanRole, AgentClient>>): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
     this.active.set(report.id, entry);
-    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, onChange() {}})
+    entry.done = scan({report, store, client, roleClients, signal: abort.signal, control, ...settings, limits, onChange() {}})
       .catch(error => {
         // Lock acquisition can fail before the scanner's own error handler. Never overwrite another owner's report.
         report.state = "failed"; report.phase = "Scan could not start";
@@ -464,12 +553,47 @@ export class LocalWorkspace {
         throw error;
       })
       .finally(() => { this.active.delete(report.id); });
-    // Background failures are observed even when a dashboard caller does not await the scan.
-    void entry.done.catch(() => {});
+    // One completion follows every automatic retry. The CLI must not shut down after the first partial run.
+    if (!automatic || !this.completions.has(report.id)) {
+      const completion = this.completeScan(entry);
+      this.completions.set(report.id, completion);
+      // Background failures are observed even when a dashboard caller does not await the scan.
+      const clear = () => { if (this.completions.get(report.id) === completion) this.completions.delete(report.id); };
+      void completion.then(clear, clear);
+    }
+  }
+  /**
+   * After a scan settles, resume it automatically when it finished partial for a reason resuming can clear — a failed
+   * agent, incomplete coverage or an unfinished duplicate comparison — but never a spend-limit pause, and never past
+   * AUTO_RESUME_LIMIT attempts. Runs after launch() has cleared the active entry, so resumeScan can re-acquire the scan.
+   */
+  private async completeScan(initial: ActiveScan): Promise<Report> {
+    let entry = initial;
+    while (true) {
+      const report = await entry.done;
+      if (!this.closing && report.state === "partial" && !report.paused && report.fallback && !report.fallbackUsed && coverageSummary(report).guardrail > 0) {
+        try {
+          await this.resumeScan(report.id, {fallback: true});
+          entry = this.active.get(report.id)!;
+          continue;
+        } catch {
+          // A removed provider or another owner leaves the original partial result available.
+          return report;
+        }
+      }
+      if (this.closing || !shouldAutoResume(report)) return report;
+      try {
+        await this.resumeScan(report.id, {auto: true, attempts: (report.autoResumeAttempts ?? 0) + 1});
+      } catch {
+        // A manual resume, cancel or shutdown may have raced us. Leave the saved result in place.
+        return report;
+      }
+      entry = this.active.get(report.id)!;
+    }
   }
   async waitForScan(id: string): Promise<Report> {
-    const active = this.active.get(id);
-    return active ? structuredClone(await active.done) : this.getScan(id);
+    const completion = this.completions.get(id);
+    return completion ? structuredClone(await completion) : this.getScan(id);
   }
   async cancelScan(id: string): Promise<Report> {
     const active = this.active.get(id);
@@ -480,6 +604,20 @@ export class LocalWorkspace {
     }
     active.abort.abort(new Error("Scan cancelled by the user."));
     return structuredClone(await active.done);
+  }
+  async recheckScan(id: string): Promise<Report> {
+    const active = this.active.get(id);
+    if (active?.report.state === "running" && active.report.providerWait) {
+      active.control.recheck();
+      return structuredClone(active.report);
+    }
+    const report = await this.getScan(id);
+    const store = new Store(report.root, this.home);
+    if (report.state !== "running" || !report.providerWait || !(await store.isRunning(id))) {
+      throw new Error("This scan is not waiting for a provider.");
+    }
+    await store.requestRecheck(id);
+    return report;
   }
   async shutdown(): Promise<void> {
     this.closing = true;
