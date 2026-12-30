@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalWorkspace } from "../src/core/workspace";
 import { stopDashboard } from "../src/cli/dashboard";
+import { Store } from "../src/harnesses/code-scanning/store";
+import type { Report } from "../src/shared/contracts";
 const roots: string[] = [];
 afterEach(async () => {await Promise.all(roots.splice(0).map(root => rm(root,{recursive:true,force:true})));});
 async function run(args: string[], home?: string) {
@@ -56,6 +58,44 @@ test("help topics, aliases and version work without initializing a workspace", a
   const version = await run(["version"]);
   expect(version.out.trim()).toBe((await import("../package.json")).version);
   expect((await run(["help", "missing"])).code).toBe(1);
+}, 30_000);
+
+test("export writes clean stdout for each format and fails for bad formats and missing scans", async () => {
+  const home = await mkdtemp(join(tmpdir(), "openhack-export-")); roots.push(home);
+  const project = join(home, "project"); await mkdir(project);
+  const report: Report = {
+    version: 1, id: "scan-1", project: "fixture", root: project, model: "fixture-model",
+    startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:01:00.000Z", state: "complete", phase: "Complete",
+    inventory: { files: 1, bytes: 12, skipped: 0, limited: false }, readFiles: [], usage: { input: 0, output: 0, requests: 0 }, events: [],
+    findings: [{
+      id: "finding-1", title: "SQL injection", severity: "high", cwe: "CWE-89", file: "app.ts", line: 1, endLine: 1,
+      summary: "Fixture", evidence: "Fixture", dataFlow: "Fixture", impact: "Fixture", remediation: "Fixture",
+      validation: "validated", validationReason: "Fixture",
+    }],
+  };
+  await new Store(project, home).save(report);
+
+  const sarif = await run(["export", "scan-1", "--format", "sarif"], home);
+  expect(sarif.code).toBe(0); expect(sarif.err).toBe("");
+  const log = JSON.parse(sarif.out) as { version: string; runs: { results: { ruleId: string }[] }[] };
+  expect(log.version).toBe("2.1.0");
+  expect(log.runs[0]!.results[0]!.ruleId).toBe("CWE-89");
+
+  const json = await run(["export", "scan-1", "--format", "json"], home);
+  expect(json.code).toBe(0); expect(json.err).toBe("");
+  expect(JSON.parse(json.out).scan.id).toBe("scan-1");
+
+  const outPath = join(home, "report.md");
+  const file = await run(["export", "scan-1", "--out", outPath], home);
+  expect(file.code).toBe(0); expect(file.err).toBe("");
+  expect(await readFile(outPath, "utf8")).toContain("## SQL injection");
+
+  const invalid = await run(["export", "scan-1", "--format", "xml"], home);
+  expect(invalid.code).toBe(1); expect(invalid.out).toBe(""); expect(invalid.err).toContain("OpenHack:");
+  const missing = await run(["export", "missing"], home);
+  expect(missing.code).toBe(1); expect(missing.out).toBe(""); expect(missing.err).toContain("OpenHack:");
+  const noId = await run(["export"], home);
+  expect(noId.code).toBe(1); expect(noId.out).toBe("");
 }, 30_000);
 
 test("ignored options, conflicting providers and extra arguments fail before scanning", async () => {

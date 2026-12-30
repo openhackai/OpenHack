@@ -5,6 +5,7 @@ import { type ProviderRef } from "../../../src/shared/providers";
 import type { FindingRecord, Report } from "../../../src/shared/contracts";
 import {
   ChevronRight,
+  Download,
   PlayFill,
   RefreshCw,
   ShieldCheck,
@@ -249,6 +250,10 @@ export function ScanDetail({
               Run again
             </Button>
           )}
+          <a className="button" href={`/api/scans/${encodeURIComponent(scan.id)}/report?format=markdown`} download>
+            <Download size={13} />
+            Download report
+          </a>
           {open.length > 0 && (
             <CopyForAgent
               label={

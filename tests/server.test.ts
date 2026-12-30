@@ -300,6 +300,36 @@ describe("local dashboard API", () => {
     expect((await fetch(`${app.url}/api/unknown`)).status).toBe(404);
     expect(app.changes()).toBe(0);
   });
+
+  test("serves a scan report as a download in each format and rejects bad formats", async () => {
+    const app = await setup();
+    const markdown = await fetch(`${app.url}/api/scans/scan-1/report`);
+    expect(markdown.status).toBe(200);
+    expect(markdown.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(markdown.headers.get("Content-Disposition")).toBe('attachment; filename="scan-report-scan-1.md"');
+    expect(markdown.headers.get("Cache-Control")).toBe("no-store");
+    expect(markdown.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(markdown.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(await markdown.text()).toContain("## Fixture finding");
+
+    const sarif = await fetch(`${app.url}/api/scans/scan-1/report?format=sarif`);
+    expect(sarif.status).toBe(200);
+    expect(sarif.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+    expect(sarif.headers.get("Content-Disposition")).toBe('attachment; filename="scan-report-scan-1.sarif"');
+    const log = await sarif.json() as { version: string; runs: { results: unknown[] }[] };
+    expect(log.version).toBe("2.1.0");
+    expect(log.runs[0]!.results).toHaveLength(1);
+
+    const json = await fetch(`${app.url}/api/scans/scan-1/report?format=json`);
+    expect(json.status).toBe(200);
+    expect(json.headers.get("Content-Disposition")).toBe('attachment; filename="scan-report-scan-1.json"');
+    expect((await json.json() as { scan: Report }).scan.id).toBe("scan-1");
+
+    expect((await fetch(`${app.url}/api/scans/scan-1/report?format=xml`)).status).toBe(400);
+    expect((await fetch(`${app.url}/api/scans/missing/report`)).status).toBe(404);
+    expect((await fetch(`${app.url}/api/scans/scan-1/report`, { method: "POST" })).status).toBe(405);
+    expect(app.changes()).toBe(0);
+  });
 });
 
 describe("dashboard assets", () => {
