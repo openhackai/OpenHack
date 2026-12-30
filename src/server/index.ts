@@ -185,13 +185,11 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           const text = renderScanReport(report, await workspace.listScanFindings(id), format as ScanReportFormat);
           const extension = format === "markdown" ? "md" : format;
           const contentType = format === "markdown" ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8";
-          return new Response(text, {
-            headers: {
-              "Content-Type": contentType,
-              "Content-Disposition": `attachment; filename="scan-report-${id.slice(0, 8)}.${extension}"`,
-              "Cache-Control": "no-store",
-            },
-          });
+          const reportHeaders = new Headers(headers);
+          reportHeaders.set("Content-Type", contentType);
+          reportHeaders.set("Content-Disposition", `attachment; filename="scan-report-${id.slice(0, 8)}.${extension}"`);
+          reportHeaders.set("Cache-Control", "no-store");
+          return new Response(text, { headers: reportHeaders });
         }
         const scanRoute = path.match(/^\/api\/scans\/([^/]+)(?:\/(resume|cancel|recheck))?$/);
         if (scanRoute) {
