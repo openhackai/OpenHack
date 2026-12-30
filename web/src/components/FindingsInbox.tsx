@@ -1,5 +1,4 @@
 import { Button } from "./controls/Button";
-import { Checkbox } from "./controls/Checkbox";
 import { Select } from "./controls/Select";
 import { Textarea } from "./controls/Textarea";
 import { Tooltip } from "./controls/Tooltip";
@@ -29,11 +28,12 @@ import type {
   Status as FindingStatus,
 } from "../../../src/shared/contracts";
 import type { PentestFindingRecord } from "../../../src/shared/pentest";
-import { PentestFindingDetail } from "./PentestFindingDetail";
+import { NotConfirmedDetail, PentestFindingDetail, leftOutReason } from "./PentestFindingDetail";
 import { SourceLocation } from "./SourceLocation";
-import { Globe, GitHub } from "./nucleo-icons";
+import { ProjectIcon } from "./ProjectIcon";
+import { Globe } from "./nucleo-icons";
 import { replaceRoute } from "../App";
-import { useUrlState } from "../url-state";
+import { currentQuery, useUrlState } from "../url-state";
 import { errorMessage, request } from "../api";
 import { EmptyState, ErrorBanner, Loading, Severity, dateTime } from "./ui";
 import { CopyForAgent } from "./CopyForAgent";
@@ -50,7 +50,7 @@ const SEVERITY_RANK: Record<string, number> = {
   low: 3,
 };
 const rank = (severity: string) => SEVERITY_RANK[severity] ?? 4;
-export type OpenClosed = "open" | "closed" | "all";
+export type OpenClosed = "open" | "closed" | "all" | "unconfirmed";
 /** The inbox lists code findings and pentest findings side by side. */
 export type InboxFinding = FindingRecord | PentestFindingRecord;
 export const isPentestFinding = (finding: InboxFinding): finding is PentestFindingRecord =>
@@ -103,13 +103,13 @@ export type GroupBy = "project" | "severity";
  * Findings page (grouped by project) and scan detail (grouped by severity).
  */
 export function FindingsInbox({
-  findings,
+  findings: confirmed,
+  notConfirmed,
   selectedId,
   hrefFor,
   listHref,
   groupBy,
   searchPlaceholder = "Find a finding…",
-  initialOpenClosed = "open",
   onSaved,
   loadMissing = false,
   showScanLink = true,
@@ -120,12 +120,13 @@ export function FindingsInbox({
   detailHeader,
 }: {
   findings: InboxFinding[];
+  /** What a pentest run reported but left out. Listed only under its own filter, never among the findings. */
+  notConfirmed?: PentestFindingRecord[];
   selectedId?: string;
   hrefFor: (key: string) => string;
   listHref: string;
   groupBy: GroupBy;
   searchPlaceholder?: string;
-  initialOpenClosed?: OpenClosed;
   onSaved: (finding: InboxFinding) => Promise<void>;
   /** Fetch a selected finding that is not in `findings` (older scans). */
   loadMissing?: boolean;
@@ -143,18 +144,21 @@ export function FindingsInbox({
   // Search and filters live in the URL, so a refresh keeps the same list.
   const [query, setQuery] = useUrlState("search", "");
   const [severity, setSeverity] = useUrlState("severity", "all");
-  const [stateParam, setOpenClosed] = useUrlState("state", initialOpenClosed);
-  const openClosed = (["open", "closed", "all"].includes(stateParam) ? stateParam : initialOpenClosed) as OpenClosed;
+  const [stateParam, setOpenClosed] = useUrlState("state", "all");
+  const leftOut = !!notConfirmed?.length && stateParam === "unconfirmed";
+  const openClosed = (leftOut || ["open", "closed", "all"].includes(stateParam) ? stateParam : "all") as OpenClosed;
+  const findings: InboxFinding[] = leftOut ? notConfirmed! : confirmed;
   // Off by default: uncertain findings are still worth a look.
   const [validatedParam, setValidatedParam] = useUrlState("validated", "");
-  const validatedOnly = validatedParam === "1";
+  const validatedOnly = validatedParam === "1" && !leftOut;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [historical, setHistorical] = useState<InboxFinding>();
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const fromList = findings.find((finding) => finding.key === selectedId);
+  const fromLeftOut = notConfirmed?.find((finding) => finding.key === selectedId);
+  const fromList = confirmed.find((finding) => finding.key === selectedId) ?? fromLeftOut;
   const hasListedFinding = !!fromList;
   useEffect(() => {
     setHistorical(undefined);
@@ -279,6 +283,18 @@ export function FindingsInbox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, narrow, firstKey]);
 
+  // A link names the finding to open, so the list shown is the one that holds it.
+  const wrongList = !!fromList && !!notConfirmed?.length && !!fromLeftOut !== leftOut;
+  useEffect(() => {
+    if (wrongList) setOpenClosed(fromLeftOut ? "unconfirmed" : "all");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wrongList, selectedId]);
+  function changeState(next: OpenClosed) {
+    setOpenClosed(next);
+    // "Not confirmed" is another list: let go of the open finding, and the first one there is selected.
+    if (selectedId && (next === "unconfirmed") !== leftOut) replaceRoute(`${listHref.split("?")[0]}${currentQuery()}`);
+  }
+
   // ↑/↓ moves the selection (`/` focuses the search, app-wide in Shortcuts).
   const keyState = useRef({ visibleRows, selectedId, hrefFor });
   keyState.current = { visibleRows, selectedId, hrefFor };
@@ -315,6 +331,7 @@ export function FindingsInbox({
 
   let detail: ReactNode;
   if (detailLoading) detail = <Loading />;
+  else if (fromLeftOut) detail = <NotConfirmedDetail key={fromLeftOut.key} finding={fromLeftOut} />;
   else if (selectedId && selected && isPentestFinding(selected))
     detail = (
       <PentestFindingDetail
@@ -384,30 +401,18 @@ export function FindingsInbox({
         </label>
         <div className="inbox-filters">
           <div className="inbox-tabs" role="group" aria-label="Status">
-            {(["open", "closed", "all"] as const).map((value) => (
+            {(notConfirmed?.length ? ["open", "closed", "unconfirmed"] as const : ["open", "closed"] as const).map((value) => (
               <button
                 key={value}
                 type="button"
                 aria-pressed={openClosed === value}
-                onClick={() => setOpenClosed(value)}
+                onClick={() => changeState(openClosed === value ? "all" : value)}
               >
-                {value === "open"
-                  ? "Open"
-                  : value === "closed"
-                    ? "Closed"
-                    : "All"}
+                {value === "open" ? "Open" : value === "closed" ? "Closed" : "Not confirmed"}
               </button>
             ))}
           </div>
           <div className="inbox-filters-end">
-            <label className="checkbox-label inbox-validated">
-              <Checkbox
-                checked={validatedOnly}
-                onCheckedChange={(checked) => setValidatedParam(checked ? "1" : "")}
-                aria-label="Show only validated findings"
-              />
-              Validated
-            </label>
             <Select
               className="inbox-severity"
               aria-label="Filter severity"
@@ -421,13 +426,15 @@ export function FindingsInbox({
                 { value: "low", label: "Low" },
               ]}
             />
+            {!leftOut && <button type="button" className="inbox-validated" aria-pressed={validatedOnly}
+              aria-label="Show only validated findings" onClick={() => setValidatedParam(validatedOnly ? "" : "1")}>Validated</button>}
           </div>
         </div>
         <div className="inbox-groups" ref={listRef}>
           {findings.length === 0 && emptyListText ? (
             <p className="inbox-empty-text">{emptyListText}</p>
           ) : groups.length === 0 ? (
-            <EmptyState title="No matching findings">
+            <EmptyState title="No matching findings" noResults={findings.length > 0 && (validatedOnly || openClosed !== "open" || Boolean(query) || severity !== "all")}>
               {validatedOnly && !query && severity === "all"
                 ? "No validated findings here. Turn off Validated to see uncertain ones."
                 : openClosed === "open" && !query && severity === "all"
@@ -466,7 +473,7 @@ export function FindingsInbox({
                           ) : (
                             <Tooltip content={item.group.root || item.group.label}>
                               <span className="inbox-project-chip">
-                                {item.group.pentest ? <Globe size={12} /> : <GitHub size={12} />}
+                                {item.group.pentest ? <Globe size={12} /> : <ProjectIcon root={item.group.root} size={12} />}
                                 <span className="truncate">{item.group.label}</span>
                               </span>
                             </Tooltip>
@@ -480,6 +487,7 @@ export function FindingsInbox({
                         href={hrefFor(item.finding.key)}
                         showSeverity={groupBy !== "severity"}
                         selected={item.finding.key === selectedId}
+                        outcome={leftOut && isPentestFinding(item.finding) ? leftOutReason(item.finding) : undefined}
                       />
                     )}
                   </div>
@@ -532,11 +540,14 @@ function FindingRow({
   selected,
   href,
   showSeverity,
+  outcome,
 }: {
   finding: InboxFinding;
   selected: boolean;
   href: string;
   showSeverity: boolean;
+  /** Why it was left out, in place of where it was found. */
+  outcome?: string;
 }) {
   return (
     <a
@@ -552,11 +563,11 @@ function FindingRow({
       <span className="inbox-row-body">
         <span className="inbox-row-title">{finding.title}</span>
         <span className="inbox-row-meta">
-          <span className="truncate">
-            {locationOf(finding)} · {finding.cwe}
+          <span className={`truncate${outcome ? " inbox-row-outcome" : ""}`}>
+            {outcome ?? `${locationOf(finding)} · ${finding.cwe}`}
           </span>
           {showSeverity && <Severity value={finding.severity} />}
-          {finding.validation === "rejected" && (
+          {finding.validation === "rejected" && !outcome && (
             <span className="validation">Rejected</span>
           )}
         </span>
@@ -697,11 +708,11 @@ export function FindingDetail({
           </div>
           {found && <span className="fd-found">Found {found}</span>}
         </div>
-        <section className="fd-section">
+        <section className="fd-section fd-plain-code">
           <h3>Description</h3>
           <FindingMarkdown file={finding.file}>{finding.summary}</FindingMarkdown>
         </section>
-        <section className="fd-section">
+        <section className="fd-section fd-plain-code">
           <h3>Impact</h3>
           <FindingMarkdown file={finding.file}>{finding.impact}</FindingMarkdown>
         </section>
@@ -744,7 +755,7 @@ export function FindingDetail({
           <FindingMarkdown file={finding.file}>{finding.remediation}</FindingMarkdown>
         </section>
         <section className="fd-section">
-          <ValidationReason reason={finding.validationReason} file={finding.file} />
+          <ValidationReason reason={finding.validationReason} file={finding.file} scanId={finding.scanId} findingId={finding.id} />
         </section>
         <section className="fd-section fd-triage">
           <h3>Notes</h3>

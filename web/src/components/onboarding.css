@@ -366,10 +366,10 @@
   height: 20px;
   padding: 0 8px;
   border-radius: 999px;
-  background: var(--chip);
+  background: var(--badge);
   font-size: 12px;
   font-weight: 500;
-  color: var(--fg-2);
+  color: var(--fg);
 }
 .setup-connected,
 .setup-status {
