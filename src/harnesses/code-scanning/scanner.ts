@@ -253,7 +253,6 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         return;
       }
     }
-  }
   };
   const addTask = (id: string, role: AgentTask["role"], title: string, instruction: string, scope: string[] = [], candidate?: string) => {
     if (execution.tasks.some(t => t.id === id)) return;
