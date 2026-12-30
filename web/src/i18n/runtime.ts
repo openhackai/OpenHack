@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getLang } from "./state";
 import { tLang } from "../../../src/shared/i18n";
 
@@ -11,15 +12,20 @@ const TRANSLATED_PROPS = new Set([
   "heading", "caption", "emptyText", "confirmLabel", "cancelLabel", "subtitle",
   "buttonLabel", "helper",
 ]);
-const SKIP_ELEMENTS = new Set(["code", "pre", "script", "style"]);
-const CODE_COMPONENT_NAMES = new Set(["SourceCode", "SyntaxTokens", "CodeSnippet"]);
+const SKIP_ELEMENTS = new Set(["code", "pre", "script", "style", "suspense"]);
+const CODE_COMPONENT_NAMES = new Set(["SourceCode", "SyntaxTokens", "CodeSnippet", "Suspense"]);
+const LAZY = typeof Symbol !== "undefined" ? Symbol.for("react.lazy") : undefined;
 
 export function translateElement(type: unknown, props: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!props) return props ?? {};
+  // Callers can opt out explicitly for untrusted/evidence content.
+  if (props.translate === false || props["data-no-translate"] === "true") return props;
   const lang = getLang();
   if (lang === "en") return props;
   const tag = typeof type === "string" ? type.toLowerCase() : "";
   if (SKIP_ELEMENTS.has(tag)) return props;
+  // React.lazy components expose their inner name only after resolution; treat them as opaque.
+  if (typeof type === "object" && type !== null && LAZY !== undefined && (type as { $$typeof?: symbol }).$$typeof === LAZY) return props;
   const typeName = typeof type === "function"
     ? ((type as { displayName?: string; name?: string }).displayName || (type as { name?: string }).name || "")
     : "";

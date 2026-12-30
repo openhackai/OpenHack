@@ -82,4 +82,18 @@ describe("i18n tLang", () => {
       "Dijeda pada batas spend. Lanjutkan untuk meneruskannya.",
     );
   });
+
+  test("leaves large untrusted text untouched instead of matching patterns", () => {
+    const crafted = `${"OpenHack x is available. You have y".repeat(400)}`;
+    const started = performance.now();
+    expect(tLang("id", crafted)).toBe(crafted);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  test("does not treat spaced version text as an update notice", () => {
+    expect(tLang("id", "OpenHack 2.1.2 beta is available. You have 2.1.1 beta."))
+      .toBe("OpenHack 2.1.2 beta is available. You have 2.1.1 beta.");
+    expect(tLang("id", "OpenHack 2.1.2 is available. You have 2.1.1."))
+      .not.toBe("OpenHack 2.1.2 is available. You have 2.1.1.");
+  });
 });

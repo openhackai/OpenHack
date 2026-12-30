@@ -43,10 +43,10 @@ const patterns: Array<{ re: RegExp; key: string }> = [
   { re: /^No project found at (.+)\.$/, key: "No project found at {path}." },
   { re: /^Scan not found: (.+)$/, key: "Scan not found: {id}" },
   { re: /^Nothing to resume: scan is already (.+)\.$/, key: "Nothing to resume: scan is already {state}." },
-  { re: /^OpenHack (.+) is up to date\.$/, key: "OpenHack {version} is up to date." },
-  { re: /^OpenHack (.+) is available\. You have (.+)\.$/, key: "OpenHack {latest} is available. You have {current}." },
-  { re: /^Downloading OpenHack (.+)…$/, key: "Downloading OpenHack {version}…" },
-  { re: /^Updated OpenHack (.+) to (.+)\.$/, key: "Updated OpenHack {from} to {to}." },
+  { re: /^OpenHack (\S+) is up to date\.$/, key: "OpenHack {version} is up to date." },
+  { re: /^OpenHack (\S+) is available\. You have (\S+)\.$/, key: "OpenHack {latest} is available. You have {current}." },
+  { re: /^Downloading OpenHack (\S+)…$/, key: "Downloading OpenHack {version}…" },
+  { re: /^Updated OpenHack (\S+) to (\S+)\.$/, key: "Updated OpenHack {from} to {to}." },
   { re: /^Restarted the dashboard: (.+)$/, key: "Restarted the dashboard: {url}" },
   { re: /^Dashboard: (.+) · (.+)$/, key: "Dashboard: {state} · {url}" },
   { re: /^Paused at the (.+) limit\. Resume continues it\.$/, key: "Paused at the {limit} limit. Resume continues it." },
@@ -94,6 +94,10 @@ function lookup(dict: Messages, value: string): string | undefined {
 }
 
 function matchPattern(dict: Messages, value: string): string | undefined {
+  // Untrusted text (finding titles, impact, evidence) can be very large. Anchored
+  // patterns above are linear, but a length cap keeps any future backtracking
+  // pattern from freezing the UI on remote content.
+  if (value.length > 512) return undefined;
   for (const p of patterns) {
     const m = value.match(p.re);
     if (!m) continue;
