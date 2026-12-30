@@ -68,3 +68,68 @@ test("JSON report carries the scan and its exported findings", () => {
   expect(parsed.scan.id).toBe("scan-1");
   expect(parsed.findings.map(item => item.id)).toEqual(["finding-1"]);
 });
+
+test("JSON report omits rejected findings and their evidence from the whole export", () => {
+  const rejected = finding({
+    id: "finding-2", key: "scan-1:finding-2", validation: "rejected",
+    title: "Rejected candidate", evidence: "REJECTED-EVIDENCE-MARKER",
+  });
+  const scan: Report = { ...report, findings: [rejected] };
+  const text = renderScanJson(scan, [finding(), rejected]);
+  expect(text).not.toContain("REJECTED-EVIDENCE-MARKER");
+  expect(text).not.toContain("Rejected candidate");
+  const parsed = JSON.parse(text) as { scan: Report; findings: FindingRecord[] };
+  expect(parsed.scan.findings).toEqual([]);
+  expect(parsed.findings.map(item => item.id)).toEqual(["finding-1"]);
+
+  expect(renderScanJson(scan, [finding(), rejected], { includeRejected: true })).toContain("REJECTED-EVIDENCE-MARKER");
+});
+
+test("SARIF escapes special characters in artifact paths and keeps fingerprints", () => {
+  const files = ["src/config#old.ts", "src/what?.ts", "src/100%.ts", "src/my file.ts"];
+  const sarif = renderScanSarif(report, files.map((file, index) => finding({
+    id: `finding-${index}`, key: `scan-1:finding-${index}`, file, line: 1, endLine: 1,
+  })));
+  const results = sarif.runs[0]!.results;
+  expect(results.map(result => result.locations[0]!.physicalLocation.artifactLocation.uri).sort()).toEqual([
+    "src/100%25.ts", "src/config%23old.ts", "src/my%20file.ts", "src/what%3F.ts",
+  ].sort());
+  expect(results.map(result => result.partialFingerprints.openhackId).sort()).toEqual(
+    files.map((_, index) => `finding-${index}`).sort(),
+  );
+});
+
+test("Markdown escapes model-written text so it cannot inject headings, images, HTML or code fences", () => {
+  const markdown = renderScanMarkdown(report, [finding({
+    title: "Injected\n## Fake title",
+    summary: "![tracker](https://attacker.example/pixel.png)\n## Fake heading",
+    dataFlow: '<img src="x" onerror="alert(1)">',
+    impact: "```js\ninjected\n```",
+    remediation: "[fix](https://attacker.example)",
+    validationReason: "## Validation heading",
+    note: "1. ordered item",
+    poc: {
+      status: "written", language: "bash", script: "echo hi",
+      prerequisites: "## Prereq", expected: "## Expected", warnings: ["## Warning"],
+    },
+  })]);
+  expect(markdown).toContain("## Injected \\#\\# Fake title");
+  expect(markdown).not.toContain("\n## Fake heading");
+  expect(markdown).not.toContain("![tracker]");
+  expect(markdown).toContain("\\[tracker\\]");
+  expect(markdown).not.toMatch(/(^|[^\\])<img/);
+  expect(markdown).toContain("\\<img");
+  expect(markdown).not.toContain("\n```js\ninjected");
+  expect(markdown).toContain("\\`\\`\\`js");
+  expect(markdown).toContain("### Validation\n\n\\#\\# Validation heading");
+  expect(markdown).toContain("- **Note:** 1\\. ordered item");
+  expect(markdown).toContain("- \\#\\# Warning");
+  expect(markdown).toContain("\\#\\# Prereq");
+  expect(markdown).toContain("Expected: \\#\\# Expected");
+  expect(markdown).toContain("\\[fix\\](https://attacker.example)");
+});
+
+test("Markdown keeps a backtick in a file name inside its code span", () => {
+  const markdown = renderScanMarkdown(report, [finding({ file: "src/weird`name.ts" })]);
+  expect(markdown).toContain("``src/weird`name.ts:10-12``");
+});
