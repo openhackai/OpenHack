@@ -27,6 +27,31 @@ function fenced(text: string, language = ""): string {
   return `${fence}${language}\n${text}\n${fence}`;
 }
 
+/** An inline code span that survives backticks in the file name. */
+function inlineCode(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(run => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/**
+ * Text written by a model or read from the scanned repository, as literal
+ * Markdown: no headings, links, images, raw HTML, code fences or tables.
+ */
+function markdownText(text: string): string {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/([`*_{}\[\]<>#|~])/g, "\\$1")
+    .replace(/^([ \t]*)([-+=])/gm, "$1\\$2")
+    .replace(/^([ \t]*)(\d+)([.)])(?=\s)/gm, "$1$2\\$3");
+}
+
+/** One-line Markdown text, so a title stays inside its heading. */
+function markdownLine(text: string): string {
+  return markdownText(text.replace(/\s*\r?\n\s*/g, " "));
+}
+
 const languageAliases: Record<string, string> = {
   tsx: "typescript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
   vue: "xml", svelte: "xml", h: "c", hpp: "cpp", kts: "kotlin", gemfile: "ruby",
@@ -43,43 +68,43 @@ function codeLanguage(path: string): string {
 export function renderScanMarkdown(report: Report, findings: FindingRecord[], options: ScanReportOptions = {}): string {
   const exported = exportedFindings(findings, options);
   const lines: string[] = [
-    `# Security scan: ${report.project}`,
+    `# Security scan: ${markdownLine(report.project)}`,
     "",
     `- **Scan:** ${report.id}`,
     `- **State:** ${report.state}`,
-    `- **Model:** ${report.model}`,
+    `- **Model:** ${markdownText(report.model)}`,
     `- **Started:** ${report.startedAt}`,
     `- **Finished:** ${report.finishedAt ?? "—"}`,
     `- **Findings:** ${exported.length}`,
   ];
-  if (report.error) lines.push(`- **Error:** ${report.error}`);
+  if (report.error) lines.push(`- **Error:** ${markdownText(report.error)}`);
   lines.push("");
   if (!exported.length) return `${lines.join("\n")}No findings to report.\n`;
   for (const finding of exported) {
     const range = finding.endLine && finding.endLine !== finding.line ? `${finding.line}-${finding.endLine}` : `${finding.line}`;
     lines.push(
-      `## ${finding.title}`,
+      `## ${markdownLine(finding.title)}`,
       "",
       `- **Severity:** ${finding.severity.toUpperCase()}`,
       `- **CWE:** ${finding.cwe}`,
-      `- **Location:** \`${finding.file}:${range}\``,
+      `- **Location:** ${inlineCode(`${finding.file}:${range}`)}`,
       `- **Validation:** ${finding.validation}`,
       `- **Status:** ${finding.status}`,
     );
-    if (finding.note) lines.push(`- **Note:** ${finding.note}`);
-    lines.push("", "### Summary", "", finding.summary);
-    if (finding.validationReason) lines.push("", "### Validation", "", finding.validationReason);
+    if (finding.note) lines.push(`- **Note:** ${markdownText(finding.note)}`);
+    lines.push("", "### Summary", "", markdownText(finding.summary));
+    if (finding.validationReason) lines.push("", "### Validation", "", markdownText(finding.validationReason));
     if (finding.evidence) lines.push("", "### Evidence", "", fenced(finding.evidence, codeLanguage(finding.file)));
-    if (finding.dataFlow) lines.push("", "### Data Flow", "", finding.dataFlow);
-    if (finding.impact) lines.push("", "### Impact", "", finding.impact);
+    if (finding.dataFlow) lines.push("", "### Data Flow", "", markdownText(finding.dataFlow));
+    if (finding.impact) lines.push("", "### Impact", "", markdownText(finding.impact));
     if (finding.poc?.status === "written" && finding.poc.script) {
       lines.push("", "### Proof of Concept (not run)", "", "Written by a model from the scanned code. Read it before running it.");
-      if (finding.poc.warnings?.length) lines.push("", "Check first:", ...finding.poc.warnings.map(warning => `- ${warning}`));
-      if (finding.poc.prerequisites) lines.push("", finding.poc.prerequisites);
+      if (finding.poc.warnings?.length) lines.push("", "Check first:", ...finding.poc.warnings.map(warning => `- ${markdownText(warning)}`));
+      if (finding.poc.prerequisites) lines.push("", markdownText(finding.poc.prerequisites));
       lines.push("", fenced(finding.poc.script, finding.poc.language ?? ""));
-      if (finding.poc.expected) lines.push("", `Expected: ${finding.poc.expected}`);
+      if (finding.poc.expected) lines.push("", `Expected: ${markdownText(finding.poc.expected)}`);
     }
-    if (finding.remediation) lines.push("", "### Recommended Fix", "", finding.remediation);
+    if (finding.remediation) lines.push("", "### Recommended Fix", "", markdownText(finding.remediation));
     lines.push("");
   }
   return `${lines.join("\n").replace(/\n+$/, "")}\n`;
@@ -118,7 +143,7 @@ const sarifLevel = { critical: "error", high: "error", medium: "warning", low: "
 function sarifUri(file: string): string {
   let uri = file.replace(/\\/g, "/").replace(/^[a-zA-Z]:\//, "").replace(/^\/+/, "").replace(/^(\.\/)+/, "");
   while (uri.startsWith("../")) uri = uri.slice(3);
-  return uri || "unknown";
+  return uri ? uri.split("/").map(segment => encodeURIComponent(segment)).join("/") : "unknown";
 }
 
 /** A SARIF 2.1.0 log GitHub Code Scanning and other SARIF consumers can ingest. */
@@ -164,7 +189,10 @@ export function renderScanSarif(report: Report, findings: FindingRecord[], optio
 
 /** The scan and its exported findings as JSON, for automation. */
 export function renderScanJson(report: Report, findings: FindingRecord[], options: ScanReportOptions = {}): string {
-  return `${JSON.stringify({ scan: report, findings: exportedFindings(findings, options) }, null, 2)}\n`;
+  const exported = exportedFindings(findings, options);
+  const ids = new Set(exported.map(finding => finding.id));
+  const scan = { ...report, findings: report.findings.filter(finding => ids.has(finding.id)) };
+  return `${JSON.stringify({ scan, findings: exported }, null, 2)}\n`;
 }
 
 /** Render a scan report in one format, as text ready to write to stdout, a file or an HTTP response. */
