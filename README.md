@@ -86,7 +86,7 @@ Connect a provider in **Settings**, or use an environment variable or CLI login:
 | Perplexity Orchestrator | API key in Settings | | ✅ | ✅ | Perplexity account |
 | Cerebras | API key in Settings | | ✅ | ✅ | Cerebras account |
 | OpenCode | API key in Settings | | ✅ | ✅ | OpenCode Go plan limits |
-| Silk Compute, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, AI/ML API | API key in Settings | | ✅ | ✅ | That service's account |
+| Silk Compute, Together AI, Fireworks AI, Groq, DeepSeek, Mistral AI, xAI, AI/ML API, Voight | API key in Settings | | ✅ | ✅ | That service's account |
 | Custom OpenAI-compatible endpoint | Settings · Provider | | ✅ | ✅ | Wherever the endpoint bills |
 | Codex subscription | `codex login` | `--codex` | ✅ | ❌ | ChatGPT plan or API, depending on the login |
 | Claude Code subscription | `claude auth login` | `--claude-code` | ✅ | ❌ | Claude plan limits |

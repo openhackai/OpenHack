@@ -256,6 +256,35 @@ test("AI/ML API appears as a branded hosted preset", async () => {
   expect(brandMarks.aimlapi?.title).toBe("AI/ML API");
 });
 
+const voight = { id: "v", name: "Voight", baseUrl: "https://gateway.voight.xyz/v1", api: "chat_completions" as const, auth: "bearer" as const, header: "" };
+
+test("a Voight key is checked on its key endpoint, since its model list is public", async () => {
+  const { checkEndpointKey, KeyRejectedError } = await import("../../src/providers/models");
+  const denied = checkEndpointKey(voight, "bad-key", async (url, init) => {
+    expect(url).toBe("https://gateway.voight.xyz/v1/key");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer bad-key");
+    expect(init.redirect).toBe("error");
+    return new Response("secret body", { status: 401 });
+  });
+  await denied.catch(error => expect(error).toBeInstanceOf(KeyRejectedError));
+  await expect(denied).rejects.toThrow("Voight rejected the API key.");
+  await checkEndpointKey(voight, "good-key", async () => Response.json({ data: {} }));
+  let asked = false;
+  await checkEndpointKey({ ...voight, baseUrl: "https://gateway.voight.xyz.example/v1" }, "key", async () => {
+    asked = true;
+    return new Response(null, { status: 401 });
+  });
+  expect(asked).toBe(false);
+});
+
+test("Voight appears as a branded hosted preset", async () => {
+  const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
+  const { brandMarks } = await import("../../web/src/components/provider-brand-marks");
+  expect(PROVIDER_PRESETS).toContainEqual({ key: "voight", brand: "voight", label: "Voight", baseUrl: "https://gateway.voight.xyz/v1" });
+  expect(presetForUrl("https://Gateway.voight.xyz/v1/")?.key).toBe("voight");
+  expect(brandMarks.voight?.title).toBe("Voight");
+});
+
 test("Perplexity Orchestrator preset lists models from the Orchestrator endpoint", async () => {
   const { PROVIDER_PRESETS, presetForUrl } = await import("../../web/src/provider-presets");
   const { brandMarks } = await import("../../web/src/components/provider-brand-marks");

@@ -188,6 +188,7 @@ export async function silkComputePrices(key: string | undefined, model: string):
 }
 
 const AIMLAPI_HOST = "api.aimlapi.com";
+const VOIGHT_HOST = "gateway.voight.xyz";
 
 function endpointHost(endpoint: CustomEndpoint): string {
   try { return new URL(endpoint.baseUrl).hostname.toLowerCase(); } catch { return ""; }
@@ -196,14 +197,14 @@ function endpointHost(endpoint: CustomEndpoint): string {
 /** GET {baseUrl}/models on the custom endpoint (OpenAI's list shape). */
 /**
  * Some providers list their models to anyone, so a working model list does not prove the key.
- * Those that have a key-check endpoint are asked directly (OpenRouter: GET /key,
- * AI/ML API: GET /v1/billing/balance; both return 401 for a bad key).
+ * Those that have a key-check endpoint are asked directly (OpenRouter and Voight: GET /key,
+ * AI/ML API: GET /v1/billing/balance; all return 401 for a bad key).
  */
 export async function checkEndpointKey(endpoint: CustomEndpoint, key: string, request: NonNullable<ModelListOptions["request"]> = fetch): Promise<void> {
   const host = endpointHost(endpoint);
   const url = host === AIMLAPI_HOST ? `https://${AIMLAPI_HOST}/v1/billing/balance`
     : isOpenCodeGoEndpoint(endpoint.baseUrl) ? "https://opencode.ai/inference/go/v1/usage"
-    : host === "openrouter.ai" || host.endsWith(".openrouter.ai") ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
+    : host === "openrouter.ai" || host.endsWith(".openrouter.ai") || host === VOIGHT_HOST ? `${endpoint.baseUrl.replace(/\/$/, "")}/key`
     : undefined;
   if (!url) return;
   const response = await request(url, { headers: { Authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(20_000) })
